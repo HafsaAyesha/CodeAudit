@@ -1,6 +1,13 @@
 """ORM models. Import every model module here so Alembic autogenerate can see it."""
 
-from app.models.ai import FixSuggestion, LLMRequest, ProviderKey
+from app.models.ai import (
+    Delivery,
+    FixSuggestion,
+    LLMRequest,
+    ProviderKey,
+    Validation,
+    ValidationFix,
+)
 from app.models.base import Base
 from app.models.project import (
     ArchitectureLayer,
@@ -20,6 +27,9 @@ from app.models.scan import (
 from app.models.user import PasswordResetToken, User, UserSession
 
 __all__ = [
+    "Delivery",
+    "Validation",
+    "ValidationFix",
     "FixSuggestion",
     "LLMRequest",
     "ProviderKey",

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import jwt
@@ -439,3 +440,108 @@ def post_review(
                 json={"body": f"{body}\n\n{extra}"},
             )
         _check(r, "post pull request comments")
+
+
+# ---------------------------------------------------------------- fix delivery (FR9.15, FR9.16)
+
+
+def _write_check(response: httpx.Response, what: str) -> Any:
+    """Like _check, but a 403 on a write means missing permission, not a lost installation."""
+    if response.status_code == 403 and response.headers.get("x-ratelimit-remaining") != "0":
+        raise GitHubError(
+            f"CodeAudit's GitHub App is not allowed to {what}. Check that it has Contents and "
+            "Pull requests write access.",
+            403,
+        )
+    if response.status_code == 422:
+        try:
+            message = response.json().get("message") or ""
+        except ValueError:
+            message = ""
+        raise GitHubError(f"GitHub could not {what}: {message or 'invalid request'}.", 422)
+    return _check(response, what)
+
+
+def branch_exists(installation_id: int, full_name: str, branch: str) -> bool:
+    token = installation_token(installation_id)
+    with _client(token) as client:
+        r = client.get(f"/repos/{full_name}/branches/{quote(branch, safe='')}")
+    if r.status_code == 404:
+        return False
+    _check(r, "check the branch")
+    return True
+
+
+def file_at(installation_id: int, full_name: str, path: str, ref: str) -> str:
+    """Text of one file at a commit."""
+    token = installation_token(installation_id)
+    with _client(token) as client:
+        r = client.get(
+            f"/repos/{full_name}/contents/{quote(path)}",
+            params={"ref": ref},
+            headers={"Accept": "application/vnd.github.raw+json"},
+        )
+    if r.status_code == 404:
+        raise GitHubError(f"{path} was not found at the scanned commit.", 404)
+    if r.status_code >= 400:
+        _check(r, "read a file")
+    return r.content.decode("utf-8-sig")
+
+
+@dataclass
+class CreatedPull:
+    number: int
+    url: str
+
+
+def create_fix_pull_request(
+    installation_id: int,
+    full_name: str,
+    base_sha: str,
+    base_branch: str,
+    branch: str,
+    title: str,
+    body: str,
+    files: dict[str, str],
+    message: str,
+) -> CreatedPull:
+    """Commit `files` on a new branch created from base_sha, then open a PR into base_branch.
+    Never writes to an existing branch: creating the ref fails if it already exists."""
+    token = installation_token(installation_id)
+    with _client(token) as client:
+        commit = _check(client.get(f"/repos/{full_name}/git/commits/{base_sha}"), "read the commit")
+        tree = _write_check(
+            client.post(
+                f"/repos/{full_name}/git/trees",
+                json={
+                    "base_tree": commit["tree"]["sha"],
+                    "tree": [
+                        {"path": p, "mode": "100644", "type": "blob", "content": text}
+                        for p, text in sorted(files.items())
+                    ],
+                },
+            ),
+            "create the commit",
+        )
+        new_commit = _write_check(
+            client.post(
+                f"/repos/{full_name}/git/commits",
+                json={"message": message, "tree": tree["sha"], "parents": [base_sha]},
+            ),
+            "create the commit",
+        )
+        ref = client.post(
+            f"/repos/{full_name}/git/refs",
+            json={"ref": f"refs/heads/{branch}", "sha": new_commit["sha"]},
+        )
+        if ref.status_code == 422:
+            raise GitHubError("Branch already exists.", 422)
+        _write_check(ref, "create the branch")
+        pull = _write_check(
+            client.post(
+                f"/repos/{full_name}/pulls",
+                json={"title": title, "head": branch, "base": base_branch, "body": body},
+            ),
+            "open the pull request",
+        )
+    return CreatedPull(int(pull["number"]), pull["html_url"])

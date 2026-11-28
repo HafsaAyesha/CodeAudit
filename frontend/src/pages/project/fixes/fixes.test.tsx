@@ -1,19 +1,36 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fixesApi, providersApi, type FixSuggestion, type ProvidersOverview } from '../../../api/ai'
+import {
+  fixesApi,
+  providersApi,
+  validationsApi,
+  type FixSuggestion,
+  type ProvidersOverview,
+  type Validation,
+  type ValidationState,
+} from '../../../api/ai'
 import { projectsApi, type Project } from '../../../api/projects'
 import ProjectLayout from '../../../layouts/ProjectLayout'
 import { sideBySide } from '../../../lib/diff'
 import AIProvidersTab from '../../settings/AIProvidersTab'
 import FixSuggestionsPage from './FixSuggestionsPage'
+import ValidationPage from './ValidationPage'
 
 vi.mock('../../../api/projects', () => ({ projectsApi: { get: vi.fn() } }))
 vi.mock('../../../api/ai', async (orig) => ({
   ...(await orig<typeof import('../../../api/ai')>()),
   providersApi: { list: vi.fn(), save: vi.fn(), remove: vi.fn(), setDefault: vi.fn() },
   fixesApi: { list: vi.fn(), request: vi.fn(), regenerate: vi.fn(), reject: vi.fn() },
+  validationsApi: {
+    start: vi.fn(), latest: vi.fn(), approve: vi.fn(), branchExists: vi.fn(),
+    createPullRequest: vi.fn(), createPatch: vi.fn(), downloadPatch: vi.fn(),
+  },
+}))
+vi.mock('../../../api/findings', async (orig) => ({
+  ...(await orig<typeof import('../../../api/findings')>()),
+  downloadBlob: vi.fn(),
 }))
 
 const project: Project = {
@@ -35,7 +52,7 @@ const DIFF = `--- a/app/a.py
 const ready: FixSuggestion = {
   id: 1, status: 'READY', provider: 'GEMINI', provider_label: 'Gemini', model: 'gemini-3.8-flash', diff: DIFF,
   file: 'app/a.py', explanation: 'Parses the value instead of evaluating it.', failure_reason: null, failure_kind: null,
-  approved: false, updated_at: '',
+  approved: false, delivered: false, verdict: null, edit_range: { file: 'app/a.py', start_line: 4, end_line: 5 }, updated_at: '',
   finding: {
     id: 'a', rule_id: 'CA-SEC-001', rule_name: 'Unsafe code execution', severity: 'CRITICAL', category: 'Security',
     message: 'eval()', file_path: 'app/a.py', line_start: 5, line_end: 5, status: 'OPEN',
@@ -48,14 +65,20 @@ const failed: FixSuggestion = {
 }
 const generating: FixSuggestion = { ...ready, id: 3, status: 'GENERATING', diff: null, explanation: null }
 
-function renderFixes() {
+function Where() {
+  return <p data-testid="where">{useLocation().pathname}</p>
+}
+
+function renderFixes(path = '/projects/7/fixes') {
   return render(
-    <MemoryRouter initialEntries={['/projects/7/fixes']}>
+    <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/projects/:projectId" element={<ProjectLayout />}>
           <Route path="fixes" element={<FixSuggestionsPage />} />
+          <Route path="fixes/validation" element={<ValidationPage />} />
         </Route>
       </Routes>
+      <Where />
     </MemoryRouter>,
   )
 }
@@ -211,5 +234,121 @@ describe('AI Providers (MK3.4)', () => {
     expect(providersApi.remove).toHaveBeenCalledWith('GEMINI')
     expect(await within(gemini).findByText('Not configured')).toBeInTheDocument()
     expect(screen.getByText('AI fixes are unavailable until a key is verified.')).toBeInTheDocument()
+  })
+})
+
+describe('Validation and Delivery (MK9.2)', () => {
+  const second: FixSuggestion = {
+    ...ready, id: 4, edit_range: { file: 'app/a.py', start_line: 5, end_line: 9 },
+    finding: { ...ready.finding, id: 'c', rule_id: 'CA-SEC-002', rule_name: 'SQL injection pattern', line_start: 8 },
+  }
+  const third: FixSuggestion = {
+    ...ready, id: 5, edit_range: { file: 'app/b.py', start_line: 1, end_line: 3 },
+    finding: { ...ready.finding, id: 'd', rule_id: 'CA-SEC-003', rule_name: 'Shell injection', file_path: 'app/b.py' },
+  }
+
+  const validation: Validation = {
+    id: 9, status: 'COMPLETED', current_stage: 'DONE', failure_reason: null, queued_at: '', finished_at: '',
+    fixes: [
+      { fix_id: 1, rule_id: 'CA-SEC-001', rule_name: 'Unsafe code execution', file: 'app/a.py', line: 5, verdict: 'PASSED',
+        verdict_reason: null, target_resolved: true, new_findings: [], approved: false, delivered: false, fix_status: 'READY' },
+      { fix_id: 5, rule_id: 'CA-SEC-003', rule_name: 'Shell injection', file: 'app/b.py', line: 2, verdict: 'VALIDATION_FAILED',
+        verdict_reason: 'Target finding still reported', target_resolved: false,
+        new_findings: [{ rule_id: 'CA-SEC-009', rule_name: 'x', severity: 'HIGH', file: 'app/b.py', line: 3, message: 'm' }],
+        approved: false, delivered: false, fix_status: 'READY' },
+    ],
+  }
+
+  it('blocks overlapping fixes and validates the selected ones (E9.7, E9.8)', async () => {
+    vi.mocked(fixesApi.list).mockResolvedValue({ scan_number: 2, scan_is_current: true, items: [ready, second, third, failed] })
+    vi.mocked(validationsApi.start).mockResolvedValue(validation)
+    vi.mocked(validationsApi.latest).mockResolvedValue({ validation: { ...validation, status: 'RUNNING', current_stage: 'APPLYING' }, delivery_summary: null, last_delivery: null })
+    renderFixes()
+    await screen.findByLabelText('Fix for Unsafe code execution')
+    expect(screen.getByRole('checkbox', { name: /CA-REL-001/ })).toBeDisabled() // failed fixes cannot be validated
+    await userEvent.click(screen.getByRole('checkbox', { name: /CA-SEC-001/ }))
+    await userEvent.click(screen.getByRole('checkbox', { name: /CA-SEC-002/ }))
+    expect(screen.getByRole('checkbox', { name: /CA-SEC-002/ })).not.toBeChecked()
+    expect(within(screen.getByLabelText('Fix for SQL injection pattern')).getByText('These fixes change the same lines.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('checkbox', { name: /CA-SEC-003/ }))
+    expect(screen.getByText('2 fixes selected')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Validate Selected' }))
+    expect(validationsApi.start).toHaveBeenCalledWith(7, [1, 5])
+    expect(await screen.findByTestId('where')).toHaveTextContent('/projects/7/fixes/validation')
+    expect(await screen.findByText('Applying fixes')).toBeInTheDocument()
+  })
+
+  it('shows verdicts and approves only passed fixes (E9.11, E9.13)', async () => {
+    const patchDelivery = { id: 3, type: 'PATCH' as const, branch_name: null, pr_title: null, pr_number: null, pr_url: null, created_at: '', fix_ids: [1] }
+    const noneApproved = { type: 'PATCH' as const, scan_number: 2, revision: 'v2', fix_ids: [], files: [], file_name: 'inventory-api_scan-2_fixes.patch' }
+    vi.mocked(validationsApi.latest)
+      .mockResolvedValueOnce({ validation, delivery_summary: noneApproved, last_delivery: null })
+      .mockResolvedValue({ validation, delivery_summary: noneApproved, last_delivery: patchDelivery })
+    vi.mocked(validationsApi.approve).mockResolvedValue({
+      validation: { ...validation, fixes: validation.fixes.map((f) => (f.fix_id === 1 ? { ...f, approved: true } : f)) },
+      delivery_summary: { type: 'PATCH', scan_number: 2, revision: 'v2', fix_ids: [1], files: [{ file: 'app/a.py', added: 1, removed: 1 }], file_name: 'inventory-api_scan-2_fixes.patch' },
+    })
+    vi.mocked(validationsApi.createPatch).mockResolvedValue({ id: 3, type: 'PATCH', branch_name: null, pr_title: null, pr_number: null, pr_url: null, created_at: '', fix_ids: [1] })
+    vi.mocked(validationsApi.downloadPatch).mockResolvedValue({ blob: new Blob(['diff']), name: 'inventory-api_scan-2_fixes.patch' })
+    renderFixes('/projects/7/fixes/validation')
+    expect(await screen.findByText('Target finding still reported')).toBeInTheDocument()
+    expect(screen.getByText('CA-SEC-009 in b.py:3')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Approve fix for CA-SEC-003' })).toBeDisabled()
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Approve fix for CA-SEC-001' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Approve Selected Fixes (1)' }))
+    expect(validationsApi.approve).toHaveBeenCalledWith(7, 9, [1])
+    await userEvent.click(await screen.findByRole('button', { name: 'Download Patch' }))
+    expect(validationsApi.createPatch).toHaveBeenCalledWith(7)
+    const how = await screen.findByLabelText('How to apply')
+    expect(how).toHaveTextContent('git apply inventory-api_scan-2_fixes.patch')
+  })
+
+  it('creates a Pull Request and refuses an existing branch (E9.14, E9.15)', async () => {
+    vi.mocked(projectsApi.get).mockResolvedValue({ ...project, source_type: 'GITHUB', github_repo_full_name: 'acme/pay', branch: 'main', local_repository_id: null })
+    const state: ValidationState = {
+      validation: { ...validation, fixes: [{ ...validation.fixes[0], approved: true }] },
+      delivery_summary: {
+        type: 'PULL_REQUEST', scan_number: 2, revision: 'a3f9c21deadbeef', fix_ids: [1],
+        files: [{ file: 'app/a.py', added: 3, removed: 1 }], branch_name: 'codeaudit/fix-scan-2-unsafe-code-execution',
+        target_branch: 'main', pr_title: 'CodeAudit: fix unsafe code execution in a.py',
+      },
+      last_delivery: null,
+    }
+    const pr = {
+      id: 1, type: 'PULL_REQUEST' as const, branch_name: 'codeaudit/x', pr_title: 't', pr_number: 47,
+      pr_url: 'https://github.com/acme/pay/pull/47', created_at: '', fix_ids: [1],
+    }
+    vi.mocked(validationsApi.latest)
+      .mockResolvedValueOnce(state)
+      .mockResolvedValue({ ...state, delivery_summary: { ...state.delivery_summary!, fix_ids: [] }, last_delivery: pr })
+    vi.mocked(validationsApi.branchExists).mockImplementation(async (_p, name) => name === 'main')
+    vi.mocked(validationsApi.createPullRequest).mockResolvedValue({
+      id: 1, type: 'PULL_REQUEST', branch_name: 'codeaudit/x', pr_title: 't', pr_number: 47,
+      pr_url: 'https://github.com/acme/pay/pull/47', created_at: '', fix_ids: [1],
+    })
+    renderFixes('/projects/7/fixes/validation')
+    const branch = await screen.findByLabelText('New branch')
+    expect(branch).toHaveValue('codeaudit/fix-scan-2-unsafe-code-execution')
+    expect(screen.getByText(/created from commit a3f9c21/)).toBeInTheDocument()
+    await userEvent.clear(branch)
+    await userEvent.type(branch, 'main')
+    expect(await screen.findByText('Branch already exists.', {}, { timeout: 2000 })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Create Pull Request' })).toBeDisabled()
+    await userEvent.clear(branch)
+    await userEvent.type(branch, 'codeaudit/x')
+    await userEvent.click(screen.getByRole('button', { name: 'Create Pull Request' }))
+    expect(validationsApi.createPullRequest).toHaveBeenCalledWith(7, 'codeaudit/x', 'CodeAudit: fix unsafe code execution in a.py')
+    expect(await screen.findByText('Pull Request #47 created')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Open on GitHub/ })).toHaveAttribute('href', 'https://github.com/acme/pay/pull/47')
+  })
+
+  it('shows a failed validation run (E9.12)', async () => {
+    vi.mocked(validationsApi.latest).mockResolvedValue({
+      validation: { ...validation, status: 'FAILED', current_stage: 'ANALYSING', failure_reason: 'Validation exceeded the 30-minute limit. No fix was approved.' },
+      delivery_summary: null, last_delivery: null,
+    })
+    renderFixes('/projects/7/fixes/validation')
+    expect(await screen.findByText(/Validation Failed: Validation exceeded/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Approve Selected/ })).not.toBeInTheDocument()
   })
 })
