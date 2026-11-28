@@ -13,5 +13,7 @@ def linked_project_name(db: Session, repo: LocalRepository) -> str | None:
 
 def cancel_unfinished_fix_work(db: Session, repo: LocalRepository) -> None:
     """FR3.19: a new version cancels unfinished fix requests and validations for the previous
-    version. Fix suggestions arrive in Milestone 8; until then there is nothing to cancel."""
-    return None
+    version. Validations arrive in Milestone 9."""
+    from app.services.fixes import cancel_for_new_version
+
+    cancel_for_new_version(db, repo.id)

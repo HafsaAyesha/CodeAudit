@@ -55,6 +55,15 @@ class Settings(BaseSettings):
     login_lockout_minutes: int = 15
     reset_token_minutes: int = 30
 
+    # LLM providers for AI fixes (FR3.22): CodeAudit sets one model per provider.
+    gemini_model: str = "gemini-3.8-flash"
+    openai_model: str = "gpt-6.2-sol"
+    anthropic_model: str = "claude-opus-5-5"
+    gemini_api_url: str = "https://generativelanguage.googleapis.com"
+    openai_api_url: str = "https://api.openai.com"
+    anthropic_api_url: str = "https://api.anthropic.com"
+    llm_timeout_seconds: float = 60.0  # FR18.3
+
     scan_time_limit_seconds: int = 30 * 60
     session_idle_minutes: int = 60
 

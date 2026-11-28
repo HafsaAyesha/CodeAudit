@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routes import (
+    ai,
     auth,
     findings,
     github,
@@ -72,6 +73,7 @@ def create_app() -> FastAPI:
         projects.router,
         scans.router,
         findings.router,
+        ai.router,
     ):
         app.include_router(router, prefix="/api")
     return app

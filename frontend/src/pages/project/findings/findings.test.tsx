@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { User } from '../../../api/auth'
+import { fixesApi, providersApi, type ProvidersOverview } from '../../../api/ai'
 import { findingsApi, type Dashboard, type Finding, type FindingsPage as Page } from '../../../api/findings'
 import { projectsApi, type Project } from '../../../api/projects'
 import type { Scan } from '../../../api/scans'
@@ -12,6 +13,11 @@ import DashboardPage from '../DashboardPage'
 import FindingsPage from './FindingsPage'
 
 vi.mock('../../../api/projects', () => ({ projectsApi: { get: vi.fn() } }))
+vi.mock('../../../api/ai', async (orig) => ({
+  ...(await orig<typeof import('../../../api/ai')>()),
+  providersApi: { list: vi.fn(), save: vi.fn(), remove: vi.fn(), setDefault: vi.fn() },
+  fixesApi: { list: vi.fn(), request: vi.fn(), regenerate: vi.fn(), reject: vi.fn() },
+}))
 vi.mock('../../../api/scans', async (orig) => ({
   ...(await orig<typeof import('../../../api/scans')>()),
   scansApi: { options: vi.fn(), start: vi.fn(), current: vi.fn(), history: vi.fn() },
@@ -85,7 +91,24 @@ function renderAt(path: string, user: User = SARA) {
   )
 }
 
+const noKeys: ProvidersOverview = {
+  default_provider: null,
+  notice: 'notice',
+  providers: (['GEMINI', 'OPENAI', 'ANTHROPIC'] as const).map((p) => ({
+    provider: p, label: p === 'GEMINI' ? 'Gemini' : p === 'OPENAI' ? 'OpenAI' : 'Anthropic', model: `${p.toLowerCase()}-model`,
+    status: 'NOT_CONFIGURED' as const, key_last_four: null, is_default: false, verified_at: null, status_reason: null,
+  })),
+}
+const withKeys: ProvidersOverview = {
+  ...noKeys,
+  default_provider: 'OPENAI',
+  providers: noKeys.providers.map((p) =>
+    p.provider === 'ANTHROPIC' ? p : { ...p, status: 'VERIFIED' as const, key_last_four: 'abcd', is_default: p.provider === 'OPENAI' },
+  ),
+}
+
 beforeEach(() => {
+  vi.mocked(providersApi.list).mockResolvedValue(noKeys)
   vi.mocked(projectsApi.get).mockResolvedValue(project)
   vi.mocked(findingsApi.list).mockResolvedValue(makePage([f1, f2]))
 })
@@ -189,6 +212,35 @@ describe('Findings (MK8.1)', () => {
     // A mixed selection (Open + Ignored) offers neither bulk action.
     await userEvent.click(screen.getByRole('checkbox', { name: 'Select CA-SE-005 at app/b.py:10' }))
     expect(within(bar).queryByRole('button', { name: 'Ignore Selected' })).not.toBeInTheDocument()
+  })
+
+  it('requests AI fixes with a chosen verified provider (FR8.8, FR8.15)', async () => {
+    vi.mocked(providersApi.list).mockResolvedValue(withKeys)
+    vi.mocked(fixesApi.request).mockResolvedValue({ scan_number: 2, scan_is_current: true, items: [] })
+    renderAt('/projects/7/findings')
+    await screen.findByText('Unsafe code execution')
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select CA-SEC-001 at app/a.py:2' }))
+    const bar = screen.getByRole('region', { name: 'Selection' })
+    await userEvent.click(within(bar).getByRole('button', { name: 'Request AI Fix' }))
+    const dialog = screen.getByRole('dialog', { name: 'Request AI Fix' })
+    const select = within(dialog).getByLabelText('Provider') as HTMLSelectElement
+    expect(select.value).toBe('OPENAI') // the default is preselected
+    expect([...select.options].map((o) => o.value)).toEqual(['GEMINI', 'OPENAI']) // verified only
+    expect(within(dialog).getByText(/Your whole repository is never sent/)).toBeInTheDocument()
+    await userEvent.selectOptions(select, 'GEMINI')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Request Fixes' }))
+    expect(fixesApi.request).toHaveBeenCalledWith(7, ['a'], 'GEMINI')
+    expect(await screen.findByTestId('where')).toHaveTextContent('/projects/7/fixes')
+  })
+
+  it('blocks AI fixes for Ignored findings', async () => {
+    vi.mocked(providersApi.list).mockResolvedValue(withKeys)
+    renderAt('/projects/7/findings')
+    await screen.findByText('Unsafe code execution')
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select CA-SE-005 at app/b.py:10' }))
+    const bar = screen.getByRole('region', { name: 'Selection' })
+    expect(within(bar).getByRole('button', { name: 'Request AI Fix' })).toBeDisabled()
+    expect(within(bar).getByText('Only Open findings can be fixed.')).toBeInTheDocument()
   })
 
   it('shows an empty filtered result (E8.2)', async () => {

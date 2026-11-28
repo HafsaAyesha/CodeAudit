@@ -27,3 +27,11 @@ def run_scan_task(scan_id: int) -> None:
             scan = db.get(Scan, scan_id)
             if scan is not None:
                 _fail(db, scan, "Exceeded the 30-minute limit.")
+
+
+@celery_app.task(name="codeaudit.generate_fixes")
+def generate_fixes_task(jobs: list[list[int]]) -> None:
+    from app.fixes.generator import generate
+
+    with get_sessionmaker()() as db:
+        generate(db, [(int(a), int(b)) for a, b in jobs])

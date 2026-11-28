@@ -9,6 +9,7 @@ import ResetPasswordPage from './pages/auth/ResetPasswordPage'
 import NotFoundPage from './pages/NotFoundPage'
 import DashboardPage from './pages/project/DashboardPage'
 import FindingsPage from './pages/project/findings/FindingsPage'
+import FixSuggestionsPage from './pages/project/fixes/FixSuggestionsPage'
 import ProjectSettingsPage from './pages/project/ProjectSettingsPage'
 import ScansPage from './pages/project/scans/ScansPage'
 import ProjectFormPage from './pages/projects/ProjectFormPage'
@@ -16,7 +17,8 @@ import ProjectsPage from './pages/projects/ProjectsPage'
 import GitHubTab from './pages/settings/GitHubTab'
 import LocalReposTab from './pages/settings/LocalReposTab'
 import ProfileTab from './pages/settings/ProfileTab'
-import SettingsPage, { ComingSoonTab } from './pages/settings/SettingsPage'
+import AIProvidersTab from './pages/settings/AIProvidersTab'
+import SettingsPage from './pages/settings/SettingsPage'
 
 export default function App() {
   return (
@@ -36,6 +38,7 @@ export default function App() {
           <Route path="/projects/:projectId" element={<ProjectLayout />}>
             <Route index element={<DashboardPage />} />
             <Route path="findings" element={<FindingsPage />} />
+            <Route path="fixes" element={<FixSuggestionsPage />} />
             <Route path="scans" element={<ScansPage />} />
             <Route path="settings" element={<ProjectSettingsPage />} />
           </Route>
@@ -44,7 +47,7 @@ export default function App() {
             <Route path="profile" element={<ProfileTab />} />
             <Route path="github" element={<GitHubTab />} />
             <Route path="local-repositories" element={<LocalReposTab />} />
-            <Route path="ai-providers" element={<ComingSoonTab name="AI Providers" />} />
+            <Route path="ai-providers" element={<AIProvidersTab />} />
           </Route>
         </Route>
       </Route>

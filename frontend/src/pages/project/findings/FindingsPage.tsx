@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
+import { MAX_FIXES_PER_REQUEST, fixesApi, providersApi, type ProvidersOverview } from '../../../api/ai'
 import type { FindingStatus, Severity } from '../../../api/auth'
 import { errorDetail } from '../../../api/client'
 import { findingsApi, type Finding, type FindingFilters, type FindingsPage as Page, type SortKey } from '../../../api/findings'
 import type { Analyser } from '../../../api/projects'
 import { Alert } from '../../../components/Alert'
+import RequestFixDialog from '../../../components/RequestFixDialog'
 import { useAuth } from '../../../auth/auth'
 import { ANALYSER_SHORT, formatDateTime } from '../../../lib/scans'
 import { useProject } from '../../projects/project'
@@ -119,6 +121,16 @@ export default function FindingsPage() {
   const [openId, setOpenId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [reload, setReload] = useState(0)
+  const [ai, setAi] = useState<ProvidersOverview | null>(null)
+  const [requesting, setRequesting] = useState(false)
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    providersApi
+      .list()
+      .then(setAi)
+      .catch(() => setAi(null))
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -169,6 +181,27 @@ export default function FindingsPage() {
   const chosen = items.filter((i) => selected.has(i.id))
   const allOpen = chosen.length > 0 && chosen.every((i) => i.status === 'OPEN')
   const allIgnored = chosen.length > 0 && chosen.every((i) => i.status === 'IGNORED')
+  const hasProvider = !!ai?.providers.some((p) => p.status === 'VERIFIED')
+  // FR8.8, FR8.15: why Request AI Fix is unavailable, if it is.
+  const fixBlocked = !hasProvider
+    ? 'Add an API key in Profile and Settings to use AI fixes'
+    : !page.is_latest
+      ? 'AI fixes are available for the latest scan only.'
+      : null
+  const selectionBlocked =
+    fixBlocked ??
+    (!allOpen
+      ? 'Only Open findings can be fixed.'
+      : chosen.length > MAX_FIXES_PER_REQUEST
+        ? `Select at most ${MAX_FIXES_PER_REQUEST} findings per request.`
+        : null)
+
+  async function requestDrawerFix(findingId: string) {
+    // MK8.2 uses the default provider.
+    await fixesApi.request(project.id, [findingId])
+    navigate(`/projects/${project.id}/fixes`)
+  }
+
   const allShownSelected = items.length > 0 && items.every((i) => selected.has(i.id))
 
   function toggle(id: string) {
@@ -265,8 +298,9 @@ export default function FindingsPage() {
           <button
             type="button"
             className="btn p sm"
-            disabled
-            title="Add an API key in Profile and Settings to use AI fixes"
+            disabled={!!selectionBlocked}
+            title={selectionBlocked ?? undefined}
+            onClick={() => setRequesting(true)}
           >
             Request AI Fix
           </button>
@@ -281,9 +315,17 @@ export default function FindingsPage() {
             </button>
           )}
           <span style={{ flex: 1 }} />
-          <span className="help" style={{ margin: 0 }}>
-            <Link to="/settings/ai-providers">Add an API key in Profile and Settings to use AI fixes</Link>
-          </span>
+          {!hasProvider ? (
+            <span className="help" style={{ margin: 0 }}>
+              <Link to="/settings/ai-providers">Add an API key in Profile and Settings to use AI fixes</Link>
+            </span>
+          ) : (
+            selectionBlocked && (
+              <span className="help" style={{ margin: 0 }}>
+                {selectionBlocked}
+              </span>
+            )
+          )}
         </div>
       )}
 
@@ -385,6 +427,18 @@ export default function FindingsPage() {
           onStatus={(status) => changeStatus([openId], status)}
           busy={busy}
           version={reload}
+          fixBlocked={fixBlocked}
+          onRequestFix={() => requestDrawerFix(openId)}
+        />
+      )}
+      {requesting && ai && (
+        <RequestFixDialog
+          projectId={project.id}
+          findingIds={chosen.map((i) => i.id)}
+          providers={ai.providers}
+          defaultProvider={ai.default_provider}
+          onClose={() => setRequesting(false)}
+          onRequested={() => navigate(`/projects/${project.id}/fixes`)}
         />
       )}
     </div>

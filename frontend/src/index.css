@@ -246,3 +246,23 @@ tr.current td { background: #0969da14; }
 .popover { position: absolute; right: 0; top: 42px; width: 300px; z-index: 30; padding: 16px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12); }
 .popover .choice { margin-bottom: 6px; }
 .inset { border: 1px dashed var(--border); border-radius: 6px; padding: 10px 12px; }
+
+/* M8: AI providers and AI fixes (MK3.4, MK9.1) */
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 960px) { .grid3 { grid-template-columns: 1fr; } }
+.col { display: flex; flex-direction: column; }
+div.in { display: flex; align-items: center; }
+.info { border: 1px solid #0969da55; background: #0969da12; border-radius: 6px; padding: 12px 16px; font-size: 13px; }
+.errbox { display: flex; gap: 12px; border: 1px solid var(--danger); background: #cf222e12; color: var(--danger); border-radius: 6px; padding: 10px 14px; font-size: 13px; }
+.fix-card { padding: 16px; margin-bottom: 14px; }
+.fix-diff { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.fix-diff > div { min-width: 0; }
+.fix-diff > div + div { border-left: 1px solid var(--border); }
+.fix-diff .pane-h { padding: 6px 10px; background: var(--bg-alt); border-bottom: 1px solid var(--border); font-size: 12px; font-weight: 600; }
+.fix-diff .code { border: 0; border-radius: 0; }
+.code .ln.del { background: #cf222e1f; }
+.code .ln.add { background: #2ea0431f; }
+.code .ln.empty { background: var(--bg-alt); }
+.code .ln.gap { color: var(--subtle); justify-content: center; }
+.skeleton { background: var(--bg-alt); border-radius: 6px; padding: 14px; }
+.skeleton div { height: 10px; background: var(--border); border-radius: 4px; margin: 8px 0; opacity: 0.6; }

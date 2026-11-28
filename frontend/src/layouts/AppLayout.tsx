@@ -39,6 +39,9 @@ export default function AppLayout() {
               <NavLink to={`/projects/${projectId}/findings`} className={cls}>
                 Findings
               </NavLink>
+              <NavLink to={`/projects/${projectId}/fixes`} className={cls}>
+                AI Fixes
+              </NavLink>
               <NavLink to={`/projects/${projectId}/scans`} className={cls}>
                 Scans
               </NavLink>

@@ -29,11 +29,3 @@ export default function SettingsPage() {
   )
 }
 
-export function ComingSoonTab({ name }: { name: string }) {
-  return (
-    <div className="card">
-      <h3>{name}</h3>
-      <p className="muted">This tab is built in a later milestone.</p>
-    </div>
-  )
-}
