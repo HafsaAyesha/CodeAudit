@@ -484,3 +484,42 @@ def test_scans_are_private(user_client, client, inline):
     assert client.get(f"/api/projects/{project_id}/scans/1").status_code == 404
     response = client.post(f"/api/projects/{project_id}/scans", json={"analysers": ["STATIC"]})
     assert response.status_code == 404
+
+
+# ------------------------------------------------------------------ with the real analysers
+
+
+@pytest.fixture
+def inline_real(monkeypatch):
+    def run(scan_id: int) -> None:
+        session = get_sessionmaker()()
+        try:
+            run_scan(session, scan_id)
+        finally:
+            session.close()
+
+    monkeypatch.setattr(scan_service, "_enqueue", run)
+
+
+def test_full_scan_with_real_analysers(user_client, inline_real, db):
+    sample = Path(__file__).parent / "fixtures" / "sample_repo"
+    files = {str(p.relative_to(sample)): p.read_bytes() for p in sample.rglob("*.py")}
+    project_id, _ = upload_project(user_client, files)
+    options = user_client.get(f"/api/projects/{project_id}/scan-options").json()
+    assert [a["id"] for a in options["analysers"] if a["available"]] == [
+        "STATIC",
+        "ARCHITECTURE",
+        "SE_STANDARDS",
+    ]
+    result = scan(user_client, project_id, ["STATIC", "ARCHITECTURE", "SE_STANDARDS"])
+    assert result["status"] == "COMPLETED", result
+    assert {r["status"] for r in result["analyser_runs"]} == {"DONE"}
+    by_analyser = result["summary"]["by_analyser"]
+    assert by_analyser["STATIC"] >= 20
+    assert by_analyser["ARCHITECTURE"] == 1  # module cycle only: no layers configured
+    assert by_analyser["SE_STANDARDS"] >= 10
+    rules = {f.rule_id for f in findings(db)}
+    assert {"CA-SEC-001", "CA-BUG-005", "CA-ARCH-003", "CA-SE-010"} <= rules
+    # Scanning the same code again changes nothing.
+    again = scan(user_client, project_id, ["STATIC", "ARCHITECTURE", "SE_STANDARDS"])
+    assert again["summary"]["new"] == 0 and again["summary"]["fixed"] == 0

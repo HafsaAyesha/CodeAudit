@@ -20,6 +20,13 @@ dependencies = [
     "httpx>=0.28",
     "pyjwt[crypto]>=2.10",
     "networkx>=3.4",
+    "bandit>=1.9.4",
+    "detect-secrets>=1.5.0",
+    "pylint>=4.1.4",
+    "mypy>=2.4.1",
+    "radon>=6.0.1",
+    "vulture>=2.16",
+    "pycodestyle>=2.15.0",
 ]
 
 [dependency-groups]
@@ -31,6 +38,7 @@ dev = [
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+extend-exclude = ["tests/fixtures"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
