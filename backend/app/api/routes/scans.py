@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -13,7 +13,8 @@ from app.analysis.rules import ANALYSER_NAMES, ANALYSERS
 from app.api.deps import current_user
 from app.core.db import get_db
 from app.core.errors import ApiError
-from app.models import ArchitectureLayer, Scan, User
+from app.models import ArchitectureLayer, GitHubConnection, Scan, User
+from app.services import github
 from app.services import scans as scan_service
 from app.services.projects import owned_project
 
@@ -23,6 +24,10 @@ router = APIRouter(prefix="/projects/{project_id}", tags=["scans"])
 class StartScanIn(BaseModel):
     scan_type: Literal["FULL", "DIFF_AWARE"] = "FULL"
     analysers: list[str]
+    diff_mode: Literal["PULL_REQUEST", "REVISIONS"] | None = None
+    pr_number: int | None = None
+    base: str | None = Field(default=None, max_length=255)
+    head: str | None = Field(default=None, max_length=255)
 
 
 class AnalyserRunOut(BaseModel):
@@ -34,6 +39,7 @@ class AnalyserRunOut(BaseModel):
 
 class ScanOut(BaseModel):
     id: int
+    diff: dict | None = None
     scan_number: int
     scan_type: str
     diff_mode: str | None
@@ -56,7 +62,8 @@ class ScanOut(BaseModel):
 
 def scan_out(scan: Scan) -> ScanOut:
     return ScanOut(
-        **{k: getattr(scan, k) for k in ScanOut.model_fields if k != "analyser_runs"},
+        **{k: getattr(scan, k) for k in ScanOut.model_fields if k not in ("analyser_runs", "diff")},
+        diff=(scan.config_snapshot or {}).get("diff"),
         analyser_runs=[
             AnalyserRunOut(
                 analyser=r.analyser,
@@ -90,7 +97,10 @@ def scan_options(
             }
             for a in ANALYSERS
         ],
-        "diff_aware_supported": False,  # Milestone 7
+        # LI-7: diff-aware scans and PR comments are for GitHub projects only.
+        "diff_aware_supported": project.source_type == "GITHUB",
+        "pr_comments_enabled": project.source_type == "GITHUB"
+        and project.configuration.pr_comments_enabled,
         "has_layers": has_layers is not None,
         "active_scan": scan_service.active_scan(db, project.id) is not None,
     }
@@ -104,9 +114,13 @@ def start_scan(
     db: Session = Depends(get_db),
 ):
     project = owned_project(db, user, project_id)
-    if body.scan_type != "FULL":
-        raise ApiError(422, "validation_error", "Diff-aware scans are not available yet.")
-    scan = scan_service.create_full_scan(db, project, body.analysers)
+    diff = None
+    if body.scan_type == "DIFF_AWARE":
+        # GitHub is asked before the project row is locked for creating the scan.
+        diff = scan_service.resolve_diff(
+            db, project, body.diff_mode, body.pr_number, body.base, body.head
+        )
+    scan = scan_service.create_scan(db, project, body.analysers, diff)
     scan_service.enqueue(scan.id)
     db.refresh(scan)
     return scan_out(scan)
@@ -160,3 +174,46 @@ def get_scan(
     if scan is None:
         raise ApiError(404, "not_found", "Scan not found.")
     return scan_out(scan)
+
+
+class PullRequestOut(BaseModel):
+    number: int
+    title: str
+    author: str | None
+    head_ref: str
+    base_ref: str
+    updated_at: str | None
+
+
+@router.get("/pull-requests", response_model=list[PullRequestOut])
+def pull_requests(
+    project_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)
+):
+    """FR6.11: open Pull Requests whose base is the project's branch (E6.6)."""
+    project = owned_project(db, user, project_id)
+    if project.source_type != "GITHUB":
+        raise ApiError(422, "validation_error", "Available for GitHub projects only.")
+    conn = db.query(GitHubConnection).filter_by(user_id=user.id).one_or_none()
+    if conn is None or conn.status != "CONNECTED":
+        raise ApiError(409, "github_invalid", "GitHub authorization required.")
+    try:
+        pulls = github.list_pull_requests(
+            conn.installation_id, project.github_repo_full_name or "", project.branch or ""
+        )
+    except github.GitHubError as exc:
+        if exc.auth_failed:
+            conn.status = "INVALID"
+            db.commit()
+            raise ApiError(409, "github_invalid", "GitHub authorization required.") from exc
+        raise ApiError(502, "github_error", str(exc)) from exc
+    return [
+        PullRequestOut(
+            number=p.number,
+            title=p.title,
+            author=p.author,
+            head_ref=p.head_ref,
+            base_ref=p.base_ref,
+            updated_at=p.updated_at,
+        )
+        for p in pulls
+    ]

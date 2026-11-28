@@ -8,7 +8,14 @@ from app.models.project import (
     ProjectConfiguration,
 )
 from app.models.repository import GitHubConnection, LocalRepository, RepositoryVersion, StoredFile
-from app.models.scan import AnalyserRun, Finding, Scan, ScanAnalyserCoverage, ScanFinding
+from app.models.scan import (
+    AnalyserRun,
+    Finding,
+    PrComment,
+    Scan,
+    ScanAnalyserCoverage,
+    ScanFinding,
+)
 from app.models.user import PasswordResetToken, User, UserSession
 
 __all__ = [
@@ -17,6 +24,7 @@ __all__ = [
     "Scan",
     "ScanAnalyserCoverage",
     "ScanFinding",
+    "PrComment",
     "ArchitectureLayer",
     "Base",
     "LayerDependency",

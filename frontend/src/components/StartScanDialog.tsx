@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { errorDetail } from '../api/client'
 import type { Analyser, Project } from '../api/projects'
-import { scansApi, type Scan, type ScanOptions } from '../api/scans'
+import { githubApi } from '../api/repositories'
+import { scansApi, type PullRequest, type Scan, type ScanOptions, type StartScan } from '../api/scans'
 import { formatDate } from '../lib/format'
 import { ANALYSER_SHORT } from '../lib/scans'
 import { Alert } from './Alert'
@@ -14,6 +15,14 @@ export default function StartScanDialog({ project, onClose, onStarted }: Props) 
   const [selected, setSelected] = useState<Analyser[]>([])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [type, setType] = useState<'FULL' | 'DIFF_AWARE'>('FULL')
+  const [mode, setMode] = useState<'PULL_REQUEST' | 'REVISIONS'>('PULL_REQUEST')
+  const [pulls, setPulls] = useState<PullRequest[] | null>(null)
+  const [pullsError, setPullsError] = useState<string | null>(null)
+  const [pr, setPr] = useState<number | null>(null)
+  const [branches, setBranches] = useState<string[]>([])
+  const [base, setBase] = useState(project.branch ?? '')
+  const [head, setHead] = useState('')
 
   useEffect(() => {
     scansApi
@@ -32,8 +41,28 @@ export default function StartScanDialog({ project, onClose, onStarted }: Props) 
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
+  // E6.6: load the open Pull Requests (and branches for Revisions) when Diff-aware is chosen.
+  useEffect(() => {
+    if (type !== 'DIFF_AWARE' || pulls !== null || pullsError) return
+    scansApi
+      .pullRequests(project.id)
+      .then((p) => {
+        setPulls(p)
+        if (p.length) setPr(p[0].number)
+      })
+      .catch((err) => setPullsError(errorDetail(err).message))
+    if (project.github_repo_full_name)
+      githubApi
+        .branches(project.github_repo_full_name)
+        .then(setBranches)
+        .catch(() => setBranches([]))
+  }, [type, pulls, pullsError, project.id, project.github_repo_full_name])
+
   const shown = options?.analysers.filter((a) => a.enabled) ?? []
   const none = options !== null && selected.length === 0
+  const sameRevs = type === 'DIFF_AWARE' && mode === 'REVISIONS' && !!base.trim() && base.trim() === head.trim()
+  const diffIncomplete =
+    type === 'DIFF_AWARE' && (mode === 'PULL_REQUEST' ? pr === null : !base.trim() || !head.trim() || sameRevs)
 
   function toggle(id: Analyser) {
     setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]))
@@ -43,7 +72,13 @@ export default function StartScanDialog({ project, onClose, onStarted }: Props) 
     setBusy(true)
     setError(null)
     try {
-      onStarted(await scansApi.start(project.id, selected))
+      const body: StartScan =
+        type === 'FULL'
+          ? { scan_type: 'FULL', analysers: selected }
+          : mode === 'PULL_REQUEST'
+            ? { scan_type: 'DIFF_AWARE', analysers: selected, diff_mode: 'PULL_REQUEST', pr_number: pr! }
+            : { scan_type: 'DIFF_AWARE', analysers: selected, diff_mode: 'REVISIONS', base: base.trim(), head: head.trim() }
+      onStarted(await scansApi.start(project.id, body))
     } catch (err) {
       setError(errorDetail(err).message)
       setBusy(false)
@@ -71,35 +106,95 @@ export default function StartScanDialog({ project, onClose, onStarted }: Props) 
                 <div>
                   <label className="l">Scan type</label>
                   <div className="seg" role="group" aria-label="Scan type">
-                    <button type="button" className="on" aria-pressed="true">
+                    <button type="button" className={type === 'FULL' ? 'on' : ''} aria-pressed={type === 'FULL'} onClick={() => setType('FULL')}>
                       Full
                     </button>
                     {project.source_type === 'GITHUB' && (
                       <button
                         type="button"
+                        className={type === 'DIFF_AWARE' ? 'on' : ''}
+                        aria-pressed={type === 'DIFF_AWARE'}
                         disabled={!options.diff_aware_supported}
-                        title={options.diff_aware_supported ? undefined : 'Diff-aware scans are not available yet.'}
+                        onClick={() => setType('DIFF_AWARE')}
                       >
                         Diff-aware
                       </button>
                     )}
                   </div>
                 </div>
-                <div>
-                  <label className="l">Target</label>
-                  <div className="mono" style={{ paddingTop: 6 }}>
-                    {project.source_type === 'LOCAL'
-                      ? `v${project.local_version}${
-                          project.local_uploaded_at ? ` · uploaded ${formatDate(project.local_uploaded_at)}` : ''
-                        }`
-                      : `${project.branch} · latest commit`}
+                {type === 'FULL' && (
+                  <div>
+                    <label className="l">Target</label>
+                    <div className="mono" style={{ paddingTop: 6 }}>
+                      {project.source_type === 'LOCAL'
+                        ? `v${project.local_version}${
+                            project.local_uploaded_at ? ` · uploaded ${formatDate(project.local_uploaded_at)}` : ''
+                          }`
+                        : `${project.branch} · latest commit`}
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
               {project.source_type === 'LOCAL' && (
                 <p className="help" style={{ marginTop: -8, marginBottom: 16 }}>
                   Diff-aware scans and PR comments are available for GitHub projects only.
                 </p>
+              )}
+
+              {type === 'DIFF_AWARE' && (
+                <>
+                  <label className="l">Compare by</label>
+                  <div className="row" style={{ gap: 20, marginBottom: 12 }}>
+                    <label className="row choice">
+                      <input type="radio" name="diff-mode" checked={mode === 'PULL_REQUEST'} onChange={() => setMode('PULL_REQUEST')} />
+                      Pull Request
+                    </label>
+                    <label className="row choice">
+                      <input type="radio" name="diff-mode" checked={mode === 'REVISIONS'} onChange={() => setMode('REVISIONS')} />
+                      Revisions
+                    </label>
+                  </div>
+                  {mode === 'PULL_REQUEST' ? (
+                    <div style={{ marginBottom: 16 }}>
+                      <label className="l" htmlFor="pr-select">
+                        Pull Request
+                      </label>
+                      {pullsError && <p className="err-t">{pullsError}</p>}
+                      {!pulls && !pullsError && <p className="muted">Loading Pull Requests…</p>}
+                      {pulls && pulls.length === 0 && <p className="muted">No open Pull Requests</p>}
+                      {pulls && pulls.length > 0 && (
+                        <select id="pr-select" className="in" value={pr ?? ''} onChange={(e) => setPr(Number(e.target.value))}>
+                          {pulls.map((p) => (
+                            <option key={p.number} value={p.number}>
+                              #{p.number} {p.title} ({p.head_ref} → {p.base_ref})
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="grid2" style={{ marginBottom: 16 }}>
+                      <datalist id="branch-list">
+                        {branches.map((b) => (
+                          <option key={b} value={b} />
+                        ))}
+                      </datalist>
+                      <div>
+                        <label className="l small" htmlFor="base-ref">
+                          Base
+                        </label>
+                        <input id="base-ref" className="in mono" list="branch-list" value={base} onChange={(e) => setBase(e.target.value)} placeholder="Branch or commit" />
+                      </div>
+                      <div>
+                        <label className="l small" htmlFor="head-ref">
+                          Head
+                        </label>
+                        <input id="head-ref" className="in mono" list="branch-list" value={head} onChange={(e) => setHead(e.target.value)} placeholder="Branch or commit" />
+                      </div>
+                      {sameRevs && <p className="err-t">Base and head must be different.</p>}
+                    </div>
+                  )}
+                </>
               )}
 
               <label className="l">Analysis modules to run</label>
@@ -131,6 +226,9 @@ export default function StartScanDialog({ project, onClose, onStarted }: Props) 
               {selected.includes('ARCHITECTURE') && !options.has_layers && (
                 <Alert kind="info">Only module dependency cycles will be checked.</Alert>
               )}
+              {type === 'DIFF_AWARE' && mode === 'PULL_REQUEST' && options.pr_comments_enabled && (
+                <Alert kind="info">PR comments will be posted for this Pull Request.</Alert>
+              )}
               {options.active_scan && <Alert kind="info">A scan is already running for this project.</Alert>}
             </>
           )}
@@ -142,7 +240,7 @@ export default function StartScanDialog({ project, onClose, onStarted }: Props) 
           <button
             type="button"
             className="btn p"
-            disabled={!options || none || busy || options.active_scan}
+            disabled={!options || none || busy || options.active_scan || diffIncomplete}
             onClick={start}
           >
             {busy ? 'Starting…' : 'Start Scan'}

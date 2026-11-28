@@ -106,7 +106,14 @@ export default function ScanHistoryTab() {
                   <tr key={scan.id}>
                     <td className="b">#{scan.scan_number}</td>
                     <td>{scanTypeLabel(scan)}</td>
-                    <td>{scan.pr_number ? `PR #${scan.pr_number}` : '–'}</td>
+                    <td>
+                      {scan.pr_number ? `PR #${scan.pr_number}` : scan.diff ? `${scan.diff.base_ref}…${scan.diff.head_ref}` : '–'}
+                      {scan.summary?.pr_comments_posted != null && (
+                        <div className="help" style={{ margin: 0 }}>
+                          {scan.summary.pr_comments_posted} comment{scan.summary.pr_comments_posted === 1 ? '' : 's'} posted
+                        </div>
+                      )}
+                    </td>
                     <td className="mono">{revisionLabel(scan)}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>
                       {scan.selected_analysers.map((a) => (

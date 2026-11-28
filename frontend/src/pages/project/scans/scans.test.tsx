@@ -4,13 +4,15 @@ import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { projectsApi, type Project } from '../../../api/projects'
 import { scansApi, type Scan, type ScanOptions } from '../../../api/scans'
+import { githubApi } from '../../../api/repositories'
 import ProjectLayout from '../../../layouts/ProjectLayout'
 import ScansPage from './ScansPage'
 
 vi.mock('../../../api/projects', () => ({ projectsApi: { get: vi.fn() } }))
+vi.mock('../../../api/repositories', () => ({ githubApi: { branches: vi.fn() } }))
 vi.mock('../../../api/scans', async (orig) => ({
   ...(await orig<typeof import('../../../api/scans')>()),
-  scansApi: { options: vi.fn(), start: vi.fn(), current: vi.fn(), history: vi.fn() },
+  scansApi: { options: vi.fn(), start: vi.fn(), current: vi.fn(), history: vi.fn(), pullRequests: vi.fn() },
 }))
 
 const project: Project = {
@@ -28,13 +30,14 @@ const options: ScanOptions = {
     { id: 'SE_STANDARDS', name: 'SE Standards', enabled: false, available: true, unavailable_reason: null },
   ],
   diff_aware_supported: false,
+  pr_comments_enabled: false,
   has_layers: false,
   active_scan: false,
 }
 
 function makeScan(over: Partial<Scan> = {}): Scan {
   return {
-    id: 1, scan_number: 1, scan_type: 'FULL', diff_mode: null, pr_number: null, base_revision: null,
+    id: 1, diff: null, scan_number: 1, scan_type: 'FULL', diff_mode: null, pr_number: null, base_revision: null,
     head_revision: 'v2', source_context: 'local:3', selected_analysers: ['STATIC', 'ARCHITECTURE'],
     status: 'RUNNING', current_stage: 'ANALYSING', failure_reason: null, warnings: [],
     changed_file_count: null, summary: null, queued_at: '2026-10-20T10:00:00Z',
@@ -119,7 +122,7 @@ describe('Start scan dialog (MK6.2)', () => {
     const dialog = await screen.findByRole('dialog')
     await within(dialog).findByRole('checkbox', { name: /Static Analysis/ })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Start Scan' }))
-    expect(scansApi.start).toHaveBeenCalledWith(7, ['STATIC', 'ARCHITECTURE'])
+    expect(scansApi.start).toHaveBeenCalledWith(7, { scan_type: 'FULL', analysers: ['STATIC', 'ARCHITECTURE'] })
     expect(await screen.findByRole('heading', { name: /Scan #1 · Full/ })).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Start Scan' })).toBeDisabled()
@@ -135,6 +138,64 @@ describe('Start scan dialog (MK6.2)', () => {
     await within(dialog).findByRole('checkbox', { name: /Static Analysis/ })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Start Scan' }))
     expect(await within(dialog).findByRole('alert')).toBeInTheDocument()
+  })
+})
+
+describe('Diff-aware scans (MK6.2)', () => {
+  const ghProject: Project = {
+    ...project, source_type: 'GITHUB', github_repo_full_name: 'acme-labs/payments-service', branch: 'main',
+    local_repository_id: null, local_repository_name: null, local_version: null, local_uploaded_at: null,
+  }
+  beforeEach(() => {
+    vi.mocked(projectsApi.get).mockResolvedValue(ghProject)
+    vi.mocked(scansApi.options).mockResolvedValue({ ...options, diff_aware_supported: true, pr_comments_enabled: true })
+    vi.mocked(githubApi.branches).mockResolvedValue(['main', 'feature/refunds'])
+  })
+
+  async function openDiff() {
+    renderAt('/projects/7')
+    await userEvent.click(await screen.findByRole('button', { name: 'Start Scan' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Diff-aware' }))
+    return dialog
+  }
+
+  it('starts a Pull Request scan and says comments will be posted', async () => {
+    vi.mocked(scansApi.pullRequests).mockResolvedValue([
+      { number: 42, title: 'Add refund endpoint', author: 'sara', head_ref: 'feature/refunds', base_ref: 'main', updated_at: null },
+    ])
+    vi.mocked(scansApi.start).mockResolvedValue(makeScan({ status: 'QUEUED' }))
+    const dialog = await openDiff()
+    expect(await within(dialog).findByRole('combobox', { name: 'Pull Request' })).toHaveTextContent('#42 Add refund endpoint')
+    expect(within(dialog).getByText('PR comments will be posted for this Pull Request.')).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Start Scan' }))
+    expect(scansApi.start).toHaveBeenCalledWith(7, {
+      scan_type: 'DIFF_AWARE', analysers: ['STATIC', 'ARCHITECTURE'], diff_mode: 'PULL_REQUEST', pr_number: 42,
+    })
+  })
+
+  it('says when there are no open Pull Requests (E6.6)', async () => {
+    vi.mocked(scansApi.pullRequests).mockResolvedValue([])
+    const dialog = await openDiff()
+    expect(await within(dialog).findByText('No open Pull Requests')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Start Scan' })).toBeDisabled()
+  })
+
+  it('compares revisions; base and head must differ (E6.7)', async () => {
+    vi.mocked(scansApi.pullRequests).mockResolvedValue([])
+    vi.mocked(scansApi.start).mockResolvedValue(makeScan({ status: 'QUEUED' }))
+    const dialog = await openDiff()
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Revisions' }))
+    const head = within(dialog).getByLabelText('Head')
+    await userEvent.type(head, 'main')
+    expect(within(dialog).getByText('Base and head must be different.')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Start Scan' })).toBeDisabled()
+    await userEvent.clear(head)
+    await userEvent.type(head, 'feature/refunds')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Start Scan' }))
+    expect(scansApi.start).toHaveBeenCalledWith(7, {
+      scan_type: 'DIFF_AWARE', analysers: ['STATIC', 'ARCHITECTURE'], diff_mode: 'REVISIONS', base: 'main', head: 'feature/refunds',
+    })
   })
 })
 
