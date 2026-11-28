@@ -3,6 +3,7 @@
 from sqlalchemy.orm import Session
 
 from app.models import User
+from app.services.storage import get_store, user_prefix
 
 
 def account_has_running_work(db: Session, user: User) -> bool:
@@ -16,7 +17,8 @@ def account_has_running_work(db: Session, user: User) -> bool:
 def delete_account(db: Session, user: User) -> None:
     """Delete the user and, through ON DELETE CASCADE, every row they own.
 
-    Stored archives and saved indexes on disk are removed here too once uploads exist (M2).
+    Stored archives are removed too (FR3.6).
     """
+    get_store(db).delete_prefix(user_prefix(user.id))
     db.delete(user)
     db.commit()

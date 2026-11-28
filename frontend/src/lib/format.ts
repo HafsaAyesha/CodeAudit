@@ -7,3 +7,31 @@ export function initials(name: string) {
     .map((p) => p[0]!.toUpperCase())
     .join('')
 }
+
+export function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+export function formatDate(iso: string) {
+  return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+/** "2 hours ago", "Yesterday", "3 days ago"… */
+export function timeAgo(iso: string, now = Date.now()) {
+  const s = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000))
+  if (s < 60) return 'just now'
+  const m = Math.round(s / 60)
+  if (m < 60) return `${m} min ago`
+  const h = Math.round(m / 60)
+  if (h < 24) return `${h} hour${h === 1 ? '' : 's'} ago`
+  const d = Math.round(h / 24)
+  if (d === 1) return 'Yesterday'
+  if (d < 7) return `${d} days ago`
+  const w = Math.round(d / 7)
+  if (d < 30) return `${w} week${w === 1 ? '' : 's'} ago`
+  return formatDate(iso)
+}
+
+export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024

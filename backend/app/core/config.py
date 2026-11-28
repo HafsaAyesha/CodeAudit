@@ -21,7 +21,9 @@ class Settings(BaseSettings):
     # Fernet key for provider API keys (SEC-3). Must be set in production.
     fernet_key: str = ""
 
-    # Storage for uploaded archives and saved repository indexes.
+    # Where uploaded archives are kept: "local" (a directory, for development) or "database"
+    # (PostgreSQL, for production where the API and worker run as separate services).
+    storage_backend: str = "local"
     storage_dir: str = "/tmp/codeaudit/storage"
     workspace_dir: str = "/tmp/codeaudit/workspaces"
 
@@ -34,6 +36,20 @@ class Settings(BaseSettings):
     smtp_from: str = "CodeAudit <no-reply@codeaudit.local>"
     smtp_starttls: bool = True
 
+    # CodeAudit GitHub App (SI-1). Private key is the PEM text; newlines may be written as \\n.
+    github_app_id: str = ""
+    github_app_slug: str = ""
+    github_app_client_id: str = ""
+    github_app_client_secret: str = ""
+    github_app_private_key: str = ""
+    github_api_url: str = "https://api.github.com"
+    github_web_url: str = "https://github.com"
+
+    # Local repository upload limits (FR3.17).
+    upload_max_bytes: int = 50 * 1024 * 1024
+    upload_max_python_files: int = 500
+    upload_max_entries: int = 20000
+
     session_cookie_name: str = "codeaudit_session"
     login_max_failures: int = 5
     login_lockout_minutes: int = 15
@@ -45,6 +61,14 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.environment == "production"
+
+    @property
+    def github_configured(self) -> bool:
+        return bool(self.github_app_id and self.github_app_private_key and self.github_app_slug)
+
+    @property
+    def github_private_key_pem(self) -> str:
+        return self.github_app_private_key.replace("\\n", "\n")
 
     @property
     def cors_origin_list(self) -> list[str]:

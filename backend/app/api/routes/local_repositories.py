@@ -1,0 +1,193 @@
+"""Local repository uploads and versions (MK3.3, FR3.16 to FR3.21, FR10.1, FR10.2)."""
+
+import re
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, Form, UploadFile
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from app.api.deps import current_user
+from app.core.config import get_settings
+from app.core.db import get_db
+from app.core.errors import ApiError
+from app.models import LocalRepository, RepositoryVersion, User
+from app.services.archives import ArchiveRejected, inspect_archive
+from app.services.repositories import (
+    cancel_unfinished_fix_work,
+    linked_project_name,
+)
+from app.services.storage import get_store, local_repo_prefix
+
+router = APIRouter(prefix="/local-repositories", tags=["local repositories"])
+
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,99}$")
+
+
+class VersionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    version_number: int
+    archive_size_bytes: int
+    extracted_size_bytes: int
+    python_file_count: int
+    uploaded_at: datetime
+
+
+class LocalRepositoryOut(BaseModel):
+    id: int
+    name: str
+    latest_version: int
+    created_at: datetime
+    linked_project: str | None
+    current: VersionOut
+    versions: list[VersionOut]
+
+
+def _out(db: Session, repo: LocalRepository) -> LocalRepositoryOut:
+    versions = [VersionOut.model_validate(v) for v in repo.versions]
+    return LocalRepositoryOut(
+        id=repo.id,
+        name=repo.name,
+        latest_version=repo.latest_version,
+        created_at=repo.created_at,
+        linked_project=linked_project_name(db, repo),
+        current=versions[0],
+        versions=versions,
+    )
+
+
+def _owned(db: Session, user: User, repo_id: int) -> LocalRepository:
+    repo = db.scalar(
+        select(LocalRepository)
+        .where(LocalRepository.id == repo_id, LocalRepository.user_id == user.id)
+        .options(selectinload(LocalRepository.versions))
+    )
+    if repo is None:  # also covers other users' repositories (SEC-1)
+        raise ApiError(404, "not_found", "Repository not found.")
+    return repo
+
+
+def _check_name(name: str) -> str:
+    name = name.strip()
+    if not NAME_RE.match(name):
+        raise ApiError(
+            422,
+            "validation_error",
+            "Please correct the highlighted fields.",
+            fields={"name": "Use 1 to 100 letters, numbers, spaces, dots, dashes or underscores."},
+        )
+    return name
+
+
+def _receive(upload: UploadFile, workdir: Path) -> Path:
+    """Copy the upload to disk, stopping as soon as it passes the size limit."""
+    settings = get_settings()
+    if not (upload.filename or "").lower().endswith(".zip"):
+        raise ArchiveRejected("Only .zip files are accepted.")
+    dest = workdir / "upload.zip"
+    size = 0
+    with open(dest, "wb") as out:
+        while chunk := upload.file.read(1024 * 1024):
+            size += len(chunk)
+            if size > settings.upload_max_bytes:
+                raise ArchiveRejected("This archive is larger than 50 MB.")
+            out.write(chunk)
+    return dest
+
+
+def _store_version(db: Session, repo: LocalRepository, upload: UploadFile, number: int) -> None:
+    with tempfile.TemporaryDirectory(prefix="codeaudit-upload-") as tmp:
+        try:
+            path = _receive(upload, Path(tmp))
+            info = inspect_archive(path)
+        except ArchiveRejected as exc:
+            raise ApiError(422, "archive_rejected", str(exc)) from exc
+        key = f"{local_repo_prefix(repo.user_id, repo.id)}archive.zip"
+        get_store(db).put(key, path)  # only the latest archive is kept (FR3.20)
+    repo.archive_path = key
+    repo.latest_version = number
+    db.add(
+        RepositoryVersion(
+            local_repository_id=repo.id,
+            version_number=number,
+            archive_size_bytes=info.archive_size_bytes,
+            extracted_size_bytes=info.extracted_size_bytes,
+            python_file_count=info.python_file_count,
+        )
+    )
+
+
+@router.get("", response_model=list[LocalRepositoryOut])
+def list_repositories(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    repos = db.scalars(
+        select(LocalRepository)
+        .where(LocalRepository.user_id == user.id)
+        .options(selectinload(LocalRepository.versions))
+        .order_by(LocalRepository.created_at.desc())
+    ).all()
+    return [_out(db, r) for r in repos]
+
+
+@router.post("", status_code=201, response_model=LocalRepositoryOut)
+def upload_repository(
+    name: str = Form(...),
+    file: UploadFile = File(...),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """E3.20 to E3.22: validate, store and register as v1."""
+    name = _check_name(name)
+    if db.scalar(
+        select(LocalRepository.id).where(
+            LocalRepository.user_id == user.id, LocalRepository.name == name
+        )
+    ):
+        raise ApiError(
+            409,
+            "name_taken",
+            "You already have a repository with this name.",
+            fields={"name": "You already have a repository with this name."},
+        )
+    repo = LocalRepository(user_id=user.id, name=name, latest_version=1)
+    db.add(repo)
+    db.flush()
+    try:
+        _store_version(db, repo, file, 1)
+    except ApiError:
+        db.rollback()
+        raise
+    db.commit()
+    return _out(db, _owned(db, user, repo.id))
+
+
+@router.post("/{repo_id}/versions", status_code=201, response_model=LocalRepositoryOut)
+def upload_version(
+    repo_id: int,
+    file: UploadFile = File(...),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """E3.23: add the next version and cancel unfinished fix work for the previous one."""
+    repo = _owned(db, user, repo_id)
+    _store_version(db, repo, file, repo.latest_version + 1)
+    cancel_unfinished_fix_work(db, repo)
+    db.commit()
+    db.expire(repo)
+    return _out(db, _owned(db, user, repo.id))
+
+
+@router.delete("/{repo_id}", status_code=204)
+def delete_repository(
+    repo_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> None:
+    """FR3.21: blocked while linked to a project (E3.26)."""
+    repo = _owned(db, user, repo_id)
+    if linked_project_name(db, repo):
+        raise ApiError(409, "linked_to_project", "Delete the linked project first.")
+    get_store(db).delete_prefix(local_repo_prefix(user.id, repo.id))
+    db.delete(repo)
+    db.commit()

@@ -1,5 +1,6 @@
 import { NavLink, Outlet } from 'react-router'
 import { useAuth } from '../auth/auth'
+import { ConfirmButton } from '../components/ConfirmButton'
 import { initials } from '../lib/format'
 
 const nav = [
@@ -37,9 +38,9 @@ export default function AppLayout() {
                 </div>
               </div>
             </div>
-            <button type="button" className="ni linklike" onClick={() => logout()}>
-              Log Out
-            </button>
+            <div style={{ marginTop: 10 }}>
+              <ConfirmButton label="Log Out" question="Log out?" className="btn sm" onConfirm={logout} />
+            </div>
           </div>
         )}
       </aside>

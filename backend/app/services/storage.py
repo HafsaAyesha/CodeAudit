@@ -1,0 +1,90 @@
+"""Private file storage for uploaded repository archives (Repository Storage, SDS 3.5).
+
+Two backends share one interface: a local directory for development and PostgreSQL for
+production. Stored files are never executed; the worker only extracts them into a temporary
+workspace for static analysis.
+"""
+
+import shutil
+from pathlib import Path
+from typing import Protocol
+
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.models import StoredFile
+
+
+class FileStore(Protocol):
+    def put(self, key: str, source: Path) -> None: ...
+    def get_to(self, key: str, dest: Path) -> None: ...
+    def delete_prefix(self, prefix: str) -> None: ...
+
+
+def _check_key(key: str) -> str:
+    if not key or key.startswith("/") or ".." in key.split("/"):
+        raise ValueError(f"Invalid storage key: {key!r}")
+    return key
+
+
+class LocalFileStore:
+    def __init__(self, root: str) -> None:
+        self.root = Path(root)
+
+    def _path(self, key: str) -> Path:
+        return self.root / _check_key(key)
+
+    def put(self, key: str, source: Path) -> None:
+        dest = self._path(key)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, dest)
+
+    def get_to(self, key: str, dest: Path) -> None:
+        shutil.copyfile(self._path(key), dest)
+
+    def delete_prefix(self, prefix: str) -> None:
+        target = self._path(prefix.rstrip("/"))
+        if target.is_dir():
+            shutil.rmtree(target, ignore_errors=True)
+        elif target.exists():
+            target.unlink()
+
+
+class DatabaseFileStore:
+    def __init__(self, db: Session) -> None:
+        self.db = db
+
+    def put(self, key: str, source: Path) -> None:
+        data = Path(source).read_bytes()
+        existing = self.db.get(StoredFile, _check_key(key))
+        if existing:
+            existing.data, existing.size_bytes = data, len(data)
+        else:
+            self.db.add(StoredFile(key=key, data=data, size_bytes=len(data)))
+        self.db.flush()
+
+    def get_to(self, key: str, dest: Path) -> None:
+        data = self.db.scalar(select(StoredFile.data).where(StoredFile.key == _check_key(key)))
+        if data is None:
+            raise FileNotFoundError(key)
+        Path(dest).write_bytes(data)
+
+    def delete_prefix(self, prefix: str) -> None:
+        _check_key(prefix.rstrip("/"))
+        self.db.execute(delete(StoredFile).where(StoredFile.key.startswith(prefix)))
+
+
+def get_store(db: Session) -> FileStore:
+    settings = get_settings()
+    if settings.storage_backend == "database":
+        return DatabaseFileStore(db)
+    return LocalFileStore(settings.storage_dir)
+
+
+def local_repo_prefix(user_id: int, repo_id: int) -> str:
+    return f"local/{user_id}/{repo_id}/"
+
+
+def user_prefix(user_id: int) -> str:
+    return f"local/{user_id}/"

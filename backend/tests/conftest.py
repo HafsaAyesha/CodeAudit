@@ -4,6 +4,7 @@ os.environ.setdefault(
     "DATABASE_URL", "postgresql+psycopg://codeaudit:codeaudit@localhost:5432/codeaudit_test"
 )
 os.environ.setdefault("ENVIRONMENT", "test")
+os.environ.setdefault("STORAGE_DIR", "/tmp/codeaudit-test/storage")
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

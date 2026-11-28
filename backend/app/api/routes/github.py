@@ -1,0 +1,227 @@
+"""GitHub App authorization and repository listing (MK3.2, FR3.7 to FR3.15)."""
+
+import secrets
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse, RedirectResponse
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from app.api.deps import current_user, get_auth
+from app.core.config import get_settings
+from app.core.db import get_db
+from app.core.errors import ApiError
+from app.models import GitHubConnection, User
+from app.services import github
+from app.services.github import GitHubError, GitHubNotConfigured
+
+router = APIRouter(prefix="/github", tags=["github"])
+
+STATE_COOKIE = "codeaudit_gh_state"
+
+
+class ConnectionOut(BaseModel):
+    configured: bool
+    connected: bool
+    status: str | None = None  # CONNECTED | INVALID
+    account_login: str | None = None
+    account_type: str | None = None
+    repository_count: int | None = None
+    connected_at: str | None = None
+    last_refreshed_at: str | None = None
+    manage_url: str | None = None
+    permissions: list[dict]
+
+
+class RepoOut(BaseModel):
+    id: int
+    full_name: str
+    name: str
+    private: bool
+    default_branch: str
+    updated_at: str | None
+
+
+class RepoListOut(BaseModel):
+    repositories: list[RepoOut]
+    last_refreshed_at: str
+
+
+def _connection_out(conn: GitHubConnection | None) -> ConnectionOut:
+    settings = get_settings()
+    out = ConnectionOut(
+        configured=settings.github_configured, connected=False, permissions=github.PERMISSIONS
+    )
+    if conn is None:
+        return out
+    installation = github.Installation(conn.installation_id, conn.account_login, conn.account_type)
+    return out.model_copy(
+        update={
+            "connected": True,
+            "status": conn.status,
+            "account_login": conn.account_login,
+            "account_type": conn.account_type,
+            "repository_count": conn.repository_count,
+            "connected_at": conn.connected_at.isoformat(),
+            "last_refreshed_at": conn.last_refreshed_at.isoformat()
+            if conn.last_refreshed_at
+            else None,
+            "manage_url": github.installation_settings_url(installation, conn.installation_id),
+        }
+    )
+
+
+def _connection(db: Session, user: User) -> GitHubConnection | None:
+    return db.query(GitHubConnection).filter_by(user_id=user.id).one_or_none()
+
+
+def _require_connection(db: Session, user: User) -> GitHubConnection:
+    conn = _connection(db, user)
+    if conn is None:
+        raise ApiError(409, "github_not_connected", "Connect GitHub first.")
+    if conn.status == "INVALID":
+        raise ApiError(409, "github_invalid", "GitHub authorization required.")
+    return conn
+
+
+def _github_failure(db: Session, conn: GitHubConnection, exc: GitHubError) -> ApiError:
+    """E3.16: an auth failure means the App was uninstalled or access was revoked."""
+    if exc.auth_failed:
+        conn.status = "INVALID"
+        db.commit()
+        return ApiError(409, "github_invalid", "GitHub authorization required.")
+    return ApiError(502, "github_error", str(exc))
+
+
+@router.get("/connection", response_model=ConnectionOut)
+def get_connection(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return _connection_out(_connection(db, user))
+
+
+@router.post("/connect")
+def start_connect(user: User = Depends(current_user)):
+    """E3.12: returns the GitHub URL to send the browser to, and sets a CSRF state cookie."""
+    settings = get_settings()
+    if not settings.github_configured:
+        raise ApiError(503, "github_not_configured", "GitHub integration is not configured.")
+    state = secrets.token_urlsafe(24)
+    response_body = {"url": github.install_url(state)}
+    response = JSONResponse(response_body)
+    response.set_cookie(
+        STATE_COOKIE,
+        f"{user.id}:{state}",
+        max_age=15 * 60,
+        httponly=True,
+        secure=settings.is_production,
+        samesite="lax",
+        path="/api/github",
+    )
+    return response
+
+
+def _back_to_settings(**params: str) -> RedirectResponse:
+    settings = get_settings()
+    url = f"{settings.frontend_url.rstrip('/')}/settings/github"
+    if params:
+        url += "?" + urlencode(params)
+    response = RedirectResponse(url, status_code=303)
+    response.delete_cookie(STATE_COOKIE, path="/api/github")
+    return response
+
+
+@router.get("/callback")
+def callback(
+    request: Request,
+    state: str | None = None,
+    code: str | None = None,
+    installation_id: int | None = None,
+    setup_action: str | None = None,
+    db: Session = Depends(get_db),
+):
+    """GitHub redirects here after the App is installed (or authorized).
+
+    The installation id in the URL is not trusted on its own: it is linked only if GitHub
+    confirms, with the user's own OAuth token, that this GitHub user can access it.
+    """
+    settings = get_settings()
+    try:
+        user = get_auth(request, db).user
+    except ApiError:
+        return RedirectResponse(f"{settings.frontend_url.rstrip('/')}/login", status_code=303)
+
+    expected = request.cookies.get(STATE_COOKIE, "")
+    if not state:
+        return _back_to_settings(error="GitHub authorization was not completed.")
+    if not secrets.compare_digest(expected, f"{user.id}:{state}"):
+        return _back_to_settings(error="GitHub authorization could not be verified. Try again.")
+    if not code:
+        if installation_id:
+            # Installed without the OAuth step: ask GitHub to authorize the user, keeping state.
+            return RedirectResponse(github.authorize_url(state), status_code=303)
+        return _back_to_settings(error="GitHub authorization was not completed.")
+    try:
+        user_token = github.exchange_user_code(code)
+        available = github.user_installation_ids(user_token)
+        if installation_id is None:
+            if not available:
+                return RedirectResponse(github.install_url(state), status_code=303)
+            installation_id = min(available)
+        elif installation_id not in available:
+            return _back_to_settings(error="That GitHub installation is not available to you.")
+        installation = github.get_installation(installation_id)
+        repos = github.list_repositories(installation_id)
+    except GitHubNotConfigured:
+        return _back_to_settings(error="GitHub integration is not configured.")
+    except GitHubError as exc:
+        return _back_to_settings(error=str(exc))
+
+    conn = _connection(db, user) or GitHubConnection(user_id=user.id)
+    conn.installation_id = installation.id
+    conn.account_login = installation.account_login
+    conn.account_type = installation.account_type
+    conn.status = "CONNECTED"
+    conn.repository_count = len(repos)
+    conn.connected_at = github.utcnow()
+    conn.last_refreshed_at = github.utcnow()
+    db.add(conn)
+    db.commit()
+    return _back_to_settings(connected="1")
+
+
+@router.get("/repositories", response_model=RepoListOut)
+def repositories(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """FR3.12 / FR3.14: always reloaded from GitHub (no webhooks)."""
+    conn = _require_connection(db, user)
+    try:
+        repos = github.list_repositories(conn.installation_id)
+    except GitHubError as exc:
+        raise _github_failure(db, conn, exc) from exc
+    conn.repository_count = len(repos)
+    conn.last_refreshed_at = github.utcnow()
+    db.commit()
+    return RepoListOut(
+        repositories=[RepoOut(**r.__dict__) for r in repos],
+        last_refreshed_at=conn.last_refreshed_at.isoformat(),
+    )
+
+
+@router.get("/repositories/{owner}/{repo}/branches")
+def branches(
+    owner: str, repo: str, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> dict[str, list[str]]:
+    conn = _require_connection(db, user)
+    try:
+        return {"branches": github.list_branches(conn.installation_id, f"{owner}/{repo}")}
+    except GitHubError as exc:
+        raise _github_failure(db, conn, exc) from exc
+
+
+@router.delete("/connection", status_code=204)
+def revoke(user: User = Depends(current_user), db: Session = Depends(get_db)) -> None:
+    """FR3.11: unlink the installation. GitHub projects keep their history but cannot be
+    scanned until GitHub is authorized again. Uninstalling the App is done on GitHub."""
+    conn = _connection(db, user)
+    if conn is not None:
+        db.delete(conn)
+        db.commit()
