@@ -142,3 +142,25 @@ class ScanFinding(Base):
     )
     severity: Mapped[str] = mapped_column(String(10), nullable=False)
     evidence: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+
+
+class PrComment(Base):
+    """A finding already posted to a Pull Request, so later scans of the PR don't repeat it."""
+
+    __tablename__ = "pr_comments"
+    __table_args__ = (UniqueConstraint("project_id", "pr_number", "finding_id"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    pr_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    finding_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("findings.id", ondelete="CASCADE"), nullable=False
+    )
+    scan_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("scans.id", ondelete="CASCADE"), nullable=False
+    )
+    posted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )

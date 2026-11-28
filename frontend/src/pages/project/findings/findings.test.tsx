@@ -30,7 +30,7 @@ const project: Project = {
 }
 
 const scan: Scan = {
-  id: 2, scan_number: 2, scan_type: 'FULL', diff_mode: null, pr_number: null, base_revision: null,
+  id: 2, diff: null, scan_number: 2, scan_type: 'FULL', diff_mode: null, pr_number: null, base_revision: null,
   head_revision: 'v2', source_context: 'local:3', selected_analysers: ['STATIC', 'SE_STANDARDS'],
   status: 'COMPLETED', current_stage: null, failure_reason: null, warnings: [], changed_file_count: null,
   summary: {

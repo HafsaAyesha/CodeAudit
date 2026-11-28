@@ -286,3 +286,156 @@ def download_zipball(
                 if size > max_bytes:
                     raise GitHubError("The repository download is larger than the size limit.")
                 out.write(chunk)
+
+
+# ---------------------------------------------------------------- diff-aware scans (FR6.11 to 6.13)
+
+
+@dataclass
+class PullRequest:
+    number: int
+    title: str
+    state: str
+    author: str | None
+    head_ref: str
+    head_sha: str
+    base_ref: str
+    base_sha: str
+    updated_at: str | None
+
+
+def _pull(p: dict) -> PullRequest:
+    return PullRequest(
+        number=int(p["number"]),
+        title=p.get("title") or "",
+        state=p.get("state") or "open",
+        author=(p.get("user") or {}).get("login"),
+        head_ref=p["head"]["ref"],
+        head_sha=p["head"]["sha"],
+        base_ref=p["base"]["ref"],
+        base_sha=p["base"]["sha"],
+        updated_at=p.get("updated_at"),
+    )
+
+
+def _not_found(response: httpx.Response, message: str) -> None:
+    """A 404 on a ref or PR means it does not exist; it says nothing about the installation."""
+    if response.status_code in (404, 422):
+        raise GitHubError(message, 404)
+
+
+def list_pull_requests(installation_id: int, full_name: str, base: str) -> list[PullRequest]:
+    token = installation_token(installation_id)
+    pulls: list[PullRequest] = []
+    with _client(token) as client:
+        page = 1
+        while True:
+            data = _check(
+                client.get(
+                    f"/repos/{full_name}/pulls",
+                    params={"state": "open", "base": base, "per_page": 100, "page": page},
+                ),
+                "list pull requests",
+            )
+            pulls.extend(_pull(p) for p in data)
+            if len(data) < 100 or page >= 5:
+                return pulls
+            page += 1
+
+
+def get_pull_request(installation_id: int, full_name: str, number: int) -> PullRequest:
+    token = installation_token(installation_id)
+    with _client(token) as client:
+        r = client.get(f"/repos/{full_name}/pulls/{number}")
+        _not_found(r, f"Pull Request #{number} was not found.")
+        return _pull(_check(r, "read the pull request"))
+
+
+def resolve_ref(installation_id: int, full_name: str, ref: str) -> str:
+    """The commit SHA a branch name or commit points to."""
+    token = installation_token(installation_id)
+    with _client(token) as client:
+        r = client.get(f"/repos/{full_name}/commits/{ref}")
+        _not_found(r, f"{ref} was not found in the repository.")
+        return _check(r, "read the revision")["sha"]
+
+
+@dataclass
+class ChangedFile:
+    path: str
+    status: str  # added | modified | renamed | removed | ...
+    added_lines: set[int]  # head-side lines added or changed by the diff
+
+
+def added_lines(patch: str | None) -> set[int]:
+    """Head-side line numbers that a unified-diff patch adds."""
+    lines: set[int] = set()
+    if not patch:
+        return lines
+    current = 0
+    for line in patch.splitlines():
+        if line.startswith("@@"):
+            try:
+                new = line.split("+", 1)[1].split(" ", 1)[0]
+                current = int(new.split(",")[0])
+            except (IndexError, ValueError):
+                current = 0
+            continue
+        if line.startswith("+"):
+            lines.add(current)
+            current += 1
+        elif line.startswith("-") or line.startswith("\\"):
+            continue
+        else:
+            current += 1
+    return lines
+
+
+def compare(installation_id: int, full_name: str, base: str, head: str) -> list[ChangedFile]:
+    """Files changed between the merge base of base and head, and head (three-dot compare)."""
+    token = installation_token(installation_id)
+    files: list[ChangedFile] = []
+    with _client(token) as client:
+        page = 1
+        while True:
+            r = client.get(
+                f"/repos/{full_name}/compare/{base}...{head}",
+                params={"per_page": 100, "page": page},
+            )
+            _not_found(r, "The revisions could not be compared.")
+            data = _check(r, "compare revisions")
+            batch = data.get("files") or []
+            files.extend(
+                ChangedFile(f["filename"], f.get("status", "modified"), added_lines(f.get("patch")))
+                for f in batch
+            )
+            if len(batch) < 100 or page >= 10:
+                return files
+            page += 1
+
+
+def post_review(
+    installation_id: int,
+    full_name: str,
+    number: int,
+    commit_sha: str,
+    body: str,
+    comments: list[dict],
+) -> None:
+    """One review with inline comments; falls back to a plain PR comment if GitHub rejects
+    the inline positions (for example after the PR moved on)."""
+    token = installation_token(installation_id)
+    with _client(token) as client:
+        r = client.post(
+            f"/repos/{full_name}/pulls/{number}/reviews",
+            json={"commit_id": commit_sha, "event": "COMMENT", "body": body, "comments": comments},
+        )
+        if r.status_code == 422 and comments:
+            extra = "\n".join(
+                f"- `{c['path']}:{c['line']}` {c['body'].splitlines()[0]}" for c in comments
+            )
+            r = client.post(
+                f"/repos/{full_name}/issues/{number}/comments",
+                json={"body": f"{body}\n\n{extra}"},
+            )
+        _check(r, "post pull request comments")

@@ -18,13 +18,15 @@ export type ScanSummary = {
   fixed: number
   parsed_files: number
   unparsable_files: number
+  pr_comments_posted?: number
 }
 
 export type Scan = {
   id: number
+  diff: { mode: 'PULL_REQUEST' | 'REVISIONS'; base_ref: string; head_ref: string; pr_title: string | null; pr_comments: boolean } | null
   scan_number: number
   scan_type: 'FULL' | 'DIFF_AWARE'
-  diff_mode: 'PR' | 'REVISIONS' | null
+  diff_mode: 'PULL_REQUEST' | 'REVISIONS' | null
   pr_number: number | null
   base_revision: string | null
   head_revision: string | null
@@ -45,16 +47,32 @@ export type Scan = {
 export type ScanOptions = {
   analysers: { id: Analyser; name: string; enabled: boolean; available: boolean; unavailable_reason: string | null }[]
   diff_aware_supported: boolean
+  pr_comments_enabled: boolean
   has_layers: boolean
   active_scan: boolean
+}
+
+export type StartScan =
+  | { scan_type: 'FULL'; analysers: Analyser[] }
+  | { scan_type: 'DIFF_AWARE'; analysers: Analyser[]; diff_mode: 'PULL_REQUEST'; pr_number: number }
+  | { scan_type: 'DIFF_AWARE'; analysers: Analyser[]; diff_mode: 'REVISIONS'; base: string; head: string }
+
+export type PullRequest = {
+  number: number
+  title: string
+  author: string | null
+  head_ref: string
+  base_ref: string
+  updated_at: string | null
 }
 
 export type HistoryFilter = { scan_type?: 'FULL' | 'DIFF_AWARE'; status?: ScanStatus }
 
 export const scansApi = {
   options: (projectId: number) => api.get<ScanOptions>(`/projects/${projectId}/scan-options`).then((r) => r.data),
-  start: (projectId: number, analysers: Analyser[]) =>
-    api.post<Scan>(`/projects/${projectId}/scans`, { scan_type: 'FULL', analysers }).then((r) => r.data),
+  start: (projectId: number, body: StartScan) => api.post<Scan>(`/projects/${projectId}/scans`, body).then((r) => r.data),
+  pullRequests: (projectId: number) =>
+    api.get<PullRequest[]>(`/projects/${projectId}/pull-requests`).then((r) => r.data),
   current: (projectId: number) => api.get<Scan | null>(`/projects/${projectId}/scans/current`).then((r) => r.data),
   history: (projectId: number, filter: HistoryFilter = {}) =>
     api.get<Scan[]>(`/projects/${projectId}/scans`, { params: filter }).then((r) => r.data),

@@ -144,7 +144,11 @@ export default function CurrentScanTab() {
         </div>
         <div className="row wrap" style={{ marginTop: 8, gap: 8 }}>
           <span className="muted">Scope:</span>
-          {project.source_type === 'GITHUB' ? (
+          {scan.diff ? (
+            <>
+              <span className="badge nb br">{scan.diff.head_ref}</span>→<span className="badge nb br">{scan.diff.base_ref}</span>
+            </>
+          ) : project.source_type === 'GITHUB' ? (
             <span className="badge nb br">{scan.source_context.replace(/^branch:/, '')}</span>
           ) : (
             <span className="badge nb src">{project.local_repository_name}</span>
@@ -152,8 +156,14 @@ export default function CurrentScanTab() {
           <span className="mono muted">
             · {project.source_type === 'GITHUB' ? 'head ' : ''}
             {revisionLabel(scan)}
-            {summary ? ` · ${summary.parsed_files} Python files` : ''} · queued {formatDateTime(scan.queued_at)}
+            {scan.changed_file_count != null
+              ? ` · ${scan.changed_file_count} changed Python file${scan.changed_file_count === 1 ? '' : 's'}`
+              : summary
+                ? ` · ${summary.parsed_files} Python files`
+                : ''}{' '}
+            · queued {formatDateTime(scan.queued_at)}
           </span>
+          {scan.diff?.pr_comments && <span className="help" style={{ margin: 0 }}>PR comments on</span>}
         </div>
         <Stepper scan={scan} />
       </div>

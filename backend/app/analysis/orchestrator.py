@@ -12,13 +12,14 @@ from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
-from app.analysis import aggregator
+from app.analysis import aggregator, pr_comments
 from app.analysis.base import AnalysisContext, config_hash
 from app.analysis.index import build_index
 from app.analysis.registry import get_analyser
 from app.analysis.snapshot import Snapshot, SnapshotError, prepare
-from app.models import ArchitectureLayer, LayerDependency, Project, Scan
+from app.models import ArchitectureLayer, GitHubConnection, LayerDependency, Project, Scan
 from app.models.scan import ScanAnalyserCoverage
+from app.services import github
 
 log = logging.getLogger(__name__)
 
@@ -65,6 +66,25 @@ def architecture_of(db: Session, project: Project) -> dict:
     }
 
 
+def _changed_files(db: Session, project: Project, scan: Scan) -> dict[str, github.ChangedFile]:
+    conn = db.query(GitHubConnection).filter_by(user_id=project.user_id).one_or_none()
+    if conn is None or conn.status != "CONNECTED":
+        raise SnapshotError("GitHub authorization required.")
+    try:
+        files = github.compare(
+            conn.installation_id,
+            project.github_repo_full_name or "",
+            scan.base_revision or "",
+            scan.head_revision or "",
+        )
+    except github.GitHubError as exc:
+        if exc.auth_failed:
+            conn.status = "INVALID"
+            db.commit()
+        raise SnapshotError(f"GitHub error: {exc}") from exc
+    return {f.path: f for f in files if f.status != "removed" and f.path.endswith(".py")}
+
+
 def run_scan(db: Session, scan_id: int, deadline: float | None = None) -> None:
     scan = db.get(Scan, scan_id)
     if scan is None or scan.status != "QUEUED":
@@ -84,8 +104,13 @@ def run_scan(db: Session, scan_id: int, deadline: float | None = None) -> None:
     snapshot: Snapshot | None = None
     try:
         _stage(db, scan, "PREPARING_SNAPSHOT")
+        diff = config.get("diff")
+        changed: dict[str, github.ChangedFile] | None = None
         try:
-            snapshot = prepare(db, project, config["exclusions"])
+            ref = scan.head_revision if diff else None
+            snapshot = prepare(db, project, config["exclusions"], ref=ref)
+            if diff:
+                changed = _changed_files(db, project, scan)
         except SnapshotError as exc:
             _fail(db, scan, str(exc))
             return
@@ -109,10 +134,20 @@ def run_scan(db: Session, scan_id: int, deadline: float | None = None) -> None:
         check_time()
 
         _stage(db, scan, "ANALYSING")
+        targets = [p for p in snapshot.target_files if p in index.by_path]
+        if changed is not None:
+            # FR6.13: only changed Python files are analysed; the index keeps the whole
+            # repository as context (imports, duplicates, unused code).
+            targets = [p for p in targets if p in changed]
+            scan.changed_file_count = len(targets)
+            if not targets:
+                warnings.append(
+                    {"type": "NO_CHANGED_FILES", "message": "No changed Python files to analyse."}
+                )
         ctx = AnalysisContext(
             root=snapshot.root,
             index=index,
-            target_files=[p for p in snapshot.target_files if p in index.by_path],
+            target_files=targets,
             rule_settings=config["rule_settings"],
             thresholds=config["thresholds"],
             architecture=config["architecture"],
@@ -189,6 +224,18 @@ def run_scan(db: Session, scan_id: int, deadline: float | None = None) -> None:
         summary["parsed_files"] = len(index.by_path)
         summary["unparsable_files"] = len(index.parse_failures)
         scan.summary = summary
+        db.commit()  # findings are saved before anything is posted to GitHub
+        if diff and diff.get("pr_comments") and changed is not None:
+            posted, failed = pr_comments.post(db, project, scan, changed)
+            scan.summary = {**summary, "pr_comments_posted": posted}
+            if failed:
+                warnings.append(
+                    {
+                        "type": "PR_COMMENTS_FAILED",
+                        "message": f"{failed} PR comment{'s' if failed != 1 else ''} could not "
+                        f"be posted to #{scan.pr_number}.",
+                    }
+                )
         scan.warnings = warnings
         scan.status = "COMPLETED_WITH_WARNINGS" if warnings else "COMPLETED"
         scan.current_stage = None
