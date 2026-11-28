@@ -1,10 +1,40 @@
 """CodeAudit Backend API (FastAPI)."""
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
-from app.api.routes import health
+from app.api.routes import auth, health, me
 from app.core.config import get_settings
+
+
+def _field_name(loc: tuple) -> str:
+    parts = [str(p) for p in loc if p not in ("body", "query", "path")]
+    return parts[0] if parts else ""
+
+
+async def validation_error_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
+    """Return field-level messages the forms can show inline (E1.2, E2.2)."""
+    fields: dict[str, str] = {}
+    for err in exc.errors():
+        msg = str(err.get("msg", "Invalid value")).removeprefix("Value error, ")
+        name = _field_name(tuple(err.get("loc", ())))
+        if not name and "match" in msg:
+            name = "confirm_password"
+        if err.get("type") == "value_error" and "email" in name:
+            msg = "Please enter a valid email address."
+        fields.setdefault(name or "form", msg)
+    return JSONResponse(
+        status_code=422,
+        content={
+            "detail": {
+                "code": "validation_error",
+                "message": "Please correct the highlighted fields.",
+                "fields": fields,
+            }
+        },
+    )
 
 
 def create_app() -> FastAPI:
@@ -23,7 +53,9 @@ def create_app() -> FastAPI:
             allow_methods=["*"],
             allow_headers=["*"],
         )
-    app.include_router(health.router, prefix="/api")
+    app.add_exception_handler(RequestValidationError, validation_error_handler)
+    for router in (health.router, auth.router, me.router):
+        app.include_router(router, prefix="/api")
     return app
 
 
