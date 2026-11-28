@@ -111,8 +111,7 @@ def delete_me(
         raise ApiError(
             409,
             "work_running",
-            "Your account can't be deleted while a scan, fix generation, validation or "
-            "pull request creation is running.",
+            "Wait for running jobs to finish before deleting your account.",
         )
     delete_account(db, user)
     clear_session_cookie(response)

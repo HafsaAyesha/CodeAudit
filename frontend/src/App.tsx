@@ -7,6 +7,8 @@ import RegisterPage from './pages/auth/RegisterPage'
 import ResetPasswordPage from './pages/auth/ResetPasswordPage'
 import NotFoundPage from './pages/NotFoundPage'
 import PlaceholderPage from './pages/PlaceholderPage'
+import GitHubTab from './pages/settings/GitHubTab'
+import LocalReposTab from './pages/settings/LocalReposTab'
 import ProfileTab from './pages/settings/ProfileTab'
 import SettingsPage, { ComingSoonTab } from './pages/settings/SettingsPage'
 
@@ -26,8 +28,8 @@ export default function App() {
           <Route path="/settings" element={<SettingsPage />}>
             <Route index element={<Navigate to="profile" replace />} />
             <Route path="profile" element={<ProfileTab />} />
-            <Route path="github" element={<ComingSoonTab name="GitHub" />} />
-            <Route path="local-repositories" element={<ComingSoonTab name="Local Repositories" />} />
+            <Route path="github" element={<GitHubTab />} />
+            <Route path="local-repositories" element={<LocalReposTab />} />
             <Route path="ai-providers" element={<ComingSoonTab name="AI Providers" />} />
           </Route>
         </Route>

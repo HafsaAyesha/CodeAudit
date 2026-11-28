@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router'
 import { meApi, type FindingStatus, type Severity, type Theme } from '../../api/auth'
 import { useAuth } from '../../auth/auth'
 import { Alert } from '../../components/Alert'
+import { ConfirmButton } from '../../components/ConfirmButton'
 import { Field } from '../../components/Field'
 import { useSubmit } from '../../components/useForm'
 import { initials } from '../../lib/format'
@@ -43,7 +44,7 @@ function ProfileCard() {
         <div className="av lg">{initials(user!.full_name)}</div>
       </div>
       {error && <Alert kind="error">{error}</Alert>}
-      {saved && <Alert kind="success">Profile saved.</Alert>}
+      {saved && <Alert kind="success">Profile updated.</Alert>}
       <Field label="Full Name" value={form.full_name} maxLength={100} onChange={(e) => setForm({ ...form, full_name: e.target.value })} error={fields.full_name} />
       <Field label="Email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} error={fields.email} />
       {emailChanged && (
@@ -80,7 +81,7 @@ function PasswordCard() {
     <form className="card" onSubmit={onSubmit} noValidate>
       <h3>Change password</h3>
       {error && <Alert kind="error">{error}</Alert>}
-      {saved && <Alert kind="success">Password changed. Other sessions have been logged out.</Alert>}
+      {saved && <Alert kind="success">Password changed.</Alert>}
       <Field label="Current Password" type="password" value={form.current_password} onChange={(e) => setForm({ ...form, current_password: e.target.value })} error={fields.current_password} autoComplete="current-password" />
       <Field label="New Password" type="password" placeholder="Enter a new password" value={form.new_password} onChange={(e) => setForm({ ...form, new_password: e.target.value })} error={fields.new_password} autoComplete="new-password" />
       <Field label="Confirm New Password" type="password" placeholder="Repeat the new password" value={form.confirm_password} onChange={(e) => setForm({ ...form, confirm_password: e.target.value })} error={fields.confirm_password} help="At least 8 characters, with letters and numbers; must differ from your current password" autoComplete="new-password" />
@@ -169,9 +170,7 @@ function SessionCard() {
       <p className="muted" style={{ marginBottom: 12 }}>
         Scans that are already running will continue after you log out.
       </p>
-      <button className="btn" type="button" onClick={() => logout()}>
-        Log Out
-      </button>
+      <ConfirmButton label="Log Out" question="Log out of CodeAudit?" className="btn" onConfirm={logout} />
     </div>
   )
 }
@@ -181,6 +180,7 @@ function DangerCard() {
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   const [password, setPassword] = useState('')
+  const [typed, setTyped] = useState('')
   const { busy, error, fields, run } = useSubmit()
 
   async function onDelete(e: FormEvent) {
@@ -207,9 +207,10 @@ function DangerCard() {
       ) : (
         <form onSubmit={onDelete} noValidate>
           {error && <Alert kind="error">{error}</Alert>}
-          <Field label="Confirm with your password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} error={fields.password} autoComplete="current-password" />
+          <Field label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} error={fields.password} autoComplete="current-password" />
+          <Field label='Type "DELETE" to confirm' value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
           <div className="row">
-            <button className="btn d" type="submit" disabled={busy || !password}>
+            <button className="btn d" type="submit" disabled={busy || !password || typed !== 'DELETE'}>
               Permanently Delete Account
             </button>
             <button className="btn" type="button" onClick={() => setOpen(false)}>

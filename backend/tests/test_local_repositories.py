@@ -1,0 +1,141 @@
+import io
+import zipfile
+
+from sqlalchemy import func, select
+
+from app.models import LocalRepository, RepositoryVersion
+from tests.conftest import login, register
+
+
+def zip_bytes(files: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, data in files.items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+GOOD = zip_bytes({"app/main.py": b"print('hi')\n", "app/util.py": b"x = 1\n"})
+
+
+def upload(client, name="legacy-billing", data=GOOD, filename="repo.zip"):
+    return client.post(
+        "/api/local-repositories",
+        data={"name": name},
+        files={"file": (filename, data, "application/zip")},
+    )
+
+
+def test_upload_registers_version_1(user_client, db):
+    response = upload(user_client)
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["name"] == "legacy-billing"
+    assert body["latest_version"] == 1
+    assert body["current"]["python_file_count"] == 2
+    assert body["linked_project"] is None
+    repo = db.scalar(select(LocalRepository))
+    assert repo.archive_path.endswith("archive.zip")
+
+
+def test_upload_rejects_non_zip_filename(user_client):
+    response = upload(user_client, filename="repo.tar.gz")
+    assert response.status_code == 422
+    assert response.json()["detail"]["message"] == "Only .zip files are accepted."
+
+
+def test_upload_rejects_archive_without_python_and_keeps_nothing(user_client, db):
+    response = upload(user_client, data=zip_bytes({"README.md": b"hi"}))
+    assert response.status_code == 422
+    assert response.json()["detail"]["message"] == "This archive contains no Python files."
+    assert db.scalar(select(func.count()).select_from(LocalRepository)) == 0
+
+
+def test_names_are_unique_per_user(user_client, client):
+    assert upload(user_client).status_code == 201
+    assert upload(user_client).status_code == 409
+    other = client.__class__(client.app)
+    register(other, email="other@example.com")
+    login(other, email="other@example.com")
+    assert upload(other).status_code == 201  # same name is fine for another user
+
+
+def test_invalid_name(user_client):
+    response = upload(user_client, name="../etc")
+    assert response.status_code == 422
+    assert "name" in response.json()["detail"]["fields"]
+
+
+def test_new_version_becomes_current_and_history_is_kept(user_client, db):
+    repo_id = upload(user_client).json()["id"]
+    v2 = zip_bytes({"app/main.py": b"print('v2')\n"})
+    response = user_client.post(
+        f"/api/local-repositories/{repo_id}/versions",
+        files={"file": ("v2.zip", v2, "application/zip")},
+    )
+    assert response.status_code == 201
+    body = response.json()
+    assert body["latest_version"] == 2
+    assert [v["version_number"] for v in body["versions"]] == [2, 1]
+    assert body["current"]["python_file_count"] == 1
+    assert db.scalar(select(func.count()).select_from(RepositoryVersion)) == 2
+
+
+def test_rejected_new_version_leaves_current_unchanged(user_client):
+    repo_id = upload(user_client).json()["id"]
+    response = user_client.post(
+        f"/api/local-repositories/{repo_id}/versions",
+        files={"file": ("bad.zip", b"garbage", "application/zip")},
+    )
+    assert response.status_code == 422
+    listing = user_client.get("/api/local-repositories").json()
+    assert listing[0]["latest_version"] == 1
+
+
+def test_users_cannot_see_or_touch_each_others_repositories(user_client, client):
+    repo_id = upload(user_client).json()["id"]
+    other = client.__class__(client.app)
+    register(other, email="other@example.com")
+    login(other, email="other@example.com")
+    assert other.get("/api/local-repositories").json() == []
+    assert other.delete(f"/api/local-repositories/{repo_id}").status_code == 404
+    assert (
+        other.post(
+            f"/api/local-repositories/{repo_id}/versions",
+            files={"file": ("v.zip", GOOD, "application/zip")},
+        ).status_code
+        == 404
+    )
+
+
+def test_delete_removes_repository_and_archive(user_client, db, tmp_path):
+    repo_id = upload(user_client).json()["id"]
+    repo = db.get(LocalRepository, repo_id)
+    from app.core.config import get_settings
+
+    archive = get_settings().storage_dir + "/" + repo.archive_path
+    import os
+
+    assert os.path.exists(archive)
+    assert user_client.delete(f"/api/local-repositories/{repo_id}").status_code == 204
+    assert user_client.get("/api/local-repositories").json() == []
+    assert not os.path.exists(archive)
+
+
+def test_database_storage_backend(user_client, db, monkeypatch):
+    from app.core.config import get_settings
+    from app.models import StoredFile
+
+    monkeypatch.setattr(get_settings(), "storage_backend", "database")
+    repo_id = upload(user_client).json()["id"]
+    stored = db.scalar(select(StoredFile))
+    assert stored.key == f"local/1/{repo_id}/archive.zip"
+    assert stored.data == GOOD
+    assert user_client.delete(f"/api/local-repositories/{repo_id}").status_code == 204
+    assert db.scalar(select(func.count()).select_from(StoredFile)) == 0
+
+
+def test_account_deletion_removes_uploads(user_client, db):
+    upload(user_client)
+    assert user_client.post("/api/me/delete", json={"password": "Secret123"}).status_code == 204
+    assert db.scalar(select(func.count()).select_from(LocalRepository)) == 0

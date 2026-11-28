@@ -1,0 +1,101 @@
+import io
+import stat
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from app.services.archives import ArchiveRejected, inspect_archive, safe_extract
+
+
+def make_zip(path: Path, files: dict[str, bytes], symlink: str | None = None) -> Path:
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, data in files.items():
+            zf.writestr(name, data)
+        if symlink:
+            info = zipfile.ZipInfo(symlink)
+            info.external_attr = (stat.S_IFLNK | 0o777) << 16
+            zf.writestr(info, "/etc/passwd")
+    return path
+
+
+def test_accepts_a_normal_repository(tmp_path):
+    archive = make_zip(tmp_path / "a.zip", {"pkg/__init__.py": b"", "pkg/app.py": b"x = 1\n"})
+    info = inspect_archive(archive)
+    assert info.python_file_count == 2
+    assert info.extracted_size_bytes == 6
+
+
+def test_rejects_non_zip(tmp_path):
+    path = tmp_path / "a.zip"
+    path.write_bytes(b"not a zip")
+    with pytest.raises(ArchiveRejected, match="not a valid ZIP"):
+        inspect_archive(path)
+
+
+def test_rejects_archive_without_python(tmp_path):
+    archive = make_zip(tmp_path / "a.zip", {"README.md": b"hi"})
+    with pytest.raises(ArchiveRejected, match="no Python files"):
+        inspect_archive(archive)
+
+
+@pytest.mark.parametrize("name", ["../evil.py", "/abs/evil.py", "a/../../evil.py", "C:/evil.py"])
+def test_rejects_path_traversal(tmp_path, name):
+    archive = make_zip(tmp_path / "a.zip", {"ok.py": b"", name: b"x"})
+    with pytest.raises(ArchiveRejected, match="unsafe file paths"):
+        inspect_archive(archive)
+
+
+def test_rejects_symlinks(tmp_path):
+    archive = make_zip(tmp_path / "a.zip", {"ok.py": b""}, symlink="link.py")
+    with pytest.raises(ArchiveRejected, match="links"):
+        inspect_archive(archive)
+
+
+def test_rejects_more_than_500_python_files(tmp_path, monkeypatch):
+    archive = make_zip(tmp_path / "a.zip", {f"m{i}.py": b"" for i in range(501)})
+    with pytest.raises(ArchiveRejected, match="501 Python files"):
+        inspect_archive(archive)
+
+
+def test_rejects_over_50mb_extracted(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.services.archives.get_settings", lambda: _small_limit())
+    archive = make_zip(tmp_path / "a.zip", {"a.py": b"0" * 2000})  # compresses well (zip bomb)
+    assert archive.stat().st_size < 1000
+    with pytest.raises(ArchiveRejected, match="when extracted"):
+        inspect_archive(archive)
+
+
+def test_rejects_corrupt_member(tmp_path):
+    archive = make_zip(tmp_path / "a.zip", {"a.py": b"print('hello world')\n" * 50})
+    data = bytearray(archive.read_bytes())
+    data[60] ^= 0xFF  # flip a byte inside the compressed data
+    archive.write_bytes(bytes(data))
+    with pytest.raises(ArchiveRejected):
+        inspect_archive(archive)
+
+
+def test_safe_extract_writes_files_inside_target(tmp_path):
+    archive = make_zip(tmp_path / "a.zip", {"pkg/app.py": b"x = 1\n"})
+    dest = tmp_path / "out"
+    safe_extract(archive, dest)
+    extracted = dest / "pkg" / "app.py"
+    assert extracted.read_bytes() == b"x = 1\n"
+    assert not extracted.stat().st_mode & 0o111  # not executable
+
+
+def test_safe_extract_refuses_traversal(tmp_path):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("../escape.py", b"x")
+    archive = tmp_path / "a.zip"
+    archive.write_bytes(buf.getvalue())
+    with pytest.raises(ArchiveRejected):
+        safe_extract(archive, tmp_path / "out")
+    assert not (tmp_path / "escape.py").exists()
+
+
+class _small_limit:
+    upload_max_bytes = 1000
+    upload_max_python_files = 500
+    upload_max_entries = 20000
