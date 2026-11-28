@@ -14,6 +14,8 @@ type Props = {
   onStatus: (status: 'IGNORED' | 'OPEN') => void
   busy: boolean
   version: number
+  fixBlocked: string | null
+  onRequestFix: () => Promise<void>
 }
 
 type Evidence = Record<string, unknown>
@@ -58,9 +60,32 @@ function details(rule: string, ev: Evidence): string[] {
 }
 
 /** MK8.2: one finding's location, code, evidence and status history. */
-export default function FindingDrawer({ projectId, findingId, scanNumber, onClose, onStatus, busy, version }: Props) {
+export default function FindingDrawer({
+  projectId,
+  findingId,
+  scanNumber,
+  onClose,
+  onStatus,
+  busy,
+  version,
+  fixBlocked,
+  onRequestFix,
+}: Props) {
   const [detail, setDetail] = useState<FindingDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [fixError, setFixError] = useState<string | null>(null)
+  const [fixing, setFixing] = useState(false)
+
+  async function requestFix() {
+    setFixing(true)
+    setFixError(null)
+    try {
+      await onRequestFix()
+    } catch (err) {
+      setFixError(errorDetail(err).message)
+      setFixing(false)
+    }
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -180,11 +205,28 @@ export default function FindingDrawer({ projectId, findingId, scanNumber, onClos
                 </button>
               )}
               <span style={{ flex: 1 }} />
-              <Link to="/settings/ai-providers" className="help" style={{ margin: 0 }}>
-                Add an API key in Profile and Settings to use AI fixes
-              </Link>
-              <button type="button" className="btn p" disabled>
-                Request AI Fix
+              {fixError ? (
+                <span className="err-t" style={{ margin: 0 }}>
+                  {fixError}
+                </span>
+              ) : fixBlocked?.startsWith('Add an API key') ? (
+                <Link to="/settings/ai-providers" className="help" style={{ margin: 0 }}>
+                  {fixBlocked}
+                </Link>
+              ) : (
+                (fixBlocked || d.status !== 'OPEN') && (
+                  <span className="help" style={{ margin: 0 }}>
+                    {fixBlocked ?? 'Only Open findings can be fixed.'}
+                  </span>
+                )
+              )}
+              <button
+                type="button"
+                className="btn p"
+                disabled={!!fixBlocked || d.status !== 'OPEN' || fixing}
+                onClick={requestFix}
+              >
+                {fixing ? 'Requesting…' : 'Request AI Fix'}
               </button>
             </div>
           </>

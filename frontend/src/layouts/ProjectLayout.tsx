@@ -10,6 +10,7 @@ import { ProjectContext } from '../pages/projects/project'
 const PAGE_NAMES: Record<string, string> = {
   '': 'Dashboard',
   findings: 'Findings',
+  fixes: 'AI Fixes',
   scans: 'Scans',
   settings: 'Settings',
 }
