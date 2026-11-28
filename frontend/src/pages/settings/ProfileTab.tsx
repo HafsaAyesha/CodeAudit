@@ -1,0 +1,236 @@
+import { useState, type FormEvent } from 'react'
+import { useNavigate } from 'react-router'
+import { meApi, type FindingStatus, type Severity, type Theme } from '../../api/auth'
+import { useAuth } from '../../auth/auth'
+import { Alert } from '../../components/Alert'
+import { Field } from '../../components/Field'
+import { useSubmit } from '../../components/useForm'
+import { initials } from '../../lib/format'
+import { useTheme } from '../../theme/theme'
+
+const SEVERITIES: Severity[] = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
+const STATUSES: FindingStatus[] = ['OPEN', 'IGNORED', 'FIXED']
+const title = (s: string) => s.charAt(0) + s.slice(1).toLowerCase()
+
+function ProfileCard() {
+  const { user, setUser } = useAuth()
+  const [form, setForm] = useState({ full_name: user!.full_name, email: user!.email, current_password: '' })
+  const [saved, setSaved] = useState(false)
+  const { busy, error, fields, run } = useSubmit()
+  const emailChanged = form.email.trim().toLowerCase() !== user!.email
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault()
+    setSaved(false)
+    const updated = await run(() =>
+      meApi.updateProfile({
+        full_name: form.full_name,
+        email: form.email,
+        current_password: emailChanged ? form.current_password : undefined,
+      }),
+    )
+    if (updated) {
+      setUser(updated)
+      setForm({ full_name: updated.full_name, email: updated.email, current_password: '' })
+      setSaved(true)
+    }
+  }
+
+  return (
+    <form className="card" onSubmit={onSubmit} noValidate>
+      <h3>Profile</h3>
+      <div className="row" style={{ marginBottom: 16 }}>
+        <div className="av lg">{initials(user!.full_name)}</div>
+      </div>
+      {error && <Alert kind="error">{error}</Alert>}
+      {saved && <Alert kind="success">Profile saved.</Alert>}
+      <Field label="Full Name" value={form.full_name} maxLength={100} onChange={(e) => setForm({ ...form, full_name: e.target.value })} error={fields.full_name} />
+      <Field label="Email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} error={fields.email} />
+      {emailChanged && (
+        <Field label="Current Password" type="password" value={form.current_password} onChange={(e) => setForm({ ...form, current_password: e.target.value })} error={fields.current_password} help="Required to change your email" autoComplete="current-password" />
+      )}
+      <button className="btn p" type="submit" disabled={busy}>
+        Save Changes
+      </button>
+    </form>
+  )
+}
+
+function PasswordCard() {
+  const empty = { current_password: '', new_password: '', confirm_password: '' }
+  const [form, setForm] = useState(empty)
+  const [saved, setSaved] = useState(false)
+  const { busy, error, fields, run, setFields } = useSubmit()
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault()
+    setSaved(false)
+    if (form.new_password !== form.confirm_password) {
+      setFields({ confirm_password: 'Passwords do not match.' })
+      return
+    }
+    const res = await run(() => meApi.changePassword(form))
+    if (res) {
+      setForm(empty)
+      setSaved(true)
+    }
+  }
+
+  return (
+    <form className="card" onSubmit={onSubmit} noValidate>
+      <h3>Change password</h3>
+      {error && <Alert kind="error">{error}</Alert>}
+      {saved && <Alert kind="success">Password changed. Other sessions have been logged out.</Alert>}
+      <Field label="Current Password" type="password" value={form.current_password} onChange={(e) => setForm({ ...form, current_password: e.target.value })} error={fields.current_password} autoComplete="current-password" />
+      <Field label="New Password" type="password" placeholder="Enter a new password" value={form.new_password} onChange={(e) => setForm({ ...form, new_password: e.target.value })} error={fields.new_password} autoComplete="new-password" />
+      <Field label="Confirm New Password" type="password" placeholder="Repeat the new password" value={form.confirm_password} onChange={(e) => setForm({ ...form, confirm_password: e.target.value })} error={fields.confirm_password} help="At least 8 characters, with letters and numbers; must differ from your current password" autoComplete="new-password" />
+      <button className="btn p" type="submit" disabled={busy}>
+        Change Password
+      </button>
+    </form>
+  )
+}
+
+function SettingsCard() {
+  const { user, setUser } = useAuth()
+  const { setTheme } = useTheme()
+  const [theme, setLocalTheme] = useState<Theme>(user!.theme)
+  const [filters, setFilters] = useState(user!.default_findings_filters ?? { severity: [], status: [] })
+  const [saved, setSaved] = useState(false)
+  const { busy, error, run } = useSubmit()
+
+  function toggle<T extends string>(list: T[], value: T): T[] {
+    return list.includes(value) ? list.filter((v) => v !== value) : [...list, value]
+  }
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault()
+    setSaved(false)
+    const updated = await run(() => meApi.updateSettings({ theme, default_findings_filters: filters }))
+    if (updated) {
+      setUser(updated)
+      setTheme(updated.theme)
+      setSaved(true)
+    }
+  }
+
+  return (
+    <form className="card" onSubmit={onSubmit}>
+      <h3>Application settings</h3>
+      {error && <Alert kind="error">{error}</Alert>}
+      {saved && <Alert kind="success">Settings saved.</Alert>}
+      <fieldset className="field">
+        <legend className="l">Theme</legend>
+        <div className="row">
+          {(['LIGHT', 'DARK', 'SYSTEM'] as Theme[]).map((t) => (
+            <label key={t} className="row choice">
+              <input type="radio" name="theme" checked={theme === t} onChange={() => setLocalTheme(t)} />
+              {title(t)}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <fieldset className="field">
+        <legend className="l">Default findings filters</legend>
+        <div className="row wrap">
+          <span className="muted small">Severity</span>
+          {SEVERITIES.map((s) => (
+            <label key={s} className="row choice">
+              <input type="checkbox" checked={filters.severity.includes(s)} onChange={() => setFilters({ ...filters, severity: toggle(filters.severity, s) })} />
+              {title(s)}
+            </label>
+          ))}
+        </div>
+        <div className="row wrap" style={{ marginTop: 8 }}>
+          <span className="muted small">Status</span>
+          {STATUSES.map((s) => (
+            <label key={s} className="row choice">
+              <input type="checkbox" checked={filters.status.includes(s)} onChange={() => setFilters({ ...filters, status: toggle(filters.status, s) })} />
+              {title(s)}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <p className="help" style={{ marginBottom: 14 }}>
+        LLM API keys are managed on the AI Providers tab.
+      </p>
+      <button className="btn p" type="submit" disabled={busy}>
+        Save Settings
+      </button>
+    </form>
+  )
+}
+
+function SessionCard() {
+  const { logout } = useAuth()
+  return (
+    <div className="card">
+      <h3>Session</h3>
+      <p className="muted" style={{ marginBottom: 12 }}>
+        Scans that are already running will continue after you log out.
+      </p>
+      <button className="btn" type="button" onClick={() => logout()}>
+        Log Out
+      </button>
+    </div>
+  )
+}
+
+function DangerCard() {
+  const { setUser } = useAuth()
+  const navigate = useNavigate()
+  const [open, setOpen] = useState(false)
+  const [password, setPassword] = useState('')
+  const { busy, error, fields, run } = useSubmit()
+
+  async function onDelete(e: FormEvent) {
+    e.preventDefault()
+    const res = await run(() => meApi.deleteAccount(password))
+    if (res) {
+      setUser(null)
+      navigate('/login', { replace: true, state: { notice: 'Your account has been deleted.' } })
+    }
+  }
+
+  return (
+    <div className="card danger">
+      <h3 className="danger-t">Danger zone</h3>
+      <p className="muted" style={{ marginBottom: 12 }}>
+        Permanently delete your account, projects, uploads, scan history and findings. Your stored API keys are deleted
+        too. Not available while a scan or validation is running. Remove the GitHub App installation on GitHub
+        separately. This cannot be undone.
+      </p>
+      {!open ? (
+        <button className="btn d" type="button" onClick={() => setOpen(true)}>
+          Delete Account
+        </button>
+      ) : (
+        <form onSubmit={onDelete} noValidate>
+          {error && <Alert kind="error">{error}</Alert>}
+          <Field label="Confirm with your password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} error={fields.password} autoComplete="current-password" />
+          <div className="row">
+            <button className="btn d" type="submit" disabled={busy || !password}>
+              Permanently Delete Account
+            </button>
+            <button className="btn" type="button" onClick={() => setOpen(false)}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  )
+}
+
+/** MK3.1 Profile tab: FR3.1 to FR3.6. */
+export default function ProfileTab() {
+  return (
+    <div className="stack">
+      <ProfileCard />
+      <PasswordCard />
+      <SettingsCard />
+      <SessionCard />
+      <DangerCard />
+    </div>
+  )
+}
