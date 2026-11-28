@@ -35,3 +35,15 @@ def generate_fixes_task(jobs: list[list[int]]) -> None:
 
     with get_sessionmaker()() as db:
         generate(db, [(int(a), int(b)) for a, b in jobs])
+
+
+@celery_app.task(name="codeaudit.validate_fixes")
+def validate_fixes_task(validation_id: int) -> None:
+    from app.fixes.validator import TIMED_OUT, fail, run_validation
+
+    deadline = time.monotonic() + get_settings().scan_time_limit_seconds
+    with get_sessionmaker()() as db:
+        try:
+            run_validation(db, validation_id, deadline=deadline)
+        except SoftTimeLimitExceeded:
+            fail(db, validation_id, TIMED_OUT)

@@ -15,6 +15,8 @@ from app.models import (
     Project,
     Scan,
     ScanFinding,
+    Validation,
+    ValidationFix,
 )
 from app.models.ai import PROVIDERS
 from app.services import provider_keys
@@ -149,6 +151,8 @@ def regenerate(db: Session, project: Project, s: FixSuggestion) -> FixSuggestion
     """E9.5: Retry (Failed) or Request New Fix (Ready or Rejected)."""
     if s.status == "GENERATING":
         raise ApiError(409, "invalid_status", "This fix is already being generated.")
+    if s.delivery_id is not None:
+        raise ApiError(409, "invalid_status", "This fix has already been delivered.")
     scan = _fixable_scan(db, project)
     if s.scan_id != scan.id:
         raise ApiError(
@@ -168,8 +172,8 @@ def regenerate(db: Session, project: Project, s: FixSuggestion) -> FixSuggestion
 
 def reject(db: Session, s: FixSuggestion) -> FixSuggestion:
     """E9.6. A rejected suggestion cannot be validated."""
-    if s.status != "READY":
-        raise ApiError(409, "invalid_status", "Only a ready fix can be rejected.")
+    if s.status != "READY" or s.delivery_id is not None:
+        raise ApiError(409, "invalid_status", "Only a ready, undelivered fix can be rejected.")
     s.status = "REJECTED"
     s.approved = False
     db.commit()
@@ -189,6 +193,9 @@ def cancel_for_new_version(db: Session, repo_id: int) -> None:
         s.status = "FAILED"
         s.failure_reason = CANCELLED_NEW_VERSION
         s.failure_kind = "CANCELLED"
+    from app.services.validations import cancel_for_project
+
+    cancel_for_project(db, project.id, "Cancelled because a new version was uploaded.")
 
 
 def listing(db: Session, project: Project) -> dict:
@@ -206,7 +213,15 @@ def listing(db: Session, project: Project) -> dict:
             .where(FixSuggestion.project_id == project.id, FixSuggestion.scan_id == scan.id)
             .order_by(FixSuggestion.id)
         ).all()
-        items = [suggestion_out(s, f) for s, f in rows]
+        verdicts: dict[int, str | None] = {}
+        for vf_id, verdict in db.execute(
+            select(ValidationFix.fix_suggestion_id, ValidationFix.verdict)
+            .join(Validation, Validation.id == ValidationFix.validation_id)
+            .where(Validation.project_id == project.id)
+            .order_by(Validation.id.desc())
+        ).all():
+            verdicts.setdefault(vf_id, verdict)
+        items = [{**suggestion_out(s, f), "verdict": verdicts.get(s.id)} for s, f in rows]
     return {
         "scan_number": scan.scan_number if scan else None,
         "scan_is_current": current,
@@ -227,6 +242,10 @@ def suggestion_out(s: FixSuggestion, f: Finding) -> dict:
         "failure_reason": s.failure_reason,
         "failure_kind": s.failure_kind,
         "approved": s.approved,
+        "delivered": s.delivery_id is not None,
+        "edit_range": (
+            {k: s.edit[k] for k in ("file", "start_line", "end_line")} if s.edit else None
+        ),
         "updated_at": s.updated_at,
         "finding": {
             "id": str(f.id),

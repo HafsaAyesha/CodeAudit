@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router'
-import { fixesApi, type FixListing, type FixStatus, type FixSuggestion } from '../../../api/ai'
+import { Link, useNavigate } from 'react-router'
+import { fixesApi, fixesOverlap, validationsApi, type FixListing, type FixStatus, type FixSuggestion } from '../../../api/ai'
 import { errorDetail } from '../../../api/client'
 import { Alert } from '../../../components/Alert'
 import { sideBySide, type DiffCell } from '../../../lib/diff'
@@ -58,19 +58,34 @@ export function FixDiff({ diff }: { diff: string }) {
 function FixCard({
   s,
   busy,
+  selected,
+  selectable,
+  blocked,
+  onToggle,
   onRegenerate,
   onReject,
 }: {
   s: FixSuggestion
   busy: boolean
+  selected: boolean
+  selectable: boolean
+  blocked: string | null
+  onToggle: () => void
   onRegenerate: () => void
   onReject: () => void
 }) {
   const f = s.finding
-  const [label, cls] = STATUS[s.status]
+  const [label, cls] = s.delivered ? ['Delivered', 's-fixed'] : STATUS[s.status]
   return (
     <div className="card fix-card" aria-label={`Fix for ${f.rule_name}`}>
       <div className="row" style={{ marginBottom: 12, flexWrap: 'wrap' }}>
+        <input
+          type="checkbox"
+          aria-label={`Select fix for ${f.rule_id} at ${f.file_path}:${f.line_start ?? ''}`}
+          checked={selected}
+          disabled={!selectable}
+          onChange={onToggle}
+        />
         <span className={`badge sev-${f.severity.toLowerCase()}`}>{f.severity}</span>
         <span className="mono">{f.rule_id}</span>
         <b>{f.rule_name}</b>
@@ -79,6 +94,11 @@ function FixCard({
           {f.line_start ? `:${f.line_start}` : ''}
         </span>
         <span style={{ flex: 1 }} />
+        {s.verdict && !s.delivered && (
+          <span className={`badge nb ${s.verdict === 'PASSED' ? 's-ok' : 's-fail'}`}>
+            {s.verdict === 'PASSED' ? 'Passed' : 'Validation failed'}
+          </span>
+        )}
         <span className={`badge nb ${cls}`}>{label}</span>
       </div>
 
@@ -101,15 +121,18 @@ function FixCard({
               <div className="b small">Why this fix</div>
               <div className="muted small">{s.explanation}</div>
             </div>
-            {s.status === 'READY' && (
+            {s.status === 'READY' && !s.delivered && (
               <button type="button" className="btn d sm" disabled={busy} onClick={onReject}>
                 Reject
               </button>
             )}
-            <button type="button" className="btn sm" disabled={busy} onClick={onRegenerate}>
-              Request New Fix
-            </button>
+            {!s.delivered && (
+              <button type="button" className="btn sm" disabled={busy} onClick={onRegenerate}>
+                Request New Fix
+              </button>
+            )}
           </div>
+          {blocked && <div className="err-t">{blocked}</div>}
         </>
       )}
 
@@ -138,6 +161,10 @@ export default function FixSuggestionsPage() {
   const [data, setData] = useState<FixListing | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<number | null>(null)
+  const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [blocked, setBlocked] = useState<{ id: number; message: string } | null>(null)
+  const [validating, setValidating] = useState(false)
+  const navigate = useNavigate()
 
   const load = useCallback(
     () =>
@@ -172,6 +199,35 @@ export default function FixSuggestionsPage() {
       setError(errorDetail(err).message)
     } finally {
       setBusyId(null)
+    }
+  }
+
+  const items = data?.items ?? []
+  const selectable = (s: FixSuggestion) => s.status === 'READY' && !s.delivered
+  const chosen = items.filter((s) => selected.has(s.id) && selectable(s))
+
+  function toggle(s: FixSuggestion) {
+    setBlocked(null)
+    if (selected.has(s.id)) {
+      setSelected((sel) => new Set([...sel].filter((i) => i !== s.id)))
+      return
+    }
+    if (chosen.some((c) => fixesOverlap(c, s))) {
+      setBlocked({ id: s.id, message: 'These fixes change the same lines.' })
+      return
+    }
+    setSelected((sel) => new Set([...sel, s.id]))
+  }
+
+  async function validateSelected() {
+    setValidating(true)
+    setError(null)
+    try {
+      await validationsApi.start(project.id, chosen.map((s) => s.id))
+      navigate(`/projects/${project.id}/fixes/validation`)
+    } catch (err) {
+      setError(errorDetail(err).message)
+      setValidating(false)
     }
   }
 
@@ -220,14 +276,30 @@ export default function FixSuggestionsPage() {
           key={s.id}
           s={s}
           busy={busyId === s.id}
+          selected={selected.has(s.id) && selectable(s)}
+          selectable={selectable(s)}
+          blocked={blocked?.id === s.id ? blocked.message : null}
+          onToggle={() => toggle(s)}
           onRegenerate={() => act(s, 'regenerate')}
           onReject={() => act(s, 'reject')}
         />
       ))}
       {data && data.items.length > 0 && (
-        <p className="help">
-          Suggestions do not change your repository. Validation and delivery of approved fixes come next.
-        </p>
+        <>
+          <div className="row" style={{ borderTop: '1px solid var(--border)', padding: '14px 0', marginTop: 6 }}>
+            <b>
+              {chosen.length} fix{chosen.length === 1 ? '' : 'es'} selected
+            </b>
+            <span style={{ flex: 1 }} />
+            <Link to={`/projects/${project.id}/fixes/validation`} className="small">
+              Latest validation
+            </Link>
+            <button type="button" className="btn p" disabled={chosen.length === 0 || validating} onClick={validateSelected}>
+              {validating ? 'Starting…' : 'Validate Selected'}
+            </button>
+          </div>
+          <p className="help">Suggestions do not change your repository until they are approved and delivered.</p>
+        </>
       )}
     </div>
   )

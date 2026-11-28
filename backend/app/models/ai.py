@@ -1,4 +1,5 @@
-"""Provider keys, fix suggestions and LLM requests (SDS 3.5.7, 3.5.18, 3.5.19)."""
+"""Provider keys, fix suggestions, LLM requests, validations and deliveries (SDS 3.5.7,
+3.5.18 to 3.5.22)."""
 
 import uuid
 from datetime import datetime
@@ -89,7 +90,9 @@ class FixSuggestion(Base):
     # KEY_INVALID | QUOTA: the card links to the AI Providers settings (FR9.3).
     failure_kind: Mapped[str | None] = mapped_column(String(20))
     approved: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
-    delivery_id: Mapped[int | None] = mapped_column(BigInteger)
+    delivery_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("deliveries.id", ondelete="SET NULL")
+    )
     generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -118,6 +121,71 @@ class LLMRequest(Base):
     response_time_ms: Mapped[int] = mapped_column(Integer, nullable=False)
     outcome: Mapped[str] = mapped_column(String(20), nullable=False)
     error_message: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+VALIDATION_STAGES = ("PREPARING", "APPLYING", "ANALYSING", "DONE")
+ACTIVE_VALIDATION_STATUSES = ("QUEUED", "RUNNING")
+
+
+class Validation(Base):
+    """One run that re-checks a set of fix suggestions together (FR9.8 to FR9.12, FR18.4)."""
+
+    __tablename__ = "validations"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    scan_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("scans.id", ondelete="CASCADE"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(12), nullable=False, server_default="QUEUED")
+    current_stage: Mapped[str | None] = mapped_column(String(20))
+    failure_reason: Mapped[str | None] = mapped_column(Text)
+    queued_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    fixes: Mapped[list["ValidationFix"]] = relationship(
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="ValidationFix.fix_suggestion_id",
+    )
+
+
+class ValidationFix(Base):
+    __tablename__ = "validation_fixes"
+
+    validation_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("validations.id", ondelete="CASCADE"), primary_key=True
+    )
+    fix_suggestion_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("fix_suggestions.id", ondelete="CASCADE"), primary_key=True
+    )
+    verdict: Mapped[str | None] = mapped_column(String(20))  # PASSED | VALIDATION_FAILED
+    verdict_reason: Mapped[str | None] = mapped_column(Text)
+    target_resolved: Mapped[bool | None] = mapped_column(Boolean)
+    new_findings: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+
+
+class Delivery(Base):
+    __tablename__ = "deliveries"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    type: Mapped[str] = mapped_column(String(20), nullable=False)  # PULL_REQUEST | PATCH
+    branch_name: Mapped[str | None] = mapped_column(String(255))
+    pr_title: Mapped[str | None] = mapped_column(String(255))
+    pr_number: Mapped[int | None] = mapped_column(Integer)
+    pr_url: Mapped[str | None] = mapped_column(Text)
+    patch: Mapped[str | None] = mapped_column(Text)  # Patch only, so it can be downloaded again
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

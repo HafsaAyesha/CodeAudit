@@ -52,3 +52,36 @@ validation (Milestone 9) applies.
 Every attempt is stored in `llm_requests` with provider, model, attempt, tokens sent and
 received, response time and outcome. Uploading a new local version cancels unfinished
 requests (FR3.19).
+
+## Validation (MK9.2, FR9.7 to FR9.12, FR18.4, FR18.5)
+
+- Ready fixes are selected on Fix Suggestions. Two fixes whose edited regions overlap in one
+  file cannot be selected together ("These fixes change the same lines."). One validation runs
+  per project at a time.
+- The worker prepares a temporary copy of the scanned revision (Preparing), applies the
+  selected fixes together (Applying fixes), then re-runs the analysers, rules and thresholds
+  recorded for the scan on the changed files, with the whole repository indexed as context
+  (Re-running CodeAudit analysis checks). Nothing in the repository is executed.
+- The changed files are analysed before and after the change. A finding present only after
+  is new. It is attributed to the fix whose changed lines (or added imports) contain it; if no
+  fix contains it, every fix in that file fails.
+- A fix passes when its target finding is no longer reported and it introduces no new
+  finding. A fix that cannot be applied fails on its own (E9.10). An analyser error or the
+  30-minute limit fails the run, and nothing can be approved (E9.12).
+- Every verdict is stored in `validation_fixes` for evaluation (BO-7).
+
+## Approval and delivery (FR9.13 to FR9.19, FR18.6, FR18.7)
+
+- Only fixes that passed the latest validation can be approved; nothing is delivered without
+  approval. Requesting a new fix or rejecting it clears its approval.
+- GitHub projects: the user edits the suggested branch name and title. The branch must not
+  exist (checked as the user types and again on submit). CodeAudit reads each changed file
+  at the scanned commit, applies the approved fixes, and creates one commit on a new branch
+  from that commit through the Git Data API, then opens a Pull Request into the project's
+  branch. It never pushes to an existing branch. A GitHub error is shown with Retry and the
+  fixes stay approved.
+- Local projects: a unified diff against the scanned version, named
+  `<project>_scan-<n>_fixes.patch`, applied with `git apply` (or `patch -p1`). It is kept with
+  the delivery so it can be downloaded again. CodeAudit never changes local files.
+- Delivered fixes cannot be regenerated, rejected or delivered again. Findings stay Open until
+  a later scan no longer reports them.

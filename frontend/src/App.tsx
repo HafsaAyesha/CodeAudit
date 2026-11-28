@@ -10,6 +10,7 @@ import NotFoundPage from './pages/NotFoundPage'
 import DashboardPage from './pages/project/DashboardPage'
 import FindingsPage from './pages/project/findings/FindingsPage'
 import FixSuggestionsPage from './pages/project/fixes/FixSuggestionsPage'
+import ValidationPage from './pages/project/fixes/ValidationPage'
 import ProjectSettingsPage from './pages/project/ProjectSettingsPage'
 import ScansPage from './pages/project/scans/ScansPage'
 import ProjectFormPage from './pages/projects/ProjectFormPage'
@@ -39,6 +40,7 @@ export default function App() {
             <Route index element={<DashboardPage />} />
             <Route path="findings" element={<FindingsPage />} />
             <Route path="fixes" element={<FixSuggestionsPage />} />
+            <Route path="fixes/validation" element={<ValidationPage />} />
             <Route path="scans" element={<ScansPage />} />
             <Route path="settings" element={<ProjectSettingsPage />} />
           </Route>

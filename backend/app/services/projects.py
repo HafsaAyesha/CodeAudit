@@ -40,11 +40,24 @@ def default_configuration() -> ProjectConfiguration:
 def project_has_active_work(db: Session, project: Project) -> bool:
     """FR4.6: a running scan, fix generation, validation or PR creation blocks deletion.
 
-    Fix generation, validation and PR creation are added in Milestones 8 and 9.
+    PR creation runs inside its request, so it cannot be left running.
     """
-    from app.services.scans import active_scan
+    from sqlalchemy import select
 
-    return active_scan(db, project.id) is not None
+    from app.models import FixSuggestion
+    from app.services.scans import active_scan
+    from app.services.validations import active_validation
+
+    if active_scan(db, project.id) is not None or active_validation(db, project.id) is not None:
+        return True
+    return (
+        db.scalar(
+            select(FixSuggestion.id).where(
+                FixSuggestion.project_id == project.id, FixSuggestion.status == "GENERATING"
+            )
+        )
+        is not None
+    )
 
 
 def local_folders(db: Session, repo: LocalRepository) -> list[str]:

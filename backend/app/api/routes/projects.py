@@ -106,7 +106,7 @@ def project_out(db: Session, project: Project) -> ProjectOut:
         local_uploaded_at=local.versions[0].uploaded_at if local and local.versions else None,
         created_at=project.created_at,
         updated_at=project.updated_at,
-        has_active_work=project_has_active_work(db, project),
+        has_active_work=scan_service.active_scan(db, project.id) is not None,
         last_scan=_last_scan(db, project),
         open_findings=scan_service.open_counts(
             db, project.id, scan_service.source_context(project)
@@ -238,7 +238,11 @@ def delete_project(
     """FR4.6 / E4.10."""
     project = owned_project(db, user, project_id)
     if project_has_active_work(db, project):
-        raise ApiError(409, "work_running", "Wait for the running scan to finish.")
+        raise ApiError(
+            409,
+            "work_running",
+            "Wait for the running scan, fix generation or validation to finish.",
+        )
     db.delete(project)
     db.commit()
 
