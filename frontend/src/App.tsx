@@ -9,6 +9,7 @@ import ResetPasswordPage from './pages/auth/ResetPasswordPage'
 import NotFoundPage from './pages/NotFoundPage'
 import ProjectPlaceholder from './pages/project/ProjectPlaceholder'
 import ProjectSettingsPage from './pages/project/ProjectSettingsPage'
+import ScansPage from './pages/project/scans/ScansPage'
 import ProjectFormPage from './pages/projects/ProjectFormPage'
 import ProjectsPage from './pages/projects/ProjectsPage'
 import GitHubTab from './pages/settings/GitHubTab'
@@ -34,7 +35,7 @@ export default function App() {
           <Route path="/projects/:projectId" element={<ProjectLayout />}>
             <Route index element={<ProjectPlaceholder title="Dashboard" milestone="Milestone 6" />} />
             <Route path="findings" element={<ProjectPlaceholder title="Findings" milestone="Milestone 6" />} />
-            <Route path="scans" element={<ProjectPlaceholder title="Scans" milestone="Milestone 4" />} />
+            <Route path="scans" element={<ScansPage />} />
             <Route path="settings" element={<ProjectSettingsPage />} />
           </Route>
           <Route path="/settings" element={<SettingsPage />}>

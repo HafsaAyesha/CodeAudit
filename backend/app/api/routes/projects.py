@@ -35,6 +35,7 @@ from app.schemas.projects import (
     ThresholdsIn,
 )
 from app.services import github
+from app.services import scans as scan_service
 from app.services.github import GitHubError
 from app.services.projects import (
     default_configuration,
@@ -106,7 +107,23 @@ def project_out(db: Session, project: Project) -> ProjectOut:
         created_at=project.created_at,
         updated_at=project.updated_at,
         has_active_work=project_has_active_work(db, project),
+        last_scan=_last_scan(db, project),
+        open_findings=scan_service.open_counts(
+            db, project.id, scan_service.source_context(project)
+        ),
     )
+
+
+def _last_scan(db: Session, project: Project) -> dict | None:
+    scan = scan_service.latest_scan(db, project.id)
+    if scan is None:
+        return None
+    return {
+        "scan_number": scan.scan_number,
+        "status": scan.status,
+        "finished_at": scan.finished_at,
+        "queued_at": scan.queued_at,
+    }
 
 
 def _github_connection(db: Session, user: User) -> GitHubConnection:

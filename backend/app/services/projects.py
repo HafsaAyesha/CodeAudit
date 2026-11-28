@@ -40,9 +40,11 @@ def default_configuration() -> ProjectConfiguration:
 def project_has_active_work(db: Session, project: Project) -> bool:
     """FR4.6: a running scan, fix generation, validation or PR creation blocks deletion.
 
-    Scans arrive in Milestone 4 and fixes in Milestones 8 and 9.
+    Fix generation, validation and PR creation are added in Milestones 8 and 9.
     """
-    return False
+    from app.services.scans import active_scan
+
+    return active_scan(db, project.id) is not None
 
 
 def local_folders(db: Session, repo: LocalRepository) -> list[str]:

@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 import type { Project } from '../../api/projects'
 
-export type ProjectState = { project: Project; setProject: (p: Project) => void }
+export type ProjectState = { project: Project; setProject: (p: Project) => void; refresh: () => void }
 
 export const ProjectContext = createContext<ProjectState | null>(null)
 

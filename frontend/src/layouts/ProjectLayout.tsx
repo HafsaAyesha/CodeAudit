@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
-import { Link, Outlet, useLocation, useParams } from 'react-router'
+import { useCallback, useEffect, useState } from 'react'
+import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router'
 import { errorDetail } from '../api/client'
 import { projectsApi, type Project } from '../api/projects'
 import { Alert } from '../components/Alert'
 import { SourceBadges } from '../components/SourceBadges'
+import StartScanDialog from '../components/StartScanDialog'
 import { ProjectContext } from '../pages/projects/project'
 
 const PAGE_NAMES: Record<string, string> = {
@@ -19,13 +20,17 @@ export default function ProjectLayout() {
   const location = useLocation()
   const [loaded, setProject] = useState<Project | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [starting, setStarting] = useState(false)
+  const navigate = useNavigate()
 
-  useEffect(() => {
+  const refresh = useCallback(() => {
     projectsApi
       .get(Number(projectId))
       .then(setProject)
       .catch((err) => setError(errorDetail(err).message))
   }, [projectId])
+
+  useEffect(refresh, [refresh])
 
   // Ignore a project left over from a previous route until the new one loads.
   const project = loaded?.id === Number(projectId) ? loaded : null
@@ -42,7 +47,7 @@ export default function ProjectLayout() {
   if (!project) return <div className="content muted">Loading…</div>
 
   return (
-    <ProjectContext.Provider value={{ project, setProject }}>
+    <ProjectContext.Provider value={{ project, setProject, refresh }}>
       <div className="top">
         <span>
           <Link to="/projects">Projects</Link> / {project.name} / <b>{page}</b>
@@ -52,11 +57,29 @@ export default function ProjectLayout() {
         <h2>{project.name}</h2>
         <SourceBadges project={project} />
         <span style={{ flex: 1 }} />
-        <button className="btn p" type="button" disabled title="Scans arrive in the next milestone">
+        <button
+          className="btn p"
+          type="button"
+          disabled={project.has_active_work}
+          title={project.has_active_work ? 'A scan is already running for this project.' : undefined}
+          onClick={() => setStarting(true)}
+        >
           Start Scan
         </button>
       </div>
       <Outlet />
+      {starting && (
+        <StartScanDialog
+          project={project}
+          onClose={() => setStarting(false)}
+          onStarted={() => {
+            // E6.10: close the dialog and open the Current Scan tab.
+            setStarting(false)
+            setProject({ ...project, has_active_work: true })
+            navigate(`/projects/${project.id}/scans`)
+          }}
+        />
+      )}
     </ProjectContext.Provider>
   )
 }
