@@ -41,6 +41,7 @@ class ImportInfo:
     names: list[str]
     lineno: int
     level: int
+    type_only: bool = False  # inside `if TYPE_CHECKING:`; never runs, so not a real dependency
 
 
 @dataclass
@@ -109,6 +110,8 @@ class RepositoryIndex:
 
 def module_name_for(rel_path: str) -> tuple[str, bool]:
     parts = rel_path[:-3].split("/")  # strip .py
+    if len(parts) > 1 and parts[0] == "src":  # src layout: src/pkg/mod.py is pkg.mod
+        parts = parts[1:]
     is_package = parts[-1] == "__init__"
     if is_package:
         parts = parts[:-1]
@@ -130,6 +133,7 @@ class _Collector(ast.NodeVisitor):
     def __init__(self, module: ModuleInfo):
         self.module = module
         self.stack: list[tuple[str, str]] = []  # (kind, name)
+        self.type_checking = 0
 
     def _qual(self, name: str) -> str:
         return ".".join([n for _, n in self.stack] + [name])
@@ -176,7 +180,22 @@ class _Collector(ast.NodeVisitor):
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
-            self.module.imports.append(ImportInfo(alias.name, [], node.lineno, 0))
+            self.module.imports.append(
+                ImportInfo(alias.name, [], node.lineno, 0, self.type_checking > 0)
+            )
+
+    def visit_If(self, node: ast.If) -> None:
+        test = node.test
+        name = test.id if isinstance(test, ast.Name) else getattr(test, "attr", "")
+        if name == "TYPE_CHECKING":
+            self.type_checking += 1
+            for stmt in node.body:
+                self.visit(stmt)
+            self.type_checking -= 1
+            for stmt in node.orelse:
+                self.visit(stmt)
+            return
+        self.generic_visit(node)
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         names = [a.name for a in node.names if a.name != "*"]
@@ -186,7 +205,9 @@ class _Collector(ast.NodeVisitor):
             )
         else:
             target = node.module or ""
-        self.module.imports.append(ImportInfo(target, names, node.lineno, node.level))
+        self.module.imports.append(
+            ImportInfo(target, names, node.lineno, node.level, self.type_checking > 0)
+        )
 
     def visit_Assign(self, node: ast.Assign) -> None:
         if not self.stack:
@@ -241,5 +262,8 @@ def build_index(root: Path, rel_paths: list[str]) -> RepositoryIndex:
     index = RepositoryIndex(root, modules, by_path, failures, nx.DiGraph(), trees, sources)
     index.graph.add_nodes_from(modules)
     for src, dst, imp in index.import_edges():
-        index.graph.add_edge(src, dst, lineno=imp.lineno)
+        if imp.type_only:
+            continue
+        if not index.graph.has_edge(src, dst):
+            index.graph.add_edge(src, dst, lineno=imp.lineno)
     return index
