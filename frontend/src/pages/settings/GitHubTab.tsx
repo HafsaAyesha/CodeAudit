@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { errorDetail } from '../../api/client'
 import { githubApi, type GitHubConnection, type GitHubRepo } from '../../api/repositories'
 import { Alert } from '../../components/Alert'
@@ -169,6 +169,7 @@ export default function GitHubTab() {
                     <th>Visibility</th>
                     <th>Default branch</th>
                     <th>Last updated</th>
+                    <th />
                   </tr>
                 </thead>
                 <tbody>
@@ -180,6 +181,11 @@ export default function GitHubTab() {
                         <span className="badge nb br">{r.default_branch}</span>
                       </td>
                       <td className="muted">{r.updated_at ? timeAgo(r.updated_at) : '—'}</td>
+                      <td>
+                        <Link className="btn sm" to={`/projects/new?source=github&repo=${encodeURIComponent(r.full_name)}`}>
+                          Create Project
+                        </Link>
+                      </td>
                     </tr>
                   ))}
                 </tbody>

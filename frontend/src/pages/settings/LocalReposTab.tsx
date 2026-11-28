@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react'
+import { Link } from 'react-router'
 import { errorDetail } from '../../api/client'
 import { localReposApi, type LocalRepo } from '../../api/repositories'
 import { Alert } from '../../components/Alert'
@@ -232,6 +233,11 @@ export default function LocalReposTab() {
                       <td>
                         <div className="row" style={{ gap: 8 }}>
                           <NewVersionButton repo={r} onUploaded={upsert} />
+                          {!r.linked_project && (
+                            <Link className="btn sm" to={`/projects/new?source=local&local=${r.id}`}>
+                              Create Project
+                            </Link>
+                          )}
                           {r.linked_project ? (
                             <button type="button" className="btn sm" disabled title="Delete the linked project first">
                               Delete

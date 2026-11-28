@@ -8,6 +8,7 @@ to the user's installation are reachable.
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -232,3 +233,56 @@ def list_branches(installation_id: int, full_name: str) -> list[str]:
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+def get_repository(installation_id: int, full_name: str) -> Repo:
+    token = installation_token(installation_id)
+    with _client(token) as client:
+        r = _check(client.get(f"/repos/{full_name}"), "read the repository")
+    return Repo(
+        id=int(r["id"]),
+        full_name=r["full_name"],
+        name=r["name"],
+        private=bool(r["private"]),
+        default_branch=r.get("default_branch") or "main",
+        updated_at=r.get("pushed_at") or r.get("updated_at"),
+    )
+
+
+def list_directories(installation_id: int, full_name: str, ref: str) -> list[str]:
+    """All directory paths in the repository at ref (for the folder picker, FR5.3)."""
+    token = installation_token(installation_id)
+    with _client(token) as client:
+        data = _check(
+            client.get(f"/repos/{full_name}/git/trees/{ref}", params={"recursive": "1"}),
+            "read the repository tree",
+        )
+    return sorted(e["path"] for e in data.get("tree", []) if e.get("type") == "tree")
+
+
+def branch_head(installation_id: int, full_name: str, branch: str) -> str:
+    token = installation_token(installation_id)
+    with _client(token) as client:
+        data = _check(client.get(f"/repos/{full_name}/commits/{branch}"), "read the branch")
+    return data["sha"]
+
+
+def download_zipball(
+    installation_id: int, full_name: str, ref: str, dest: Path, max_bytes: int
+) -> None:
+    """Download the repository at ref as a ZIP (top-level folder "<owner>-<repo>-<sha>/")."""
+    token = installation_token(installation_id)
+    size = 0
+    with (
+        _client(token) as client,
+        client.stream("GET", f"/repos/{full_name}/zipball/{ref}", follow_redirects=True) as r,
+    ):
+        if r.status_code >= 400:
+            r.read()
+            _check(r, "download the repository")
+        with open(dest, "wb") as out:
+            for chunk in r.iter_bytes(1024 * 1024):
+                size += len(chunk)
+                if size > max_bytes:
+                    raise GitHubError("The repository download is larger than the size limit.")
+                out.write(chunk)

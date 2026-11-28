@@ -93,9 +93,9 @@ def inspect_archive(path: Path) -> ArchiveInfo:
     return ArchiveInfo(size, total, python_files)
 
 
-def safe_extract(archive: Path, dest: Path) -> None:
+def safe_extract(archive: Path, dest: Path, max_bytes: int | None = None) -> None:
     """Extract into dest, re-checking every entry and the real size written (zip-bomb safe)."""
-    settings = get_settings()
+    limit = max_bytes if max_bytes is not None else get_settings().upload_max_bytes
     dest = dest.resolve()
     dest.mkdir(parents=True, exist_ok=True)
     written = 0
@@ -114,7 +114,7 @@ def safe_extract(archive: Path, dest: Path) -> None:
             with zf.open(info) as src, open(target, "wb") as out:
                 while chunk := src.read(64 * 1024):
                     written += len(chunk)
-                    if written > settings.upload_max_bytes:
+                    if written > limit:
                         raise ArchiveRejected("This archive is larger than 50 MB when extracted.")
                     out.write(chunk)
             os.chmod(target, 0o644)  # never executable
