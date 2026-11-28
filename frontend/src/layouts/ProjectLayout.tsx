@@ -47,7 +47,7 @@ export default function ProjectLayout() {
   if (!project) return <div className="content muted">Loading…</div>
 
   return (
-    <ProjectContext.Provider value={{ project, setProject, refresh }}>
+    <ProjectContext.Provider value={{ project, setProject, refresh, openStartScan: () => setStarting(true) }}>
       <div className="top">
         <span>
           <Link to="/projects">Projects</Link> / {project.name} / <b>{page}</b>
