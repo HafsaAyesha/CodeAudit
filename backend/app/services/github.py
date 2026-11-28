@@ -232,3 +232,28 @@ def list_branches(installation_id: int, full_name: str) -> list[str]:
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+def get_repository(installation_id: int, full_name: str) -> Repo:
+    token = installation_token(installation_id)
+    with _client(token) as client:
+        r = _check(client.get(f"/repos/{full_name}"), "read the repository")
+    return Repo(
+        id=int(r["id"]),
+        full_name=r["full_name"],
+        name=r["name"],
+        private=bool(r["private"]),
+        default_branch=r.get("default_branch") or "main",
+        updated_at=r.get("pushed_at") or r.get("updated_at"),
+    )
+
+
+def list_directories(installation_id: int, full_name: str, ref: str) -> list[str]:
+    """All directory paths in the repository at ref (for the folder picker, FR5.3)."""
+    token = installation_token(installation_id)
+    with _client(token) as client:
+        data = _check(
+            client.get(f"/repos/{full_name}/git/trees/{ref}", params={"recursive": "1"}),
+            "read the repository tree",
+        )
+    return sorted(e["path"] for e in data.get("tree", []) if e.get("type") == "tree")

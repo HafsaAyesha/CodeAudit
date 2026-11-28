@@ -1,16 +1,20 @@
-import { NavLink, Outlet } from 'react-router'
+import { NavLink, Outlet, useMatch } from 'react-router'
 import { useAuth } from '../auth/auth'
 import { ConfirmButton } from '../components/ConfirmButton'
 import { initials } from '../lib/format'
 
 const nav = [
-  { to: '/projects', label: 'Projects' },
-  { to: '/settings', label: 'Profile and Settings' },
+  { to: '/projects', label: 'Projects', end: true },
+  { to: '/settings', label: 'Profile and Settings', end: false },
 ]
 
-/** Sidebar + top bar shell shared by every signed-in page (mockups MK3 to MK9). */
+/** Sidebar + main area shared by every signed-in page (FR4.1). */
 export default function AppLayout() {
   const { user, logout } = useAuth()
+  const match = useMatch('/projects/:projectId/*')
+  const projectId = match && /^\d+$/.test(match.params.projectId ?? '') ? match.params.projectId : null
+  const cls = ({ isActive }: { isActive: boolean }) => `ni${isActive ? ' active' : ''}`
+
   return (
     <div className="app">
       <aside className="side">
@@ -22,10 +26,27 @@ export default function AppLayout() {
         </div>
         <nav className="nav">
           {nav.map((item) => (
-            <NavLink key={item.to} to={item.to} className={({ isActive }) => `ni${isActive ? ' active' : ''}`}>
+            <NavLink key={item.to} to={item.to} end={item.end} className={cls}>
               {item.label}
             </NavLink>
           ))}
+          {projectId && (
+            <>
+              <div className="grp">PROJECT</div>
+              <NavLink to={`/projects/${projectId}`} end className={cls}>
+                Dashboard
+              </NavLink>
+              <NavLink to={`/projects/${projectId}/findings`} className={cls}>
+                Findings
+              </NavLink>
+              <NavLink to={`/projects/${projectId}/scans`} className={cls}>
+                Scans
+              </NavLink>
+              <NavLink to={`/projects/${projectId}/settings`} className={cls}>
+                Settings
+              </NavLink>
+            </>
+          )}
         </nav>
         {user && (
           <div className="user">
