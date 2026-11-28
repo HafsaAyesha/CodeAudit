@@ -7,7 +7,8 @@ import LoginPage from './pages/auth/LoginPage'
 import RegisterPage from './pages/auth/RegisterPage'
 import ResetPasswordPage from './pages/auth/ResetPasswordPage'
 import NotFoundPage from './pages/NotFoundPage'
-import ProjectPlaceholder from './pages/project/ProjectPlaceholder'
+import DashboardPage from './pages/project/DashboardPage'
+import FindingsPage from './pages/project/findings/FindingsPage'
 import ProjectSettingsPage from './pages/project/ProjectSettingsPage'
 import ScansPage from './pages/project/scans/ScansPage'
 import ProjectFormPage from './pages/projects/ProjectFormPage'
@@ -33,8 +34,8 @@ export default function App() {
           <Route path="/projects/new" element={<ProjectFormPage />} />
           <Route path="/projects/:projectId/edit" element={<ProjectFormPage />} />
           <Route path="/projects/:projectId" element={<ProjectLayout />}>
-            <Route index element={<ProjectPlaceholder title="Dashboard" milestone="Milestone 6" />} />
-            <Route path="findings" element={<ProjectPlaceholder title="Findings" milestone="Milestone 6" />} />
+            <Route index element={<DashboardPage />} />
+            <Route path="findings" element={<FindingsPage />} />
             <Route path="scans" element={<ScansPage />} />
             <Route path="settings" element={<ProjectSettingsPage />} />
           </Route>
