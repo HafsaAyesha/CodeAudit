@@ -25,6 +25,20 @@ class Settings(BaseSettings):
     storage_dir: str = "/tmp/codeaudit/storage"
     workspace_dir: str = "/tmp/codeaudit/workspaces"
 
+    # Outgoing email for password reset (FR2.8). With no SMTP host the link is logged instead,
+    # which is only meant for local development.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from: str = "CodeAudit <no-reply@codeaudit.local>"
+    smtp_starttls: bool = True
+
+    session_cookie_name: str = "codeaudit_session"
+    login_max_failures: int = 5
+    login_lockout_minutes: int = 15
+    reset_token_minutes: int = 30
+
     scan_time_limit_seconds: int = 30 * 60
     session_idle_minutes: int = 60
 

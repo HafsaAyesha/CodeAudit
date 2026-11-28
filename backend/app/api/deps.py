@@ -1,0 +1,37 @@
+"""Request dependencies: database session and the authenticated user."""
+
+from dataclasses import dataclass
+
+from fastapi import Depends, Request
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.db import get_db
+from app.core.errors import ApiError
+from app.models import User, UserSession
+from app.services import sessions
+
+
+@dataclass
+class AuthContext:
+    user: User
+    session: UserSession
+
+
+def get_auth(request: Request, db: Session = Depends(get_db)) -> AuthContext:
+    """Require a valid, unexpired session (FR2.4). Every protected route depends on this."""
+    token = request.cookies.get(get_settings().session_cookie_name)
+    if not token:
+        raise ApiError(401, "not_authenticated", "Please log in.")
+    session = sessions.find_session(db, token)
+    if session is None or session.ended_at is not None:
+        raise ApiError(401, "not_authenticated", "Please log in.")
+    if not sessions.is_active(session):
+        raise ApiError(401, "session_expired", "Your session has expired.")
+    sessions.touch(session)
+    db.commit()
+    return AuthContext(user=session.user, session=session)
+
+
+def current_user(auth: AuthContext = Depends(get_auth)) -> User:
+    return auth.user
