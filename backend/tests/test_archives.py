@@ -99,3 +99,59 @@ class _small_limit:
     upload_max_bytes = 1000
     upload_max_python_files = 500
     upload_max_entries = 20000
+
+
+# ------------------------------------------------------------------ Phase 7 additions
+
+
+@pytest.mark.parametrize("name", ["..\\evil.py", "app\\..\\..\\evil.py", "\\\\server\\x.py"])
+def test_rejects_traversal_with_backslashes(tmp_path, name):
+    archive = make_zip(tmp_path / "r.zip", {"app/a.py": b"x = 1\n", name: b"x"})
+    with pytest.raises(ArchiveRejected, match="unsafe file paths"):
+        inspect_archive(archive)
+
+
+def test_rejects_device_entries(tmp_path):
+    archive = tmp_path / "r.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("app/a.py", b"x = 1\n")
+        info = zipfile.ZipInfo("app/dev")
+        info.external_attr = (stat.S_IFCHR | 0o644) << 16
+        zf.writestr(info, b"")
+    with pytest.raises(ArchiveRejected, match="links"):
+        inspect_archive(archive)
+
+
+def test_rejects_encrypted_entries(tmp_path):
+    archive = tmp_path / "r.zip"
+    make_zip(archive, {"app/a.py": b"x = 1\n"})
+    data = bytearray(archive.read_bytes())
+    # Set the "encrypted" flag in both the local and the central header.
+    for sig in (b"PK\x03\x04", b"PK\x01\x02"):
+        i = data.find(sig)
+        offset = 6 if sig == b"PK\x03\x04" else 8
+        data[i + offset] |= 0x1
+    archive.write_bytes(bytes(data))
+    with pytest.raises(ArchiveRejected):
+        inspect_archive(archive)
+
+
+def test_header_that_understates_the_size_is_caught(tmp_path):
+    """A zip bomb can claim a small size; the real data is decompressed and checked."""
+    archive = tmp_path / "r.zip"
+    make_zip(archive, {"app/a.py": b"x = 1\n" * 1000})
+    data = bytearray(archive.read_bytes())
+    central = data.find(b"PK\x01\x02")
+    data[central + 24 : central + 28] = (10).to_bytes(4, "little")  # uncompressed size
+    local = data.find(b"PK\x03\x04")
+    data[local + 22 : local + 26] = (10).to_bytes(4, "little")
+    archive.write_bytes(bytes(data))
+    with pytest.raises(ArchiveRejected):
+        inspect_archive(archive)
+
+
+def test_truncated_archive_is_rejected(tmp_path):
+    archive = make_zip(tmp_path / "r.zip", {"app/a.py": b"x = 1\n" * 1000})
+    archive.write_bytes(archive.read_bytes()[:-40])
+    with pytest.raises(ArchiveRejected):
+        inspect_archive(archive)

@@ -234,7 +234,8 @@ Request body (multipart/form-data): Body_upload_repository_api_local_repositorie
 - `file` (optional): string or null
 - `upload_id` (optional): string or null
 
-Responses: `201` LocalRepositoryOut.
+Responses: `201` LocalRepositoryOut; `409` `name_taken`; `422`
+`archive_rejected` (also for files over 50 MB; parts of a rejected upload are deleted).
 
 ### `POST /api/local-repositories/{repo_id}/versions`
 
@@ -247,7 +248,8 @@ Request body (multipart/form-data): Body_upload_version_api_local_repositories__
 - `file` (optional): string or null
 - `upload_id` (optional): string or null
 
-Responses: `201` LocalRepositoryOut.
+Responses: `201` LocalRepositoryOut; `422` `archive_rejected`. The previous version's archive
+is kept until the new version is committed.
 
 ### `DELETE /api/local-repositories/{repo_id}`
 

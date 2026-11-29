@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import current_user
@@ -26,6 +27,12 @@ from app.services.storage import get_store, local_repo_prefix, upload_prefix
 
 router = APIRouter(prefix="/local-repositories", tags=["local repositories"])
 
+NAME_TAKEN = ApiError(
+    409,
+    "name_taken",
+    "You already have a repository with this name.",
+    fields={"name": "You already have a repository with this name."},
+)
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,99}$")
 
 
@@ -119,31 +126,56 @@ def _receive_parts(db: Session, user_id: int, upload_id: str, workdir: Path) -> 
         raise ApiError(422, "validation_error", "The upload is incomplete. Try again.") from exc
 
 
+class UploadRejected(Exception):
+    """A complete upload in parts whose archive was rejected (E3.21)."""
+
+    def __init__(self, parts_prefix: str, reason: str) -> None:
+        super().__init__(reason)
+        self.parts_prefix = parts_prefix
+
+
+def _discard_parts(db: Session, exc: UploadRejected) -> None:
+    """Roll back, delete the rejected upload's parts, and answer with the reason."""
+    db.rollback()
+    get_store(db).delete_prefix(exc.parts_prefix)
+    db.commit()
+    raise ApiError(422, "archive_rejected", str(exc)) from exc
+
+
 def _store_version(
     db: Session,
     repo: LocalRepository,
     upload: UploadFile | None,
     number: int,
     upload_id: str | None = None,
-) -> None:
+) -> str | None:
+    """Check and store the archive as version `number`. Returns the previous archive's key,
+    which the caller deletes only after the new version is committed (FR3.19: the current
+    version stays intact until the new one is accepted)."""
     if upload is None and not upload_id:
         raise ApiError(
             422, "validation_error", "Please correct the highlighted fields.",
             fields={"file": "Choose a .zip file."},
         )  # fmt: skip
     with tempfile.TemporaryDirectory(prefix="codeaudit-upload-") as tmp:
+        assembled = False
         try:
             if upload is not None:
                 path = _receive(upload, Path(tmp))
             else:
                 path = _receive_parts(db, repo.user_id, upload_id, Path(tmp))
+                assembled = True
             info = inspect_archive(path)
         except ArchiveRejected as exc:
+            if assembled:  # a complete but rejected upload: its parts are of no further use
+                raise UploadRejected(upload_prefix(repo.user_id, upload_id), str(exc)) from exc
             raise ApiError(422, "archive_rejected", str(exc)) from exc
-        key = f"{local_repo_prefix(repo.user_id, repo.id)}archive.zip"
-        get_store(db).put(key, path)  # only the latest archive is kept (FR3.20)
         if upload_id:
             get_store(db).delete_prefix(upload_prefix(repo.user_id, upload_id))
+        # The key is built from ids only, never from the uploaded file name.
+        key = f"{local_repo_prefix(repo.user_id, repo.id)}v{number}.zip"
+        get_store(db).put(key, path)
+    previous = repo.archive_path
     repo.archive_path = key
     repo.latest_version = number
     db.add(
@@ -155,6 +187,14 @@ def _store_version(
             python_file_count=info.python_file_count,
         )
     )
+    return previous if previous != key else None
+
+
+def _drop_previous_archive(db: Session, key: str | None) -> None:
+    """Only the latest archive is kept (FR3.20); removed once the new one is committed."""
+    if key:
+        get_store(db).delete_prefix(key)
+        db.commit()
 
 
 @router.get("", response_model=list[LocalRepositoryOut])
@@ -183,21 +223,21 @@ def upload_repository(
             LocalRepository.user_id == user.id, LocalRepository.name == name
         )
     ):
-        raise ApiError(
-            409,
-            "name_taken",
-            "You already have a repository with this name.",
-            fields={"name": "You already have a repository with this name."},
-        )
+        raise NAME_TAKEN
     repo = LocalRepository(user_id=user.id, name=name, latest_version=1)
     db.add(repo)
-    db.flush()
     try:
+        db.flush()
         _store_version(db, repo, file, 1, upload_id)
+        db.commit()
+    except IntegrityError as exc:  # the same name was taken a moment ago
+        db.rollback()
+        raise NAME_TAKEN from exc
+    except UploadRejected as exc:
+        _discard_parts(db, exc)
     except ApiError:
         db.rollback()
         raise
-    db.commit()
     return _out(db, _owned(db, user, repo.id))
 
 
@@ -211,9 +251,16 @@ def upload_version(
 ):
     """E3.23: add the next version and cancel unfinished fix work for the previous one."""
     repo = _owned(db, user, repo_id)
-    _store_version(db, repo, file, repo.latest_version + 1, upload_id)
+    # One new version at a time per repository, so two uploads can't take the same number.
+    db.execute(select(LocalRepository.id).where(LocalRepository.id == repo.id).with_for_update())
+    db.refresh(repo)
+    try:
+        previous = _store_version(db, repo, file, repo.latest_version + 1, upload_id)
+    except UploadRejected as exc:
+        _discard_parts(db, exc)
     cancel_unfinished_fix_work(db, repo)
     db.commit()
+    _drop_previous_archive(db, previous)
     db.expire(repo)
     return _out(db, _owned(db, user, repo.id))
 

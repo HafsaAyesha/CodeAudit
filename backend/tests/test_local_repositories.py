@@ -35,7 +35,7 @@ def test_upload_registers_version_1(user_client, db):
     assert body["current"]["python_file_count"] == 2
     assert body["linked_project"] is None
     repo = db.scalar(select(LocalRepository))
-    assert repo.archive_path.endswith("archive.zip")
+    assert repo.archive_path.endswith("/v1.zip")  # key from ids, not the file name
 
 
 def test_upload_rejects_non_zip_filename(user_client):
@@ -129,7 +129,7 @@ def test_database_storage_backend(user_client, db, monkeypatch):
     monkeypatch.setattr(get_settings(), "storage_backend", "database")
     repo_id = upload(user_client).json()["id"]
     stored = db.scalar(select(StoredFile))
-    assert stored.key == f"local/1/{repo_id}/archive.zip"
+    assert stored.key == f"local/1/{repo_id}/v1.zip"
     assert stored.data == GOOD
     assert user_client.delete(f"/api/local-repositories/{repo_id}").status_code == 204
     assert db.scalar(select(func.count()).select_from(StoredFile)) == 0
@@ -234,3 +234,80 @@ def test_parts_are_private_to_their_user(client, store_backend):
     login(client, "b@example.com")
     r = client.post("/api/local-repositories", data={"name": "steal", "upload_id": upload_id})
     assert r.status_code == 422  # b has no such upload
+
+
+# ------------------------------------------------------------------ Phase 7 additions
+
+
+def test_rejected_upload_in_parts_leaves_no_parts(user_client, db, store_backend):
+    from app.services.storage import get_store
+
+    upload_id = upload_in_parts(user_client, zip_bytes({"README.md": b"hi"}), part=50)
+    r = user_client.post("/api/local-repositories", data={"name": "x", "upload_id": upload_id})
+    assert r.json()["detail"]["message"] == "This archive contains no Python files."
+    db.expire_all()
+    assert get_store(db).keys("uploads/") == []
+    assert db.scalar(select(func.count()).select_from(LocalRepository)) == 0
+
+
+def test_new_version_keeps_the_current_archive_until_accepted(user_client, db, store_backend):
+    from app.services.storage import get_store
+
+    repo_id = upload(user_client).json()["id"]
+    bad = user_client.post(
+        f"/api/local-repositories/{repo_id}/versions",
+        files={"file": ("r.zip", zip_bytes({"README.md": b"no python"}), "application/zip")},
+    )
+    assert bad.status_code == 422
+    db.expire_all()
+    assert get_store(db).keys(f"local/1/{repo_id}/") == [f"local/1/{repo_id}/v1.zip"]
+    good = zip_bytes({"app/main.py": b"print('v2')\n"})
+    ok = user_client.post(
+        f"/api/local-repositories/{repo_id}/versions",
+        files={"file": ("r.zip", good, "application/zip")},
+    )
+    assert ok.status_code == 201 and ok.json()["latest_version"] == 2
+    db.expire_all()
+    # Only the latest archive is kept (FR3.20), and it is the new one.
+    assert get_store(db).keys(f"local/1/{repo_id}/") == [f"local/1/{repo_id}/v2.zip"]
+    repo = db.get(LocalRepository, repo_id)
+    assert repo.archive_path.endswith("/v2.zip")
+
+
+def test_archive_stored_under_the_old_name_is_replaced(user_client, db, store_backend, tmp_path):
+    """Repositories uploaded before per-version keys used ".../archive.zip"."""
+    from app.services.storage import get_store
+
+    repo_id = upload(user_client).json()["id"]
+    old = f"local/1/{repo_id}/archive.zip"
+    (tmp_path / "a.zip").write_bytes(GOOD)
+    store = get_store(db)
+    store.put(old, tmp_path / "a.zip")
+    store.delete_prefix(f"local/1/{repo_id}/v1.zip")
+    db.get(LocalRepository, repo_id).archive_path = old
+    db.commit()
+    user_client.post(
+        f"/api/local-repositories/{repo_id}/versions",
+        files={"file": ("r.zip", GOOD, "application/zip")},
+    )
+    db.expire_all()
+    assert get_store(db).keys(f"local/1/{repo_id}/") == [f"local/1/{repo_id}/v2.zip"]
+
+
+def test_uploaded_file_name_never_reaches_storage(user_client, db):
+    r = upload(user_client, filename="../../etc/passwd.zip")
+    assert r.status_code == 201
+    repo = db.get(LocalRepository, r.json()["id"])
+    assert repo.archive_path == f"local/1/{repo.id}/v1.zip"
+
+
+def test_name_is_trimmed_and_still_unique(user_client):
+    assert upload(user_client, name="  legacy-billing  ").status_code == 201
+    taken = upload(user_client, name="legacy-billing")
+    assert taken.status_code == 409
+    message = taken.json()["detail"]["fields"]["name"]
+    assert message == "You already have a repository with this name."
+
+
+def test_upload_needs_a_session(client):
+    assert upload(client).status_code == 401
