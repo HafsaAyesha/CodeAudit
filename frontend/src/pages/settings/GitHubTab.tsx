@@ -29,6 +29,7 @@ export default function GitHubTab() {
   const [error, setError] = useState<string | null>(params.get('error'))
   const [notice, setNotice] = useState<string | null>(params.get('connected') ? 'GitHub connected.' : null)
   const [loadingRepos, setLoadingRepos] = useState(false)
+  const [redirecting, setRedirecting] = useState(false)
 
   useEffect(() => {
     if (params.has('error') || params.has('connected')) setParams({}, { replace: true })
@@ -40,6 +41,8 @@ export default function GitHubTab() {
       const data = await githubApi.repositories()
       setRepos(data.repositories)
       setRefreshedAt(data.last_refreshed_at)
+      // FR3.9: the count on the connection card follows the refreshed list.
+      setConn((c) => (c ? { ...c, repository_count: data.repositories.length } : c))
       setError(null)
     } catch (err) {
       // E3.15: keep the last list and show the error.
@@ -62,18 +65,25 @@ export default function GitHubTab() {
   }, [loadRepos])
 
   async function authorize() {
+    setRedirecting(true)
     try {
       window.location.assign(await githubApi.connect())
     } catch (err) {
       setError(errorDetail(err).message)
+      setRedirecting(false)
     }
   }
 
   async function revoke() {
-    await githubApi.revoke()
-    setConn(await githubApi.connection())
-    setRepos(null)
-    setNotice('GitHub authorization removed.')
+    try {
+      await githubApi.revoke()
+      setConn(await githubApi.connection())
+      setRepos(null)
+      setError(null)
+      setNotice('GitHub authorization removed.')
+    } catch (err) {
+      setError(errorDetail(err).message)
+    }
   }
 
   const filtered = useMemo(
@@ -134,7 +144,7 @@ export default function GitHubTab() {
             </p>
             <div className="l">CodeAudit requests these repository permissions</div>
             <Permissions conn={conn} />
-            <button className="btn p" type="button" onClick={authorize} disabled={!conn.configured}>
+            <button className="btn p" type="button" onClick={authorize} disabled={!conn.configured || redirecting}>
               Authorize GitHub App
             </button>
           </>

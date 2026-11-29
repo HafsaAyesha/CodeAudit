@@ -16,8 +16,9 @@ import httpx
 import jwt
 
 from app.core.config import get_settings
+from app.core.errors import ApiError
 
-API_VERSION = "2022-11-28"
+API_VERSION = "2026-03-10"  # SI-1.1
 PERMISSIONS = [
     {"name": "Metadata", "access": "read", "reason": None},
     {"name": "Contents", "access": "read and write", "reason": "to create fix branches"},
@@ -40,6 +41,14 @@ class GitHubError(Exception):
 
 class GitHubNotConfigured(GitHubError):
     pass
+
+
+class RepositoryNotAccessible(GitHubError):
+    """The repository isn't granted to the installation (or no longer is). The installation
+    itself still works, so the connection stays valid."""
+
+    def __init__(self) -> None:
+        super().__init__("This repository isn't accessible through your GitHub connection.", 404)
 
 
 @dataclass
@@ -71,7 +80,10 @@ def _client(token: str | None = None, base: str | None = None) -> httpx.Client:
     )
 
 
-def _check(response: httpx.Response, what: str) -> Any:
+def _check(response: httpx.Response, what: str, installation: bool = False) -> Any:
+    """`installation` marks calls about the installation itself: a 403 or 404 there means the
+    App was uninstalled or suspended (E3.16). Elsewhere a 403 or 404 concerns one repository
+    or object only, so it doesn't end the connection; a 401 always does."""
     if response.status_code in (401, 403, 404):
         remaining = response.headers.get("x-ratelimit-remaining")
         if response.status_code == 403 and remaining == "0":
@@ -79,7 +91,7 @@ def _check(response: httpx.Response, what: str) -> Any:
         raise GitHubError(
             f"GitHub refused access while trying to {what}.",
             response.status_code,
-            auth_failed=True,
+            auth_failed=installation or response.status_code == 401,
         )
     if response.status_code == 429:
         raise GitHubError("GitHub rate limit reached. Try again later.", 429)
@@ -160,7 +172,11 @@ def user_installation_ids(user_token: str) -> set[int]:
 
 def get_installation(installation_id: int) -> Installation:
     with _client(app_jwt()) as client:
-        data = _check(client.get(f"/app/installations/{installation_id}"), "read the installation")
+        data = _check(
+            client.get(f"/app/installations/{installation_id}"),
+            "read the installation",
+            installation=True,
+        )
     account = data["account"]
     return Installation(
         id=int(data["id"]),
@@ -174,6 +190,7 @@ def installation_token(installation_id: int) -> str:
         data = _check(
             client.post(f"/app/installations/{installation_id}/access_tokens"),
             "access the installation",
+            installation=True,
         )
     return data["token"]
 
@@ -216,6 +233,30 @@ def list_repositories(installation_id: int) -> list[Repo]:
     return sorted(repos, key=lambda r: r.updated_at or "", reverse=True)
 
 
+def api_error(exc: GitHubError) -> ApiError:
+    """The API answer for a failed GitHub call. Callers mark the connection INVALID first when
+    `exc.auth_failed` (E3.16)."""
+    if isinstance(exc, RepositoryNotAccessible):
+        return ApiError(409, "repository_not_accessible", str(exc))
+    if exc.auth_failed:
+        return ApiError(409, "github_invalid", "GitHub authorization required.")
+    return ApiError(502, "github_error", str(exc))
+
+
+def ensure_repository(installation_id: int, full_name: str, repo_id: int | None = None) -> Repo:
+    """The repository, if the installation grants it now; otherwise RepositoryNotAccessible.
+
+    An installation token can also read any public repository, so a successful GitHub call
+    alone doesn't prove access. Checked against the installation's own list on every
+    operation, never against what the browser showed or a cached list.
+    """
+    wanted = full_name.lower()
+    for repo in list_repositories(installation_id):
+        if (repo.id == repo_id) if repo_id is not None else (repo.full_name.lower() == wanted):
+            return repo
+    raise RepositoryNotAccessible()
+
+
 def list_branches(installation_id: int, full_name: str) -> list[str]:
     token = installation_token(installation_id)
     branches: list[str] = []
@@ -234,20 +275,6 @@ def list_branches(installation_id: int, full_name: str) -> list[str]:
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
-
-
-def get_repository(installation_id: int, full_name: str) -> Repo:
-    token = installation_token(installation_id)
-    with _client(token) as client:
-        r = _check(client.get(f"/repos/{full_name}"), "read the repository")
-    return Repo(
-        id=int(r["id"]),
-        full_name=r["full_name"],
-        name=r["name"],
-        private=bool(r["private"]),
-        default_branch=r.get("default_branch") or "main",
-        updated_at=r.get("pushed_at") or r.get("updated_at"),
-    )
 
 
 def list_directories(installation_id: int, full_name: str, ref: str) -> list[str]:
