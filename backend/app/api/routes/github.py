@@ -15,6 +15,7 @@ from app.core.errors import ApiError
 from app.models import GitHubConnection, User
 from app.services import github
 from app.services.github import GitHubError, GitHubNotConfigured
+from app.services.repositories import github_projects_by_repo
 
 router = APIRouter(prefix="/github", tags=["github"])
 
@@ -41,6 +42,7 @@ class RepoOut(BaseModel):
     private: bool
     default_branch: str
     updated_at: str | None
+    project: str | None = None  # MK3.2 "In project": the user's project for this repository
 
 
 class RepoListOut(BaseModel):
@@ -212,8 +214,9 @@ def repositories(user: User = Depends(current_user), db: Session = Depends(get_d
     conn.repository_count = len(repos)
     conn.last_refreshed_at = github.utcnow()
     db.commit()
+    projects = github_projects_by_repo(db, user.id)
     return RepoListOut(
-        repositories=[RepoOut(**r.__dict__) for r in repos],
+        repositories=[RepoOut(**r.__dict__, project=projects.get(r.id)) for r in repos],
         last_refreshed_at=conn.last_refreshed_at.isoformat(),
     )
 

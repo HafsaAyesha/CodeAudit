@@ -199,7 +199,8 @@ Responses: `200`.
 
 ### `GET /api/github/repositories`
 
-FR3.12 / FR3.14: always reloaded from GitHub (no webhooks).
+FR3.12 / FR3.14: always reloaded from GitHub (no webhooks). Each repository carries `project`:
+the name of the user's own project for it, or null (MK3.2 "In project").
 
 Responses: `200` RepoListOut.
 
@@ -218,7 +219,8 @@ installation (E3.16).
 
 ### `GET /api/local-repositories`
 
-List Repositories
+FR3.16: the user's local repositories. Each version carries `scan_numbers`, the scans that used
+it (FR3.20 "Used by").
 
 Responses: `200` list of LocalRepositoryOut.
 

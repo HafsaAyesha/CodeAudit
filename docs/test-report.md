@@ -132,7 +132,7 @@ Tests: backend test_profile.py, test_github.py, test_local_repositories.py, test
 | FR3.17 | The system shall allow the user to upload a Python repository as a ZIP archive and name it. | Implemented, tests pass |
 | FR3.18 | The system shall display upload progress and then confirm success or state why the archive was rejected. | Implemented, tests pass |
 | FR3.19 | The system shall allow the user to upload a new version of an existing local repository. | Implemented, tests pass |
-| FR3.20 | The system shall list the versions of each local repository with their upload date, size and the scans that used them. | Implemented, tests pass |
+| FR3.20 | The system shall list the versions of each local repository with their upload date, size and the scans that used them. | Implemented, tests pass ("Used by" added in Module 1 Phase 6; before that the scans were not listed) |
 | FR3.21 | The system shall allow the user to delete a local repository with all its versions after confirming. | Implemented, tests pass |
 | FR3.22 | The system shall display the supported LLM providers (Gemini, OpenAI and Anthropic) with each one's key status and the model CodeAudit uses. | Implemented, tests pass (LLM providers mocked) |
 | FR3.23 | The system shall allow the user to add or replace the API key for a supported provider. | Implemented, tests pass (LLM providers mocked) |

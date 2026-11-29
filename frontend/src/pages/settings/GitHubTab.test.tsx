@@ -45,6 +45,7 @@ const repo = (id: number, full_name: string): GitHubRepo => ({
   private: true,
   default_branch: 'main',
   updated_at: null,
+  project: null,
 })
 const two = [repo(11, 'acme-labs/payments-service'), repo(12, 'acme-labs/shared-utils')]
 
@@ -98,7 +99,7 @@ describe('GitHub tab (MK3.2)', () => {
     const manage = screen.getByRole('link', { name: 'Manage repository access on GitHub' })
     expect(manage).toHaveAttribute('href', connected.manage_url)
     expect(manage).toHaveAttribute('target', '_blank')
-    expect(await screen.findByText('acme-labs/payments-service')).toBeInTheDocument()
+    expect(await screen.findByText('payments-service')).toBeInTheDocument()
     expect(screen.getAllByRole('link', { name: 'Create Project' })[0]).toHaveAttribute(
       'href',
       '/projects/new?source=github&repo=acme-labs%2Fpayments-service',
@@ -113,13 +114,13 @@ describe('GitHub tab (MK3.2)', () => {
       .mockRejectedValueOnce(apiError(502, { code: 'github_error', message: 'GitHub could not list repositories (HTTP 500).' }))
     renderAt()
     const user = userEvent.setup()
-    await screen.findByText('acme-labs/shared-utils')
+    await screen.findByText('shared-utils')
     await user.click(screen.getByRole('button', { name: 'Refresh' }))
-    await waitFor(() => expect(screen.queryByText('acme-labs/shared-utils')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('shared-utils')).not.toBeInTheDocument())
     expect(screen.getByText(/1 repositories accessible/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Refresh' }))
     expect(await screen.findByText('GitHub could not list repositories (HTTP 500).')).toBeInTheDocument()
-    expect(screen.getByText('acme-labs/payments-service')).toBeInTheDocument()
+    expect(screen.getByText('payments-service')).toBeInTheDocument()
   })
 
   it('filters repositories and says when nothing matches (E3.17)', async () => {
@@ -127,9 +128,9 @@ describe('GitHub tab (MK3.2)', () => {
     vi.mocked(githubApi.repositories).mockResolvedValue({ repositories: two, last_refreshed_at: '2026-11-01T10:00:00Z' })
     renderAt()
     const user = userEvent.setup()
-    await screen.findByText('acme-labs/shared-utils')
+    await screen.findByText('shared-utils')
     await user.type(screen.getByLabelText('Search repositories'), 'payments')
-    expect(screen.queryByText('acme-labs/shared-utils')).not.toBeInTheDocument()
+    expect(screen.queryByText('shared-utils')).not.toBeInTheDocument()
     await user.clear(screen.getByLabelText('Search repositories'))
     await user.type(screen.getByLabelText('Search repositories'), 'zzz')
     expect(screen.getByText('No repositories found')).toBeInTheDocument()
@@ -146,7 +147,7 @@ describe('GitHub tab (MK3.2)', () => {
     await user.click(screen.getByRole('button', { name: 'Revoke' }))
     expect(await screen.findByText('GitHub authorization removed.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Authorize GitHub App' })).toBeInTheDocument()
-    expect(screen.queryByText('acme-labs/payments-service')).not.toBeInTheDocument()
+    expect(screen.queryByText('payments-service')).not.toBeInTheDocument()
   })
 
   it('asks to authorize again when GitHub rejects access (E3.16)', async () => {
@@ -179,5 +180,16 @@ describe('GitHub tab (MK3.2)', () => {
     expect(assign).toHaveBeenCalledWith('https://github.com/apps/codeaudit/installations/new?state=s')
     expect(screen.getByRole('button', { name: 'Authorize GitHub App' })).toBeDisabled()
     vi.unstubAllGlobals()
+  })
+
+  it('shows "In project" instead of Create Project for a repository already in a project (MK3.2)', async () => {
+    vi.mocked(githubApi.connection).mockResolvedValue(connected)
+    vi.mocked(githubApi.repositories).mockResolvedValue({
+      repositories: [{ ...two[0], project: 'payments' }, two[1]],
+      last_refreshed_at: '2026-11-01T10:00:00Z',
+    })
+    renderAt()
+    expect(await screen.findByText('In project')).toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: 'Create Project' })).toHaveLength(1)
   })
 })
