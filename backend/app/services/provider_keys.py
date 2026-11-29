@@ -1,9 +1,11 @@
 """Provider API keys (FR3.22 to FR3.26, FR18.8, FR18.9).
 
 A key is saved only after a test request succeeds. It is stored Fernet-encrypted and never
-returned to the browser; only its last four characters are shown.
+returned to the browser; only its last four characters are shown. This module is the only place
+that encrypts or decrypts keys: fix generation (Module 4) gets a key through `api_key_for`.
 """
 
+import re
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -12,7 +14,14 @@ from sqlalchemy.orm import Session
 from app.core import crypto
 from app.core.errors import ApiError
 from app.llm import all_providers, get_provider
-from app.llm.base import AUTH_ERROR, ProviderError
+from app.llm.base import (
+    AUTH_ERROR,
+    MODEL_UNAVAILABLE,
+    QUOTA_EXCEEDED,
+    RATE_LIMITED,
+    TIMEOUT,
+    ProviderError,
+)
 from app.models import ProviderKey, User
 from app.models.ai import PROVIDERS
 
@@ -22,6 +31,35 @@ NOTICE = (
     "account. Keys are stored encrypted and never shown again in full."
 )
 INVALID_REASON = "Replace this key to use it again."
+# Provider keys are printable ASCII without spaces; anything else can't go in an HTTP header.
+KEY_RE = re.compile(r"^[\x21-\x7e]{8,500}$")
+
+
+def _verify_failed(label: str, exc: ProviderError) -> ApiError:
+    """E3.29 / E3.30: a safe message per failure kind. The provider's own text is never shown,
+    so nothing it echoes back (such as part of the key) reaches the browser."""
+    if exc.kind == AUTH_ERROR:
+        message = "The provider rejected this key."
+        return ApiError(422, "key_rejected", message, fields={"api_key": message})
+    if exc.kind == QUOTA_EXCEEDED:
+        message = f"This key works, but its {label} quota or credit is used up."
+        return ApiError(422, "quota_exceeded", message, fields={"api_key": message})
+    if exc.kind == MODEL_UNAVAILABLE:
+        message = f"This key can't use the model CodeAudit uses for {label}."
+        return ApiError(422, "model_unavailable", message, fields={"api_key": message})
+    # Temporary: the user can Retry; nothing is saved.
+    if exc.kind == RATE_LIMITED:
+        return ApiError(503, "rate_limited", f"{label} is limiting requests. Try again shortly.")
+    if exc.kind == TIMEOUT:
+        return ApiError(504, "provider_timeout", f"{label} did not respond in time. Try again.")
+    return ApiError(
+        502, "provider_unreachable", f"Couldn't reach {label} to check the key. Try again."
+    )
+
+
+def _lock_user(db: Session, user: User) -> None:
+    """Serialise key changes per user, so two saves can't both insert a row or a default."""
+    db.execute(select(User.id).where(User.id == user.id).with_for_update())
 
 
 def _check_provider(provider: str) -> str:
@@ -62,7 +100,7 @@ def overview(db: Session, user: User) -> dict:
 def save_key(db: Session, user: User, provider: str, api_key: str) -> None:
     provider = _check_provider(provider)
     api_key = api_key.strip()
-    if len(api_key) < 8:
+    if not KEY_RE.match(api_key):
         raise ApiError(
             422,
             "validation_error",
@@ -73,17 +111,8 @@ def save_key(db: Session, user: User, provider: str, api_key: str) -> None:
     try:
         impl.verify_key(api_key)
     except ProviderError as exc:
-        if exc.kind == AUTH_ERROR:
-            raise ApiError(
-                422,
-                "key_rejected",
-                "The provider rejected this key.",
-                fields={"api_key": "The provider rejected this key."},
-            ) from exc
-        # E3.30: show the error with Retry; nothing is saved.
-        raise ApiError(
-            502, "provider_unreachable", f"Couldn't verify the key: {exc.message}"
-        ) from exc
+        raise _verify_failed(impl.label, exc) from None
+    _lock_user(db, user)
     keys = keys_of(db, user)
     key = keys.get(provider)
     if key is None:
@@ -115,6 +144,7 @@ def _promote_another(db: Session, user: User, exclude: str) -> None:
 
 def remove_key(db: Session, user: User, provider: str) -> None:
     provider = _check_provider(provider)
+    _lock_user(db, user)
     key = keys_of(db, user).get(provider)
     if key is None:
         raise ApiError(404, "not_found", "No key is saved for this provider.")
@@ -128,6 +158,7 @@ def remove_key(db: Session, user: User, provider: str) -> None:
 
 def set_default(db: Session, user: User, provider: str) -> None:
     provider = _check_provider(provider)
+    _lock_user(db, user)
     keys = keys_of(db, user)
     key = keys.get(provider)
     if key is None or key.status != "VERIFIED":
@@ -149,6 +180,16 @@ def mark_invalid(db: Session, key: ProviderKey, reason: str = INVALID_REASON) ->
         user = db.get(User, key.user_id)
         assert user is not None
         _promote_another(db, user, key.provider)
+
+
+def api_key_for(db: Session, key: ProviderKey) -> str | None:
+    """The plaintext key for a provider request, for fix generation only. A key that can no
+    longer be decrypted (the server's FERNET_KEY changed) is marked Invalid; returns None."""
+    try:
+        return crypto.decrypt(key.encrypted_key)
+    except crypto.KeyDecryptionError:
+        mark_invalid(db, key)
+        return None
 
 
 def usable_key(db: Session, user_id: int, provider: str) -> ProviderKey | None:

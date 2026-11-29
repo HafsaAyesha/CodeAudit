@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from app import llm
+from app.core import crypto
 from app.core.db import get_sessionmaker
 from app.fixes import context as fix_context
 from app.fixes.generator import generate
@@ -17,6 +18,7 @@ from app.llm import anthropic as anthropic_adapter
 from app.llm import http as llm_http
 from app.llm.base import (
     AUTH_ERROR,
+    MODEL_UNAVAILABLE,
     QUOTA_EXCEEDED,
     RATE_LIMITED,
     TIMEOUT,
@@ -26,6 +28,7 @@ from app.llm.base import (
 )
 from app.models import FixSuggestion, LLMRequest, ProviderKey
 from app.services import fixes as fix_service
+from app.services import provider_keys
 from tests.conftest import login, register
 from tests.test_scans import (  # noqa: F401  (fixtures)
     analysers,
@@ -148,8 +151,70 @@ def test_unreachable_provider_shows_error_and_saves_nothing(user_client, fake, d
     fake["OPENAI"].verify_error = ProviderError("UNREACHABLE", "Couldn't reach OpenAI.")
     response = add_key(user_client, "OPENAI", "sk-good-key-1234")
     assert response.status_code == 502
-    assert "Couldn't reach OpenAI" in response.json()["detail"]["message"]
+    assert response.json()["detail"]["code"] == "provider_unreachable"
+    assert "Couldn't reach Openai" in response.json()["detail"]["message"]
     assert db.scalar(select(ProviderKey)) is None
+
+
+@pytest.mark.parametrize(
+    ("kind", "status", "code"),
+    [
+        (QUOTA_EXCEEDED, 422, "quota_exceeded"),
+        (MODEL_UNAVAILABLE, 422, "model_unavailable"),
+        (RATE_LIMITED, 503, "rate_limited"),
+        (TIMEOUT, 504, "provider_timeout"),
+        ("OTHER_ERROR", 502, "provider_unreachable"),
+    ],
+)
+def test_each_check_failure_has_its_own_safe_error(user_client, fake, db, kind, status, code):
+    """Step 8.4: a used-up quota, a missing model, a rate limit and a timeout are not shown as
+    an invalid key, and the provider's own text (which may echo the key) is never returned."""
+    secret = "sk-secret-value-7777"
+    fake["OPENAI"].verify_error = ProviderError(kind, f"provider said {secret}")
+    response = add_key(user_client, "OPENAI", secret)
+    assert response.status_code == status
+    assert response.json()["detail"]["code"] == code
+    assert secret not in response.text and "provider said" not in response.text
+    assert db.scalar(select(ProviderKey)) is None
+
+
+def test_failed_replacement_keeps_the_saved_key(user_client, fake, db):
+    add_key(user_client, "GEMINI", "first-key-AAAA")
+    fake["GEMINI"].verify_error = ProviderError(AUTH_ERROR, "bad key")
+    assert add_key(user_client, "GEMINI", "second-key-BBBB").status_code == 422
+    row = db.scalar(select(ProviderKey))
+    assert row.key_last_four == "AAAA" and row.status == "VERIFIED" and row.is_default
+    assert crypto.decrypt(row.encrypted_key) == "first-key-AAAA"
+
+
+@pytest.mark.parametrize(
+    "key", ["short", "has space in-key", "line\nbreak-key-1", "ключ-ключ-ключ"]
+)
+def test_malformed_key_is_refused_before_any_request(user_client, fake, key):
+    response = add_key(user_client, "OPENAI", key)
+    assert response.status_code == 422
+    assert response.json()["detail"]["fields"]["api_key"] == "Enter a valid API key."
+    assert fake["OPENAI"].verified == []
+
+
+def test_key_is_never_logged(user_client, fake, caplog):
+    secret = "AIza-never-logged-1234"
+    caplog.set_level("DEBUG")
+    add_key(user_client, "GEMINI", secret)
+    fake["OPENAI"].verify_error = ProviderError(AUTH_ERROR, secret)
+    add_key(user_client, "OPENAI", secret)
+    assert secret not in caplog.text
+
+
+def test_api_key_for_decrypts_and_marks_unreadable_keys_invalid(user_client, fake, db):
+    add_key(user_client, "GEMINI", "AIza-test-key-3fQa")
+    row = db.scalar(select(ProviderKey))
+    assert provider_keys.api_key_for(db, row) == "AIza-test-key-3fQa"
+    row.encrypted_key = b"not-a-fernet-token"
+    assert provider_keys.api_key_for(db, row) is None
+    db.commit()
+    body = user_client.get("/api/me/llm-providers").json()["providers"][0]
+    assert body["status"] == "INVALID" and not body["is_default"]
 
 
 def test_default_needs_verified_key_and_moves_on_removal(user_client, fake):
@@ -188,6 +253,18 @@ def test_keys_are_private_to_each_user(client, fake):
     login(client, "b@example.com")
     body = client.get("/api/me/llm-providers").json()
     assert body["providers"][0]["status"] == "NOT_CONFIGURED"
+    # B can neither remove A's key nor make it their default.
+    assert client.delete("/api/me/llm-providers/GEMINI").status_code == 404
+    default = client.put("/api/me/llm-providers/default", json={"provider": "GEMINI"})
+    assert default.status_code == 422
+    client.post("/api/auth/logout")
+    login(client, "a@example.com")
+    assert client.get("/api/me/llm-providers").json()["default_provider"] == "GEMINI"
+
+
+def test_provider_keys_need_a_session(client, fake):
+    assert client.get("/api/me/llm-providers").status_code == 401
+    assert add_key(client).status_code == 401
 
 
 # ------------------------------------------------------------------ fix requests
@@ -567,10 +644,22 @@ def test_openai_adapter(transport):
     with pytest.raises(ProviderError) as err:
         o.generate("sk", "s", "p", 1)
     assert err.value.kind == RATE_LIMITED and err.value.temporary
-    responses.append(httpx.Response(401, json={"error": {"message": "Incorrect API key"}}))
+    responses.append(
+        httpx.Response(401, json={"error": {"message": "Incorrect API key provided: sk-abc1234"}})
+    )
+    with pytest.raises(ProviderError) as err:
+        o.verify_key("sk-abc1234")
+    assert err.value.kind == AUTH_ERROR
+    assert "sk-abc1234" not in err.value.message  # the provider's echo is dropped
+    responses.append(httpx.Response(404, json={"error": {"code": "model_not_found"}}))
     with pytest.raises(ProviderError) as err:
         o.verify_key("sk")
-    assert err.value.kind == AUTH_ERROR
+    assert err.value.kind == MODEL_UNAVAILABLE and err.value.outcome == "OTHER_ERROR"
+    assert not err.value.temporary
+    responses.append(httpx.Response(503, json={"error": {"message": "overloaded"}}))
+    with pytest.raises(ProviderError) as err:
+        o.verify_key("sk")
+    assert err.value.temporary
 
 
 def test_anthropic_adapter():
@@ -637,5 +726,15 @@ def test_anthropic_adapter():
         with pytest.raises(ProviderError) as err:
             a.verify_key("bad")
         assert err.value.kind == AUTH_ERROR
+
+        responses.append(
+            httpx2.Response(
+                404,
+                json={"type": "error", "error": {"type": "not_found_error", "message": "model"}},
+            )
+        )
+        with pytest.raises(ProviderError) as err:
+            a.verify_key("sk-ant")
+        assert err.value.kind == MODEL_UNAVAILABLE
     finally:
         anthropic_adapter.set_http_client(None)

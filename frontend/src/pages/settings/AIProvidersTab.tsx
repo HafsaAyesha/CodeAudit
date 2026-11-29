@@ -4,6 +4,10 @@ import { providersApi, type Provider, type ProviderName, type ProvidersOverview 
 import { Alert } from '../../components/Alert'
 import { ConfirmButton } from '../../components/ConfirmButton'
 
+// E3.30: temporary failures (provider unreachable, timeout, rate limit) offer Retry. A rejected
+// key, a used-up quota or an unavailable model needs a different key, so they don't.
+const RETRY_CODES = ['provider_unreachable', 'provider_timeout', 'rate_limited', 'network']
+
 const STATUS: Record<Provider['status'], [string, string]> = {
   VERIFIED: ['Verified', 's-ok'],
   INVALID: ['Invalid', 's-fail'],
@@ -31,8 +35,7 @@ function ProviderCard({ p, onChange }: { p: Provider; onChange: (o: ProvidersOve
       setSaved(true)
     } catch (err) {
       const d = errorDetail(err)
-      // E3.29: a rejected key; E3.30: the provider could not be reached, so offer Retry.
-      setError({ message: d.fields?.api_key ?? d.message, retry: d.code !== 'key_rejected' && d.code !== 'validation_error' })
+      setError({ message: d.fields?.api_key ?? d.message, retry: RETRY_CODES.includes(d.code) })
     } finally {
       setBusy(false)
     }
@@ -125,6 +128,7 @@ export default function AIProvidersTab() {
   const [error, setError] = useState<string | null>(null)
   const [picked, setPicked] = useState<ProviderName | ''>('')
   const [notice, setNotice] = useState<string | null>(null)
+  const [defaultError, setDefaultError] = useState<string | null>(null)
 
   useEffect(() => {
     providersApi
@@ -141,11 +145,12 @@ export default function AIProvidersTab() {
   async function saveDefault() {
     if (!choice) return
     setNotice(null)
+    setDefaultError(null)
     try {
       setData(await providersApi.setDefault(choice))
       setNotice('Default provider saved.')
     } catch (err) {
-      setError(errorDetail(err).message)
+      setDefaultError(errorDetail(err).message)
     }
   }
 
@@ -194,6 +199,7 @@ export default function AIProvidersTab() {
             : 'Only verified providers are listed.'}
         </div>
         {notice && <div className="help">{notice}</div>}
+        {defaultError && <div className="err-t">{defaultError}</div>}
       </div>
       <div className="info">
         <span>{data.notice}</span>

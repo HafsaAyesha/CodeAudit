@@ -5,6 +5,7 @@ import anthropic
 from app.core.config import get_settings
 from app.llm.base import (
     AUTH_ERROR,
+    MODEL_UNAVAILABLE,
     OTHER_ERROR,
     QUOTA_EXCEEDED,
     RATE_LIMITED,
@@ -41,7 +42,12 @@ def _translate(exc: Exception) -> ProviderError:
     if isinstance(exc, anthropic.APIConnectionError):
         return ProviderError(UNREACHABLE, "Couldn't reach Anthropic.")
     if isinstance(exc, anthropic.AuthenticationError | anthropic.PermissionDeniedError):
-        return ProviderError(AUTH_ERROR, f"Anthropic rejected the API key: {exc.message}")
+        # The provider's text is left out: it can echo part of the key.
+        return ProviderError(AUTH_ERROR, "Anthropic rejected the API key.")
+    if isinstance(exc, anthropic.NotFoundError):
+        return ProviderError(
+            MODEL_UNAVAILABLE, "Anthropic doesn't offer CodeAudit's model to this key."
+        )
     if isinstance(exc, anthropic.RateLimitError):
         return ProviderError(RATE_LIMITED, f"Anthropic rate limit reached: {exc.message}")
     if isinstance(exc, anthropic.APIStatusError):

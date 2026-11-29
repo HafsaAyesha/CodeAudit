@@ -234,7 +234,8 @@ Request body (multipart/form-data): Body_upload_repository_api_local_repositorie
 - `file` (optional): string or null
 - `upload_id` (optional): string or null
 
-Responses: `201` LocalRepositoryOut.
+Responses: `201` LocalRepositoryOut; `409` `name_taken`; `422`
+`archive_rejected` (also for files over 50 MB; parts of a rejected upload are deleted).
 
 ### `POST /api/local-repositories/{repo_id}/versions`
 
@@ -247,7 +248,8 @@ Request body (multipart/form-data): Body_upload_version_api_local_repositories__
 - `file` (optional): string or null
 - `upload_id` (optional): string or null
 
-Responses: `201` LocalRepositoryOut.
+Responses: `201` LocalRepositoryOut; `422` `archive_rejected`. The previous version's archive
+is kept until the new version is committed.
 
 ### `DELETE /api/local-repositories/{repo_id}`
 
@@ -536,15 +538,19 @@ Responses: `200`.
 
 ### `PUT /api/me/llm-providers/{provider}`
 
-Save Key
+Save Key (FR3.23, E3.28 to E3.30). The key is checked with a minimal provider request first
+and saved, encrypted, only if the check succeeds. A failed check leaves any saved key as it was.
 
 Parameters: `provider` (path).
 
 Request body (application/json): ApiKeyIn
 
-- `api_key`: string
+- `api_key`: string (8 to 500 printable ASCII characters, no spaces)
 
-Responses: `200`.
+Responses: `200` overview (only the last 4 characters of a key are ever returned);
+`422` `validation_error`, `key_rejected`, `quota_exceeded` or `model_unavailable`;
+`503` `rate_limited`; `504` `provider_timeout`; `502` `provider_unreachable`. The last three
+are temporary and the screen offers Retry. Messages never include the provider's own text.
 
 ### `DELETE /api/me/llm-providers/{provider}`
 

@@ -90,14 +90,17 @@ responsibility; no circular imports between modules; no generic frameworks or ex
 | File | `api/routes/auth.py` | Register, login, logout, recovery | API / M1 | Existing |
 | File | `api/routes/me.py` | Profile, password, settings, deletion, running-jobs check | API / M1 | Modified (Phase 4: `GET /api/me/running-jobs`, deletion checks running work first, email race answers 409) |
 | File | `api/routes/github.py` | GitHub connection and repositories | API / M1, M6 | Modified (Phase 5: callback keeps the installation through the OAuth step, owner-approval requests, access check on branches) |
-| File | `api/routes/local_repositories.py` | Local repositories and versions | API / M1 | Modified (Phase 6: `VersionOut.scan_numbers`) |
+| File | `api/routes/local_repositories.py` | Local repositories and versions | API / M1 | Modified (Phase 6: `VersionOut.scan_numbers`; Phase 7: per-version archive keys, rejected parts removed, name race 409, version row lock) |
 | File | `api/routes/uploads.py` | Uploads in parts | API / M1 | Existing |
 | File | `api/routes/ai.py` | Provider keys, fixes, validations, deliveries | API / M1, M4 | Existing |
 | File | `api/routes/projects.py`, `scans.py`, `findings.py`, `health.py` | Projects, scans, findings, health | API / M2, M3 | Existing (`projects.py`: rule catalogue needs a session, Phase 3) |
 | File | `services/sessions.py`, `accounts.py`, `email.py` | Sessions, account deletion and its running-work check, SMTP | Service / M1 | Modified (`accounts.py`, Phase 4) |
 | File | `services/github.py` | GitHub App and REST calls, repository access check | Service / M1, M6 | Modified (Phase 5: API version 2026-03-10, `ensure_repository`, `RepositoryNotAccessible`, `api_error`; only installation-level 403/404 or any 401 end the connection; `get_repository` removed) |
 | File | `services/repositories.py`, `archives.py`, `storage.py` | Local repositories, ZIP checks, file storage | Service / M1, M6 | Modified (`repositories.py`, Phase 6: `version_scan_numbers`, `github_projects_by_repo`) |
-| File | `services/provider_keys.py` | Key verification, storage, defaults | Service / M1 | Existing |
+| File | `services/provider_keys.py` | Key verification, storage, defaults; the only place keys are encrypted or decrypted (`api_key_for` for Module 4) | Service / M1 | Modified (Phase 8: safe error per failure kind, key format check, per-user lock, `api_key_for`) |
+| File | `llm/base.py`, `llm/http.py`, `llm/anthropic.py` | Provider interface and adapters | LLM / M4 | Modified (Phase 8: `MODEL_UNAVAILABLE` kind for 404, auth errors drop the provider's text) |
+| File | `fixes/generator.py` | Fix generation | Fixes / M4 | Modified (Phase 8: gets the key through `provider_keys.api_key_for`) |
+| File | `frontend/src/pages/settings/AIProvidersTab.tsx` | MK3.4 AI Providers tab | Frontend / M1 | Modified (Phase 8: Retry only for temporary failures; default-save error shown inline) |
 | File | `services/projects.py`, `scans.py`, `findings.py`, `exports.py`, `fixes.py`, `validations.py`, `deliveries.py` | Other modules' business rules | Service / M2–M4 | Existing (`deliveries.py`: takes the account work lock first during PR creation, Phase 4) |
 | File | `schemas/auth.py` | Auth and profile request/response bodies, password rule | API / M1 | Modified (blank login password, Phase 3) |
 | File | `models/user.py` | users, sessions, password_reset_tokens | Model / M1 | Modified (theme CHECK) |
@@ -292,8 +295,9 @@ module, with test files). Summary:
 
 ## H. Current development state
 
-- **Last completed task:** Module 1 Phase 6, repository management (branch
-  `m1-phase6-repositories`).
+- **Last completed task:** Module 1 Phase 8, LLM provider credentials (branch
+  `m1-phase8-llm-keys`, based on `m1-phase7-upload`; it also carries the Phase 7 commit, which
+  PR #23 merged into the Phase 6 branch instead of main).
 - **Current task:** none; waiting for the owner's next phase prompt.
 - **Files being modified:** none.
 - **Limitations:** production can't run scans until the worker is deployed; no ML model; GitHub
@@ -326,7 +330,8 @@ module, with test files). Summary:
 **Low**
 10. Rate-limit `POST /api/auth/forgot-password` per email and IP (not an SRS requirement;
     prevents email spam).
-11. Abandoned upload parts stay until the user's next upload or account deletion.
+11. Abandoned upload parts (never assembled) stay until the user's next upload or account
+    deletion. Parts of a rejected upload are now removed at once (Phase 7).
 12. Check Neon and Upstash versions against OE-4.
 
 ## K. Known bugs and technical debt
@@ -340,7 +345,7 @@ module, with test files). Summary:
 | Local version history lacks "Used by" scans | Medium | `api/routes/local_repositories.py`, `LocalReposTab.tsx` | FR3.20 and MK3.3 not met | Add scan numbers per version | Fixed, M1 Phase 6 |
 | Forgot-password timing differs for registered emails | Medium | `api/routes/auth.py` | Response time can hint that an account exists | Send through the worker once deployed | Open |
 | A scan or fix started in the moment between the deletion check and its commit isn't blocked | Low | `services/accounts.py` | That job fails when its rows vanish; no data of another user is touched | Take the account lock when starting scans and fixes too | Open |
-| Abandoned upload parts kept | Low | `api/routes/uploads.py` | Storage use | Expire parts older than a day | Open |
+| Abandoned upload parts kept | Low | `api/routes/uploads.py` | Storage use | Expire parts older than a day | Partly fixed, M1 Phase 7 (rejected parts removed; abandoned parts still kept) |
 | No rate limit on forgot-password | Low | `api/routes/auth.py` | Can send many reset emails | Limit per email and IP | Open |
 
 ## L. Architecture and implementation decisions
@@ -359,8 +364,8 @@ module, with test files). Summary:
 
 - **Commands:** `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` (needs a role that can create databases, for `tests/test_schema.py`);
   `cd frontend && npm run lint && npm run build && npm test`.
-- **Last results:** local run on branch `m1-phase6-repositories`: backend 305 passed, frontend
-  90 passed. Phase 5 run: backend 301 passed, frontend 83 passed. Phase 4 run on `m1-phase4-profile`: backend 288 passed, frontend 74
+- **Last results:** local run on branch `m1-phase8-llm-keys`: backend 334 passed, frontend 92
+  passed. Phase 7 run: backend 321 passed, frontend 90 passed. Phase 6 run: backend 305 passed, frontend 90 passed. Phase 5 run: backend 301 passed, frontend 83 passed. Phase 4 run on `m1-phase4-profile`: backend 288 passed, frontend 74
   passed. Phase 3 local run: backend 269 passed, frontend 70 passed. CI on commit `0c5485d` (merged as `59853d2`): backend, frontend and Vercel
   preview checks passed. Earlier full local run: backend 244 passed, frontend 64 passed.
 - **Not run:** live GitHub and LLM tests, the real ML forward-pass test in CI (PyTorch not
@@ -672,12 +677,93 @@ Phases 3 and 4 changed no architecture and added no dependencies. The FR3.6 row 
   analyser changes.
 - **Known issues:** none new.
 
+### P.10 Phase 7 record: local Python repository upload (29 Nov 2026)
+
+- **Status:** complete in code and automated tests. Not checked by hand on the live site.
+- **Requirements:** FE-4: FR3.17 to FR3.21, E3.19 to E3.26. Mockup MK3.3 (upload card,
+  repository list, version history).
+- **Already correct and kept:** ZIP only, 50 MB limit while streaming (1 MB chunks), uploads in
+  parts for large files on Vercel; `inspect_archive` checks ZIP signature, entry count, path
+  traversal (`..`, absolute, drive and backslash paths), symlinks and special files, encrypted
+  entries, declared extracted size, CRC (`testzip`) and 1 to 500 `.py` files; `safe_extract`
+  re-checks paths and counts real bytes. Nothing in an archive is executed or imported. Delete
+  is refused while a project uses the repository (E3.26). MK3.3 card: drag and drop, Browse,
+  name, progress, error with retry (file stays selected), success message, new version, delete
+  confirmation, search.
+- **Fixed:**
+  - A new version overwrote the stored archive key before the database commit, so a failed
+    commit could lose the previous version. Archives are now stored per version
+    (`local/{user}/{repo}/vN.zip`, ids only, never the uploaded file name) and the previous key
+    is deleted only after the new version is committed.
+  - Parts of a rejected upload in parts were left in storage. They are now deleted when the
+    assembled archive is rejected.
+  - Two uploads with the same name at once could return 500 on the unique index; now 409
+    `name_taken` with the field message.
+  - Two new versions at once could take the same version number; the repository row is now
+    locked while the version is added.
+- **Not added:** a cancel button (MK3.3 has none); no scanning or analysis on upload.
+- **Tests added:** backend 16 (rejected parts removed; previous archive kept until a new
+  version is accepted; legacy `archive.zip` key replaced; file name never reaches storage;
+  trimmed unique name; upload needs a session; backslash traversal x3; device entries;
+  encrypted flag; understated header size; truncated archive; key assertions updated).
+- **Results:** backend `ruff` clean, `pytest` 321 passed (305 + 16); frontend unchanged
+  (`oxlint`, `tsc -b` clean, `vitest` 90 passed).
+- **Files:** `api/routes/local_repositories.py`, `tests/test_local_repositories.py`,
+  `tests/test_archives.py`. No new dependencies, tables or migrations. Existing archives under
+  `archive.zip` keep working and are replaced on the next version.
+- **Known issues:** abandoned parts that are never assembled still stay until the next upload
+  (K, low).
+
+### P.11 Phase 8 record: LLM provider credentials (29 Nov 2026)
+
+- **Status:** complete in code and automated tests. Not checked against live provider APIs.
+- **Requirements:** FE-5: FR3.22 to FR3.26, E3.27 to E3.33, SEC-3. Mockup MK3.4.
+- **Conflicts with the prompt, resolved by SRS and mockup:** the prompt asks for a dedicated
+  page and separate Save and Verify buttons. SRS E3.27 and MK3.4 put the providers in the AI
+  Providers tab of Profile and Settings, and E3.28 checks the key as part of Save, so an
+  unverified key is never stored. Kept as the tab with Save Key, Replace Key and Remove Key; the
+  Verifying state is the Save button's "Checking…". Models are fixed per provider (FR3.22), so
+  there is no model selection.
+- **Already correct and kept:** three providers (Gemini, OpenAI, Anthropic) behind
+  `llm/base.py` `LLMProvider`; Fernet encryption with `FERNET_KEY` from the environment
+  (refuses to run in production without it; set in Vercel production and preview); only the
+  last 4 characters returned; default only if Verified, moves to another Verified key on
+  removal or when a key turns Invalid; data-sharing notice; Invalid state with "Replace this
+  key to use it again." (E3.33); keys are per user and cascade on account deletion.
+- **Fixed:**
+  - A failed check showed the provider's own error text, which can echo part of the key.
+    Every failure now has its own safe message and code: `key_rejected`, `quota_exceeded`,
+    `model_unavailable` (422, no Retry), `rate_limited` (503), `provider_timeout` (504),
+    `provider_unreachable` (502) with Retry. Adapters drop the provider's text on auth errors,
+    so it is not stored in `llm_requests.error` either.
+  - A 404 for CodeAudit's model was reported as a generic error; it is now
+    `MODEL_UNAVAILABLE` (recorded as `OTHER_ERROR`, so no schema change).
+  - Keys with spaces, line breaks or non-ASCII characters reached the provider request; they
+    are now refused with the field message before any request.
+  - Two saves at once could both insert a row or a default and return 500; key changes now
+    lock the user row (after the provider check, so no lock is held during the network call).
+  - Module 4 decrypted keys itself; it now calls `provider_keys.api_key_for`, which marks an
+    unreadable key Invalid. `core/crypto.py` is used only by `provider_keys.py`.
+  - Frontend: Retry was offered for every non-rejection error (including a used-up quota); it
+    is now offered only for temporary failures. A failed default save replaced the whole tab
+    with an error; it now shows under the default selector.
+- **Tests added:** backend 13 (five failure kinds with no key or provider text in the
+  response; failed replacement keeps the saved key; four malformed keys; key not in logs;
+  `api_key_for` decrypts and marks unreadable keys Invalid; another user can't remove or
+  default someone's key; session required; adapter 404 and auth-echo checks for OpenAI and
+  Anthropic). Frontend 2 (Retry only for temporary failures with the key input masked; default
+  error keeps the page).
+- **Results:** backend `ruff` clean, `pytest` 334 passed (321 + 13); frontend `oxlint`,
+  `tsc -b`, `vite build` clean, `vitest` 92 passed (90 + 2).
+- **Files:** see the registry. No new dependencies, tables or migrations.
+- **Known issues:** live provider checks not run (no real keys in this environment).
+
 ## O. Next tasks
 
 0. Owner: run the live Phase 5 and 6 checks on production (authorize, cancel, repository list
    with "In project", refresh after changing access on GitHub, revoke).
-1. Module 1: cross-user tests for upload IDs and provider keys (SEC-1); FE-4 ZIP upload and
-   FE-5 LLM credentials phases when prompted.
+1. Module 1: cross-user tests for upload IDs (SEC-1). Owner: a live check of one real key per
+   provider on production.
 2. Cross-account tests for the remaining endpoints (SEC-1).
 3. Seeded 2,000-finding benchmark for filter, sort and export (PER-2, PER-6).
 4. UI-6 notifications and Esc on the remaining dialogs (UI-7).

@@ -207,7 +207,7 @@ describe('AI Providers (MK3.4)', () => {
       Object.assign(new AxiosError('x'), { response: { status, data: { detail } } })
     vi.mocked(providersApi.save)
       .mockRejectedValueOnce(fail(422, { code: 'key_rejected', message: 'The provider rejected this key.', fields: { api_key: 'The provider rejected this key.' } }))
-      .mockRejectedValueOnce(fail(502, { code: 'provider_unreachable', message: "Couldn't verify the key: Couldn't reach OpenAI." }))
+      .mockRejectedValueOnce(fail(502, { code: 'provider_unreachable', message: "Couldn't reach OpenAI to check the key. Try again." }))
     renderTab()
     const openai = await screen.findByRole('form', { name: 'OpenAI' })
     await userEvent.type(within(openai).getByLabelText('API key'), 'sk-bad-1234')
@@ -216,6 +216,45 @@ describe('AI Providers (MK3.4)', () => {
     await userEvent.click(within(openai).getByRole('button', { name: 'Save Key' }))
     expect(await within(openai).findByText(/Couldn't reach OpenAI/)).toBeInTheDocument()
     expect(within(openai).getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+
+  it('offers Retry only for temporary failures, not for a used-up quota', async () => {
+    vi.mocked(providersApi.list).mockResolvedValue(base)
+    const { AxiosError } = await import('axios')
+    const fail = (status: number, detail: object) =>
+      Object.assign(new AxiosError('x'), { response: { status, data: { detail } } })
+    const quota = 'This key works, but its OpenAI quota or credit is used up.'
+    vi.mocked(providersApi.save)
+      .mockRejectedValueOnce(fail(504, { code: 'provider_timeout', message: 'OpenAI did not respond in time. Try again.' }))
+      .mockRejectedValueOnce(fail(422, { code: 'quota_exceeded', message: quota, fields: { api_key: quota } }))
+    renderTab()
+    const openai = await screen.findByRole('form', { name: 'OpenAI' })
+    await userEvent.type(within(openai).getByLabelText('API key'), 'sk-key-1234')
+    await userEvent.click(within(openai).getByRole('button', { name: 'Save Key' }))
+    expect(await within(openai).findByText(/did not respond in time/)).toBeInTheDocument()
+    await userEvent.click(within(openai).getByRole('button', { name: 'Retry' }))
+    expect(await within(openai).findByText(quota)).toBeInTheDocument()
+    expect(within(openai).getByRole('button', { name: 'Save Key' })).toBeInTheDocument()
+    expect(within(openai).getByLabelText('API key')).toHaveAttribute('type', 'password')
+  })
+
+  it('keeps the page when saving the default fails', async () => {
+    const two: ProvidersOverview = {
+      ...base,
+      providers: base.providers.map((p) => (p.provider === 'ANTHROPIC' ? { ...p, status: 'VERIFIED', status_reason: null } : p)),
+    }
+    vi.mocked(providersApi.list).mockResolvedValue(two)
+    const { AxiosError } = await import('axios')
+    vi.mocked(providersApi.setDefault).mockRejectedValueOnce(
+      Object.assign(new AxiosError('x'), {
+        response: { status: 422, data: { detail: { code: 'validation_error', message: 'Only a provider with a verified key can be the default.' } } },
+      }),
+    )
+    renderTab()
+    await userEvent.selectOptions(await screen.findByLabelText('Default provider for AI fixes'), 'ANTHROPIC')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Only a provider with a verified key can be the default.')).toBeInTheDocument()
+    expect(screen.getByRole('form', { name: 'Gemini' })).toBeInTheDocument()
   })
 
   it('removes a key after confirming (E3.32)', async () => {
