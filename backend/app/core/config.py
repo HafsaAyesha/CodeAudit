@@ -11,6 +11,9 @@ class Settings(BaseSettings):
 
     environment: str = Field(default="development", description="development | test | production")
     database_url: str = "postgresql+psycopg://codeaudit:codeaudit@localhost:5432/codeaudit"
+    # A direct (not pooled) connection for migrations, whose advisory lock needs one session.
+    # Neon sets this next to its pooled DATABASE_URL; empty means use DATABASE_URL.
+    database_url_unpooled: str = ""
     redis_url: str = "redis://localhost:6379/0"
 
     # Comma-separated list of origins allowed to call the API directly (local dev only;
@@ -75,13 +78,21 @@ class Settings(BaseSettings):
     scan_time_limit_seconds: int = 30 * 60
     session_idle_minutes: int = 60
 
-    @field_validator("database_url")
+    @field_validator("database_url", "database_url_unpooled")
     @classmethod
     def _psycopg_driver(cls, url: str) -> str:
         """Hosted Postgres (Neon, Railway) gives postgres:// URLs; SQLAlchemy needs the driver."""
         for prefix in ("postgres://", "postgresql://"):
             if url.startswith(prefix):
                 return "postgresql+psycopg://" + url.removeprefix(prefix)
+        return url
+
+    @field_validator("redis_url")
+    @classmethod
+    def _redis_tls(cls, url: str) -> str:
+        """Celery refuses a rediss:// URL (Upstash) that does not say how to check certificates."""
+        if url.startswith("rediss://") and "ssl_cert_reqs" not in url:
+            return url + ("&" if "?" in url else "?") + "ssl_cert_reqs=CERT_REQUIRED"
         return url
 
     @property

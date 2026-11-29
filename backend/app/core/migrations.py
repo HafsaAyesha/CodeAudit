@@ -23,7 +23,9 @@ def upgrade_to_head() -> None:
     from alembic.config import Config
 
     settings = get_settings()
-    engine = create_engine(settings.database_url, pool_pre_ping=True)
+    engine = create_engine(
+        settings.database_url_unpooled or settings.database_url, pool_pre_ping=True
+    )
     try:
         with engine.connect() as conn:
             conn.execute(text("SELECT pg_advisory_lock(:id)"), {"id": _LOCK_ID})
