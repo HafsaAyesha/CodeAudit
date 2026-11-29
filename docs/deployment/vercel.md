@@ -36,7 +36,7 @@ In the project, **Storage → Create Database**:
 | `ENVIRONMENT` | `production` |
 | `DATABASE_URL` | set by Neon |
 | `REDIS_URL` | set by Upstash |
-| `MIGRATE_ON_STARTUP` | `true` (the API creates and updates its tables when it starts) |
+| `MIGRATE_ON_STARTUP` | `true`, **Production target only** (the API creates and updates its tables when it starts; previews share the database, so they must not migrate it before a merge) |
 | `STORAGE_BACKEND` | `database` (archives in Postgres, shared with the worker) |
 | `FERNET_KEY` | output of `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
 | `FRONTEND_URL` | the production URL, e.g. `https://codeaudit.vercel.app` |

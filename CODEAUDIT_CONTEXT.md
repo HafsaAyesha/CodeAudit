@@ -69,8 +69,9 @@ responsibility; no circular imports between modules; no generic frameworks or ex
   `STORAGE_BACKEND=database`) because the Vercel API and the worker share no disk. The SDS
   describes "private, non-executable file storage". Functionally equivalent; switching to object
   storage would be a new service.
-- **Open (needs owner):** preview deployments share the production database and run migrations
-  on start, so an unmerged branch with a migration changes production.
+- **Approved 29 Nov 2026:** preview deployments share the production database, so
+  `MIGRATE_ON_STARTUP` is set for the production target only. Migrations reach production only
+  after a merge; a preview of a branch with a new migration runs on the current schema.
 
 ## PROJECT FILE AND DEPENDENCY REGISTRY
 
@@ -276,7 +277,7 @@ module, with test files). Summary:
 ## H. Current development state
 
 - **Last completed task:** Module 1 Phase 2, schema constraints and migration tests.
-- **Current task:** Module 1 Phase 2 (database and backend foundation) done locally on branch `m1-phase2-schema`; push waits on the preview-database decision (R10). Next: Phase 3, authentication and account lifecycle.
+- **Current task:** Module 1 Phase 2 (database and backend foundation) done on branch `m1-phase2-schema`. Next: Phase 3, authentication and account lifecycle.
 - **Files being modified:** `CODEAUDIT_CONTEXT.md`.
 - **Limitations:** production can't run scans until the worker is deployed; no ML model; GitHub
   App not registered.
@@ -418,7 +419,7 @@ rows in `docs/test-report.md`, which currently say "Implemented", when those pha
 
 ### P.5 Phase 2 record: database and backend foundation (29 Nov 2026)
 
-- **Status:** complete in code and tests; push waiting on the preview-database question (R10).
+- **Status:** complete in code and tests. `MIGRATE_ON_STARTUP` limited to production in Vercel (R10) before pushing.
 - **Reviewed against SDS 3.5.1 to 3.5.7:** all seven Module 1 tables already exist with the
   SDS columns, foreign keys with `ON DELETE CASCADE`, indexes, and uniqueness (email; one GitHub
   connection per user; repository name per user; version number per repository; one key per
