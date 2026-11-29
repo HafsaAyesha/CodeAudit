@@ -1,0 +1,407 @@
+# CodeAudit test report
+
+Test results for CodeAudit against the functional requirements of the SRS 2.0
+(FA23-BSE-(035,018)), as of 29 November 2026 (commit on `main` after PR #15).
+
+## Summary
+
+| Suite | Tests | Result |
+| --- | --- | --- |
+| Backend (pytest, PostgreSQL 16, Redis) | 244 | 244 passed |
+| Frontend (Vitest, Testing Library) | 64 | 64 passed |
+| Static checks | ruff check, ruff format, oxlint, TypeScript build | clean |
+| Live deployment smoke test (Vercel) | 9 checks | 9 passed, see below |
+
+Of the 192 functional requirements (FR1.1 to FR19.9):
+
+| Result | Requirements |
+| --- | --- |
+| Implemented, automated tests pass | 188 |
+| Partial | 2 (FR19.1, FR19.2) |
+| Not implemented | 2 (FR19.8, FR19.9) |
+
+All 192 come from the SRS; the four that are not complete belong to the offline evaluation
+pipeline (Module 10), which the SDS places outside the deployed system.
+
+## How the system was tested
+
+- **Backend.** Each test runs the FastAPI app in-process against a real PostgreSQL database that
+  is emptied between tests. Background jobs (scans, fix generation, validation) run inline in
+  the test instead of through Celery. The analysers run for real on a seeded repository with
+  known problems (`backend/tests/fixtures/sample_repo`).
+- **External services are replaced by fakes.** The GitHub API is replaced by a fake transport or
+  monkeypatched functions, LLM providers by recorded HTTP responses, and SMTP by an outbox. So
+  the GitHub and LLM requirements are verified against the documented API behaviour, not
+  against the live services. The CodeAudit GitHub App is not registered yet.
+- **ML classifier.** No fine-tuned model exists, so the classifier is tested with a fake
+  predictor, plus one test that runs the real GraphCodeBERT forward pass on a tiny randomly
+  initialised model when PyTorch is installed. The test is skipped in CI, which does not
+  install PyTorch.
+- **Frontend.** Pages are rendered with Testing Library against a mocked API client and driven
+  with simulated user events.
+- **CI.** GitHub Actions runs both suites, the linters and the type check on every pull
+  request.
+
+Tests are organised by module rather than one test per requirement, so the table below names
+the test files that cover each module.
+
+## Live deployment smoke test
+
+Run against https://codeaudit-seven.vercel.app on 29 November 2026.
+
+| Check | Result |
+| --- | --- |
+| Frontend pages and client-side routes load | Passed |
+| `GET /api/health/ready` reports the database reachable | Passed |
+| Register, log in, load the profile | Passed |
+| Upload a small ZIP in one request | Passed |
+| Upload a 9.4 MB ZIP in 4 MB parts (over Vercel's 4.5 MB request limit) | Passed |
+| Create a local project | Passed |
+| Start a scan (queued in Redis) | Passed |
+| Request a password-reset email | Passed (email received) |
+| Reset link opens the reset form while signed out | Passed after PR #14 |
+
+Not yet verified live: the analysis worker is not deployed, so scans, AI fixes and
+validations stay queued in production (backlog). GitHub features need the GitHub App to be
+registered first.
+
+## Defects found and fixed during testing
+
+| Defect | Found by | Fix |
+| --- | --- | --- |
+| Reset link opened Log In instead of the reset form when signed out | Live test | PR #14 |
+| Reset email sometimes not sent on Vercel (background task frozen after the response) | Live test | PR #15 |
+| Startup migrations unsafe over Neon's pooled connection | Deployment review | PR #13 |
+| Celery refused Upstash's `rediss://` URL | Deployment review | PR #13 |
+| ZIP uploads over 4.5 MB rejected by Vercel | Deployment review | PR #12 (uploads in parts) |
+
+## Results by requirement
+
+### Register (MK1)
+
+Tests: backend test_auth.py; frontend App.test.tsx.
+
+| Requirement | Description | Result |
+| --- | --- | --- |
+| FR1.1 | The system shall allow the user to enter their full name. | Implemented, tests pass |
+| FR1.2 | The system shall allow the user to enter their email address. | Implemented, tests pass |
+| FR1.3 | The system shall allow the user to enter a password. | Implemented, tests pass |
+| FR1.4 | The system shall allow the user to confirm the password. | Implemented, tests pass |
+| FR1.5 | The system shall create a CodeAudit account when all registration fields are valid. | Implemented, tests pass |
+| FR1.6 | The system shall provide a link from Register to Log In. | Implemented, tests pass |
+
+### Log In and password recovery (MK2)
+
+Tests: backend test_auth.py; frontend App.test.tsx.
+
+| Requirement | Description | Result |
+| --- | --- | --- |
+| FR2.1 | The system shall allow the user to enter their registered email address. | Implemented, tests pass |
+| FR2.2 | The system shall allow the user to enter their password. | Implemented, tests pass |
+| FR2.3 | The system shall validate the credentials and, if valid, start a session and open the Projects screen (MK4.1). | Implemented, tests pass |
+| FR2.4 | The system shall restrict all screens except Register, Log In and password recovery to logged-in users. | Implemented, tests pass |
+| FR2.5 | The system shall provide a link from Log In to Register. | Implemented, tests pass |
+| FR2.6 | The system shall provide a "Forgot password?" link that opens MK2.2. | Implemented, tests pass |
+| FR2.7 | The system shall allow the user to enter the email address of their account to recover the password. | Implemented, tests pass |
+| FR2.8 | The system shall email a single-use password reset link if the address belongs to an account. | Implemented, tests pass |
+| FR2.9 | The system shall allow the user to set a new password through a valid reset link (MK2.3). | Implemented, tests pass |
+| FR2.10 | The system shall provide a Back to Log In link on the Forgot Password screen. | Implemented, tests pass |
+
+### Profile and Settings (MK3)
+
+Tests: backend test_profile.py, test_github.py, test_local_repositories.py, test_archives.py, test_ai_fixes.py; frontend repositories.test.tsx, repositories.test.ts.
+
+| Requirement | Description | Result |
+| --- | --- | --- |
+| FR3.1 | The system shall display the user's full name and email address. | Implemented, tests pass |
+| FR3.2 | The system shall allow the user to update their full name and email address. | Implemented, tests pass |
+| FR3.3 | The system shall allow the user to change their password after entering the current password. | Implemented, tests pass |
+| FR3.4 | The system shall allow the user to save application settings (theme and default findings filters). | Implemented, tests pass |
+| FR3.5 | The system shall allow the user to log out. | Implemented, tests pass |
+| FR3.6 | The system shall allow the user to permanently delete their account after confirming with their password. | Implemented, tests pass |
+| FR3.7 | The system shall display the repository permissions the CodeAudit GitHub App requests or holds. | Implemented, tests pass |
+| FR3.8 | The system shall allow the user to authorize the CodeAudit GitHub App and link the installation to their account. | Implemented, tests pass (GitHub API mocked) |
+| FR3.9 | The system shall display the connected GitHub account or organization and the number of accessible repositories. | Implemented, tests pass (GitHub API mocked) |
+| FR3.10 | The system shall provide a link to the GitHub installation settings for changing which repositories the App can access. | Implemented, tests pass (GitHub API mocked) |
+| FR3.11 | The system shall allow the user to revoke the GitHub authorization after confirming. | Implemented, tests pass (GitHub API mocked) |
+| FR3.12 | The system shall display the GitHub repositories accessible through the installation. | Implemented, tests pass (GitHub API mocked) |
+| FR3.13 | The system shall allow the user to search the GitHub and local repository lists by name. | Implemented, tests pass |
+| FR3.14 | The system shall reload the accessible GitHub repositories on request. | Implemented, tests pass (GitHub API mocked) |
+| FR3.15 | The system shall allow the user to start project creation from a GitHub or local repository with it preselected. | Implemented, tests pass |
+| FR3.16 | The system shall display the user's local repositories with their current version, upload date, size, Python file count and linked project. | Implemented, tests pass |
+| FR3.17 | The system shall allow the user to upload a Python repository as a ZIP archive and name it. | Implemented, tests pass |
+| FR3.18 | The system shall display upload progress and then confirm success or state why the archive was rejected. | Implemented, tests pass |
+| FR3.19 | The system shall allow the user to upload a new version of an existing local repository. | Implemented, tests pass |
+| FR3.20 | The system shall list the versions of each local repository with their upload date, size and the scans that used them. | Implemented, tests pass |
+| FR3.21 | The system shall allow the user to delete a local repository with all its versions after confirming. | Implemented, tests pass |
+| FR3.22 | The system shall display the supported LLM providers (Gemini, OpenAI and Anthropic) with each one's key status and the model CodeAudit uses. | Implemented, tests pass (LLM providers mocked) |
+| FR3.23 | The system shall allow the user to add or replace the API key for a supported provider. | Implemented, tests pass (LLM providers mocked) |
+| FR3.24 | The system shall allow the user to choose a default provider for fix requests. | Implemented, tests pass (LLM providers mocked) |
+| FR3.25 | The system shall allow the user to remove a provider's API key after confirming. | Implemented, tests pass (LLM providers mocked) |
+| FR3.26 | The system shall inform the user that finding evidence and bounded code context are sent to the chosen provider under that provider's terms. | Implemented, tests pass |
+
+### Projects (MK4)
+
+Tests: backend test_projects.py; frontend projects.test.tsx.
+
+| Requirement | Description | Result |
+| --- | --- | --- |
+| FR4.1 | The system shall provide navigation to Projects and Profile and Settings from every logged-in screen, and to a project's Dashboard, Findings, Scans and Settings inside a project. | Implemented, tests pass |
+| FR4.2 | The system shall display the user's projects with their source, branch or version, last scan status and number of Open findings. | Implemented, tests pass |
+| FR4.3 | The system shall allow the user to start creating a project (MK4.2). | Implemented, tests pass |
+| FR4.4 | The system shall allow the user to open a project's Dashboard (MK6.1). | Implemented, tests pass |
+| FR4.5 | The system shall allow the user to change a project's name and, for GitHub projects, its branch. | Implemented, tests pass |
+| FR4.6 | The system shall allow the user to delete a project after confirming. | Implemented, tests pass |
+| FR4.7 | The system shall allow the user to enter a project name. | Implemented, tests pass |
+| FR4.8 | The system shall allow the user to choose a GitHub repository or a local repository as the source. | Implemented, tests pass |
+| FR4.9 | The system shall allow the user to select one accessible GitHub repository. | Implemented, tests pass |
+| FR4.10 | The system shall list the branches of the selected repository and allow the user to choose one. | Implemented, tests pass |
+| FR4.11 | The system shall allow the user to select one of their local repositories. | Implemented, tests pass |
+| FR4.12 | The system shall create the project with default analysis rules, quality thresholds and exclusions. | Implemented, tests pass |
+
+### Project Settings (MK5)
+
+Tests: backend test_projects.py; frontend projects.test.tsx.
+
+| Requirement | Description | Result |
+| --- | --- | --- |
+| FR5.1 | The system shall allow the user to add an architectural layer or component with a name and description. | Implemented, tests pass |
+| FR5.2 | The system shall allow the user to edit the name and description of a layer or component, or remove it. | Implemented, tests pass |
+| FR5.3 | The system shall display the project's folder structure for choosing paths. | Implemented, tests pass |
+| FR5.4 | The system shall allow the user to map each layer to one or more repository paths. | Implemented, tests pass |
+| FR5.5 | The system shall allow the user to mark which dependency directions between layers are permitted. | Implemented, tests pass |
+| FR5.6 | The system shall validate and save the architecture configuration. | Implemented, tests pass |
+| FR5.7 | The system shall display the analysis rules grouped by analyser with ID, description and default severity. | Implemented, tests pass |
+| FR5.8 | The system shall allow the user to search rules by ID or name. | Implemented, tests pass |
+| FR5.9 | The system shall allow the user to enable or disable individual rules. | Implemented, tests pass |
+| FR5.10 | The system shall allow the user to enable or disable a whole analyser for the project. | Implemented, tests pass |
+| FR5.11 | The system shall allow the user to override a rule's default severity. | Implemented, tests pass |
+| FR5.12 | The system shall allow the user to restore the default rule configuration. | Implemented, tests pass |
+| FR5.13 | The system shall allow the user to set the maximum length of functions, classes and modules. | Implemented, tests pass |
+| FR5.14 | The system shall allow the user to set the maximum nesting depth. | Implemented, tests pass |
+| FR5.15 | The system shall allow the user to set the maximum cyclomatic complexity. | Implemented, tests pass |
+| FR5.16 | The system shall allow the user to set the minimum size of a block reported as duplicated. | Implemented, tests pass |
+| FR5.17 | The system shall allow the user to choose which code elements must have docstrings. | Implemented, tests pass |
+| FR5.18 | The system shall allow the user to restore the default thresholds. | Implemented, tests pass |
+| FR5.19 | The system shall allow the user to exclude files and directories using paths or glob patterns. | Implemented, tests pass |
+| FR5.20 | The system shall allow the user to remove an exclusion. | Implemented, tests pass |
+| FR5.21 | The system shall apply default exclusions to every new project. | Implemented, tests pass |
+| FR5.22 | The system shall allow the user to enable or disable publishing eligible findings as GitHub Pull Request comments. | Implemented, tests pass |
+
+### Project Dashboard and Start Scan (MK6)
+
+Tests: backend test_scans.py, test_diff_scans.py, test_findings.py; frontend scans.test.tsx.
+
+| Requirement | Description | Result |
+| --- | --- | --- |
+| FR6.1 | The system shall display the project's name, source and branch or current version. | Implemented, tests pass |
+| FR6.2 | The system shall display the number, type, revision, date and status of the latest scan. | Implemented, tests pass |
+| FR6.3 | The system shall display the number of Open findings at each severity. | Implemented, tests pass |
+| FR6.4 | The system shall display the number of Open findings from each analyser. | Implemented, tests pass |
+| FR6.5 | The system shall display the new and fixed findings since the previous applicable scan. | Implemented, tests pass |
+| FR6.6 | The system shall display the most recent scans with a link to the full scan history (MK7.2). | Implemented, tests pass |
+| FR6.7 | The system shall allow the user to open Start Scan (MK6.2). | Implemented, tests pass |
+| FR6.8 | The system shall allow the user to open the latest scan's findings (MK8.1). | Implemented, tests pass |
+| FR6.9 | The system shall allow the user to choose a full or a diff-aware scan. | Implemented, tests pass |
+| FR6.10 | The system shall allow the user to manually start a full scan of the branch head or the current local version. | Implemented, tests pass |
+| FR6.11 | The system shall list the repository's open Pull Requests whose base is the project's branch and allow the user to select one. | Implemented, tests pass (GitHub API mocked) |
+| FR6.12 | The system shall allow the user to select a base and head branch or commit to compare. | Implemented, tests pass (GitHub API mocked) |
+| FR6.13 | The system shall allow the user to start a diff-aware scan for the selected Pull Request or revisions. | Implemented, tests pass (GitHub API mocked) |
+| FR6.14 | The system shall allow the user to choose one or more of the project's enabled analysers to run. | Implemented, tests pass |
+
+### Findings (MK8)
+
+Tests: backend test_findings.py; frontend findings.test.tsx.
+
+| Requirement | Description | Result |
+| --- | --- | --- |
+| FR8.1 | The system shall display the findings of the selected scan with severity, category, rule or class, file and line, source, status and, for ML findings, confidence. | Implemented, tests pass |
+| FR8.2 | The system shall allow the user to view the findings of any completed scan. | Implemented, tests pass |
+| FR8.3 | The system shall allow the user to filter findings by severity, category, file, analysis source and status. | Implemented, tests pass |
+| FR8.4 | The system shall allow the user to sort findings by any column. | Implemented, tests pass |
+| FR8.5 | The system shall allow the user to select multiple findings. | Implemented, tests pass |
+| FR8.6 | The system shall allow the user to mark one or more Open findings as Ignored. | Implemented, tests pass |
+| FR8.7 | The system shall allow the user to reopen an Ignored finding as Open. | Implemented, tests pass |
+| FR8.8 | The system shall allow the user to request LLM-assisted fixes for selected findings. | Implemented, tests pass |
+| FR8.9 | The system shall allow the user to export the findings, a code-quality report, an architecture-conformance report or the scan summary. | Implemented, tests pass |
+| FR8.10 | The system shall allow the user to export in CSV or JSON. | Implemented, tests pass |
+| FR8.11 | The system shall deliver the export as a downloadable file. | Implemented, tests pass |
+| FR8.12 | The system shall display a finding's location, code snippet and source-specific evidence. | Implemented, tests pass |
+| FR8.13 | The system shall show a finding reported by several analysers once, listing every contributing analyser. | Implemented, tests pass |
+| FR8.14 | The system shall display when a finding was first reported and which scan fixed it. | Implemented, tests pass |
+| FR8.15 | The system shall allow the user to choose which configured LLM provider generates the requested fixes. | Implemented, tests pass |
+
+### AI Fixes and validation (MK9)
+
+Tests: backend test_ai_fixes.py, test_validation.py; frontend fixes.test.tsx.
+
+| Requirement | Description | Result |
+| --- | --- | --- |
+| FR9.1 | The system shall display the generation status of each requested fix. | Implemented, tests pass (LLM providers mocked) |
+| FR9.2 | The system shall show which provider and model generate the fixes and inform the user that only each finding's evidence and bounded code context are sent to it. | Implemented, tests pass (LLM providers mocked) |
+| FR9.3 | The system shall show the reason a fix could not be generated and allow the user to retry. | Implemented, tests pass (LLM providers mocked) |
+| FR9.4 | The system shall display each suggested fix as a side-by-side diff of the original and changed code. | Implemented, tests pass (LLM providers mocked) |
+| FR9.5 | The system shall display the LLM's explanation for each suggested fix. | Implemented, tests pass (LLM providers mocked) |
+| FR9.6 | The system shall allow the user to reject a suggested fix and request a new one. | Implemented, tests pass (LLM providers mocked) |
+| FR9.7 | The system shall allow the user to select one or more suggested fixes for validation. | Implemented, tests pass |
+| FR9.8 | The system shall allow the user to submit the selected fixes for validation together. | Implemented, tests pass |
+| FR9.9 | The system shall display the progress of the validation run. | Implemented, tests pass |
+| FR9.10 | The system shall show for each fix whether its target finding is still reported. | Implemented, tests pass |
+| FR9.11 | The system shall list any new findings a fix introduces in the files it changes. | Implemented, tests pass |
+| FR9.12 | The system shall mark each fix Passed or Validation Failed and show the reason for a failure. | Implemented, tests pass |
+| FR9.13 | The system shall allow the user to approve passed fixes for delivery. | Implemented, tests pass |
+| FR9.14 | The system shall display the approved fixes and the files they change before delivery. | Implemented, tests pass |
+| FR9.15 | The system shall allow the user to edit the new branch name and Pull Request title. | Implemented, tests pass (GitHub API mocked) |
+| FR9.16 | The system shall deliver the approved fixes of a GitHub project as a Pull Request. | Implemented, tests pass (GitHub API mocked) |
+| FR9.17 | The system shall display the created Pull Request's number and a link to it. | Implemented, tests pass (GitHub API mocked) |
+| FR9.18 | The system shall deliver the approved fixes of a local project as a downloadable patch file. | Implemented, tests pass |
+| FR9.19 | The system shall display how to apply the downloaded patch. | Implemented, tests pass |
+
+### Repository Integration (M6)
+
+Tests: backend test_github.py, test_diff_scans.py, test_archives.py, test_scans.py.
+
+| Requirement | Description | Result |
+| --- | --- | --- |
+| FR10.1 | The system shall check, extract and register an uploaded ZIP archive in isolated storage. | Implemented, tests pass (GitHub API mocked) |
+| FR10.2 | The system shall reject an unsupported or unsafe archive, delete it and report the reason. | Implemented, tests pass (GitHub API mocked) |
+| FR10.3 | The system shall retrieve an authorized GitHub repository at the selected commit into an isolated temporary workspace. | Implemented, tests pass (GitHub API mocked) |
+| FR10.4 | The system shall prepare an isolated temporary workspace from the latest uploaded version of a local project. | Implemented, tests pass (GitHub API mocked) |
+| FR10.5 | The system shall determine the added, modified, deleted and renamed files between the selected revisions of a GitHub project. | Implemented, tests pass (GitHub API mocked) |
+| FR10.6 | The system shall handle GitHub rate limits and temporary failures, and fail the operation with the reason if it cannot complete within the execution limit. | Implemented, tests pass (GitHub API mocked) |
+| FR10.7 | The system shall mark the GitHub connection invalid when GitHub rejects the installation. | Implemented, tests pass (GitHub API mocked) |
+| FR10.8 | The system shall delete a job's workspace when its scan or fix workflow ends, whatever the outcome. | Implemented, tests pass (GitHub API mocked) |
+
+### Repository Parser and Indexer (M5)
+
+Tests: backend test_analysers.py, test_diff_scans.py, test_scans.py.
+
+| Requirement | Description | Result |
+| --- | --- | --- |
+| FR11.1 | The system shall discover and parse the Python files of a snapshot, skipping excluded paths, without executing repository code. | Implemented, tests pass |
+| FR11.2 | The system shall record each file's modules, classes, functions, methods, symbols, imports and source locations, and the module dependency graph, in the shared Repository Index. | Implemented, tests pass |
+| FR11.3 | The system shall record files that cannot be parsed and continue indexing the other files. | Implemented, tests pass |
+| FR11.4 | The system shall update only the affected index entries for a diff-aware scan while keeping repository-wide context. | Implemented, tests pass |
+| FR11.5 | The system shall make the completed Repository Index available to all analysers of the scan. | Implemented, tests pass |
+
+### Analysis Orchestrator (M7)
+
+Tests: backend test_scans.py.
+
+| Requirement | Description | Result |
+| --- | --- | --- |
+| FR12.1 | The system shall queue full and diff-aware scan jobs, with their selected analysers, on a worker separate from the API process. | Implemented, tests pass |
+| FR12.2 | The system shall queue fix-validation jobs on the same worker. | Implemented, tests pass |
+| FR12.3 | The system shall determine a job's target files from the project configuration and exclusions, and reject repositories over the size limit. | Implemented, tests pass |
+| FR12.4 | The system shall run the analysis modules selected for the scan from those enabled for the project. | Implemented, tests pass |
+| FR12.5 | The system shall record each analyser's status and duration. | Implemented, tests pass |
+| FR12.6 | The system shall record an analyser failure separately from findings and allow the other analysers to complete. | Implemented, tests pass |
+| FR12.7 | The system shall stop and fail a job that exceeds the execution limit. | Implemented, tests pass |
+| FR12.8 | The system shall pass the collected findings, with the analysers and files covered, to the Results Aggregator. | Implemented, tests pass |
+
+### Static Analysis Engine (M8)
+
+Tests: backend test_analysers.py.
+
+| Requirement | Description | Result |
+| --- | --- | --- |
+| FR13.1 | The system shall analyse Python source with the supported static tools and CodeAudit's own rules, without executing it. | Implemented, tests pass |
+| FR13.2 | The system shall detect unsafe code execution, command and SQL injection patterns, hardcoded secrets and insecure randomness. | Implemented, tests pass |
+| FR13.3 | The system shall detect statically provable API, function, symbol, variable, type, argument, return-path and control-flow defects. | Implemented, tests pass |
+| FR13.4 | The system shall detect swallowed or bare exceptions, resource-management issues and mutable default arguments. | Implemented, tests pass |
+| FR13.5 | The system shall report each static finding with its rule ID, severity, location and evidence. | Implemented, tests pass |
+
+### ML Defect Classifier (M9)
+
+Tests: backend test_ml.py.
+
+| Requirement | Description | Result |
+| --- | --- | --- |
+| FR14.1 | The system shall use only the validated GraphCodeBERT model exported by the AI-Defect Dataset and Evaluation Pipeline. | Implemented, tests pass (classifier switched off: no trained model) |
+| FR14.2 | The system shall prepare each bounded function and its docstring as token and data-flow input using the same preprocessing as in training. | Implemented, tests pass (classifier switched off: no trained model) |
+| FR14.3 | The system shall classify each function into the predefined semantic defect categories of the trained model. | Implemented, tests pass (classifier switched off: no trained model) |
+| FR14.4 | The system shall report an ML finding with its category, confidence, location and evidence when the confidence meets the validated threshold. | Implemented, tests pass (classifier switched off: no trained model) |
+| FR14.5 | The system shall not report a prediction whose confidence is below the threshold or whose category is the no-defect class. | Implemented, tests pass (classifier switched off: no trained model) |
+
+### Architecture Conformance Checker (M11)
+
+Tests: backend test_analysers.py.
+
+| Requirement | Description | Result |
+| --- | --- | --- |
+| FR15.1 | The system shall skip layer-direction checks when the project has no mapped layers, still check module dependency cycles if the cycle rule is enabled, and record why. | Implemented, tests pass |
+| FR15.2 | The system shall map indexed modules to the configured layers using their paths. | Implemented, tests pass |
+| FR15.3 | The system shall detect dependencies that break the permitted dependency directions between layers. | Implemented, tests pass |
+| FR15.4 | The system shall detect dependency cycles between repository modules or between configured layers. | Implemented, tests pass |
+| FR15.5 | The system shall report each architecture finding with the violated rule, the modules and layers involved, the dependency evidence and the location. | Implemented, tests pass |
+
+### SE Standards Checker (M12)
+
+Tests: backend test_analysers.py.
+
+| Requirement | Description | Result |
+| --- | --- | --- |
+| FR16.1 | The system shall detect functions, classes and modules that exceed the configured size, nesting-depth or cyclomatic-complexity thresholds. | Implemented, tests pass |
+| FR16.2 | The system shall detect missing docstrings for the code elements configured to require them. | Implemented, tests pass |
+| FR16.3 | The system shall detect duplicated code and configured dead or unused code patterns. | Implemented, tests pass |
+| FR16.4 | The system shall detect naming, PEP 8 and configured Python coding-convention violations. | Implemented, tests pass |
+| FR16.5 | The system shall report each SE finding with the measurement, threshold, rule, location and evidence. | Implemented, tests pass |
+
+### Results Aggregator (M13)
+
+Tests: backend test_scans.py, test_findings.py, test_diff_scans.py.
+
+| Requirement | Description | Result |
+| --- | --- | --- |
+| FR17.1 | The system shall normalise all analyser findings into a common format, apply severity overrides, and provide them to the Dashboard, GitHub reporting and fix workflows. | Implemented, tests pass |
+| FR17.2 | The system shall merge equivalent findings while keeping each contributing analyser's evidence. | Implemented, tests pass |
+| FR17.3 | The system shall give each finding a stable identity that persists across scans. | Implemented, tests pass |
+| FR17.4 | The system shall mark an Open finding Fixed when an applicable later scan no longer reports it. | Implemented, tests pass |
+| FR17.5 | The system shall reopen a Fixed finding as Open if a later scan reports it again. | Implemented, tests pass |
+| FR17.6 | The system shall generate a per-scan summary, including changes from the previous applicable scan. | Implemented, tests pass |
+| FR17.7 | The system shall generate CSV and JSON exports of findings, code-quality reports, architecture-conformance reports, and scan summaries. | Implemented, tests pass |
+| FR17.8 | The system shall publish eligible findings as comments on the scanned Pull Request when reporting is enabled. | Implemented, tests pass (GitHub API mocked) |
+| FR17.9 | The system shall record a failed comment publication as a scan warning without changing the findings. | Implemented, tests pass (GitHub API mocked) |
+
+### LLM-Assisted Fix and Validation (M4)
+
+Tests: backend test_ai_fixes.py, test_validation.py.
+
+| Requirement | Description | Result |
+| --- | --- | --- |
+| FR18.1 | The system shall send each selected finding's evidence and bounded code context to the provider the user selected, using the user's API key, to generate a fix. | Implemented, tests pass (LLM providers mocked) |
+| FR18.2 | The system shall store each usable suggestion and record its token usage and request metrics. | Implemented, tests pass (LLM providers mocked) |
+| FR18.3 | The system shall retry temporary LLM provider failures, such as timeouts or rate limits, once before reporting the fix as failed. | Implemented, tests pass (LLM providers mocked) |
+| FR18.4 | The system shall apply the selected fixes together in an isolated temporary copy of the scanned revision. | Implemented, tests pass |
+| FR18.5 | The system shall re-run the relevant analysers on the changed files without executing code and mark each fix Passed or Validation Failed. | Implemented, tests pass |
+| FR18.6 | The system shall submit approved and validated fixes of a GitHub project as a Pull Request on a new branch. | Implemented, tests pass (GitHub API mocked) |
+| FR18.7 | The system shall generate the approved fixes of a local project as a unified diff patch. | Implemented, tests pass |
+| FR18.8 | The system shall verify a submitted API key with its provider and store it encrypted only if the check succeeds. | Implemented, tests pass (LLM providers mocked) |
+| FR18.9 | The system shall mark a stored provider key Invalid when the provider rejects its authentication credentials and report the reason. | Implemented, tests pass (LLM providers mocked) |
+
+### Offline AI-Defect Dataset and Evaluation Pipeline (M10)
+
+Tests: backend test_ml.py.
+
+| Requirement | Description | Result |
+| --- | --- | --- |
+| FR19.1 | The offline pipeline shall generate or collect Python samples for the predefined semantic defect categories from selected benchmark tasks, LLM-generated solutions and controlled mutation. | Partial (input format and filtering; sample generation is manual) |
+| FR19.2 | The offline pipeline shall run available benchmark tests in an isolated environment with no network access and assign candidate labels from provenance and annotation. | Partial (documented manual step, not scripted) |
+| FR19.3 | The offline pipeline shall support manual verification of labels, measure agreement when several annotators label the same samples, and remove duplicates and near-duplicates. | Implemented, tests pass |
+| FR19.4 | The offline pipeline shall split the samples into training, validation and held-out test sets by task. | Implemented, tests pass |
+| FR19.5 | The offline pipeline shall fine-tune and calibrate GraphCodeBERT using the same tokenizer and data-flow preprocessing as the runtime classifier. | Implemented, tests pass (smoke-tested on a tiny model; no real training run) |
+| FR19.6 | The offline pipeline shall export the model, label map, threshold, tokenizer and preprocessing version, and required metadata. | Implemented, tests pass (smoke-tested on a tiny model; no real training run) |
+| FR19.7 | The offline pipeline shall report per-category precision, recall, F1-score and false positives on the held-out test set, and compare the classifier with the selected rule-based and general-purpose LLM baselines. | Implemented, tests pass |
+| FR19.8 | The offline pipeline shall compare the token usage of fixes using bounded CodeAudit context with a larger-context baseline, such as whole-file context. | Not implemented |
+| FR19.9 | The offline pipeline shall measure recall and false-positive rate of the Static Analysis Engine, Architecture Conformance Checker and SE Standards Checker on labelled defective and non-defective cases, and report the fix re-check pass rate. | Not implemented |
+
+## Known gaps
+
+- **FR19.1 / FR19.2 (partial).** The pipeline takes candidate samples as a JSONL file and filters
+  them to the label map; generating or collecting samples and running benchmark tests in an
+  isolated container are documented manual steps (`docs/ml-classifier.md`), not scripts.
+- **FR19.8 / FR19.9 (not implemented).** The token-usage comparison against whole-file context
+  and the recall/false-positive measurement of the rule-based analysers are evaluation studies
+  that are not scripted yet.
+- **FR14.x.** Implemented and tested, but switched off in production until a trained model is
+  exported (BO-1 cannot be measured before then).
