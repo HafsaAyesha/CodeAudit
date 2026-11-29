@@ -538,15 +538,19 @@ Responses: `200`.
 
 ### `PUT /api/me/llm-providers/{provider}`
 
-Save Key
+Save Key (FR3.23, E3.28 to E3.30). The key is checked with a minimal provider request first
+and saved, encrypted, only if the check succeeds. A failed check leaves any saved key as it was.
 
 Parameters: `provider` (path).
 
 Request body (application/json): ApiKeyIn
 
-- `api_key`: string
+- `api_key`: string (8 to 500 printable ASCII characters, no spaces)
 
-Responses: `200`.
+Responses: `200` overview (only the last 4 characters of a key are ever returned);
+`422` `validation_error`, `key_rejected`, `quota_exceeded` or `model_unavailable`;
+`503` `rate_limited`; `504` `provider_timeout`; `502` `provider_unreachable`. The last three
+are temporary and the screen offers Retry. Messages never include the provider's own text.
 
 ### `DELETE /api/me/llm-providers/{provider}`
 

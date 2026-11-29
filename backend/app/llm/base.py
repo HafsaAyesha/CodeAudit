@@ -14,6 +14,8 @@ AUTH_ERROR = "AUTH_ERROR"
 QUOTA_EXCEEDED = "QUOTA_EXCEEDED"
 OTHER_ERROR = "OTHER_ERROR"
 UNREACHABLE = "UNREACHABLE"  # network failure; recorded as OTHER_ERROR
+# The key works but CodeAudit's model is not available to it; recorded as OTHER_ERROR.
+MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE"
 RETRYABLE = (TIMEOUT, RATE_LIMITED, UNREACHABLE)
 
 
@@ -27,7 +29,7 @@ class ProviderError(Exception):
 
     @property
     def outcome(self) -> str:
-        return OTHER_ERROR if self.kind == UNREACHABLE else self.kind
+        return OTHER_ERROR if self.kind in (UNREACHABLE, MODEL_UNAVAILABLE) else self.kind
 
 
 @dataclass

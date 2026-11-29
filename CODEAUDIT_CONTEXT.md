@@ -97,7 +97,10 @@ responsibility; no circular imports between modules; no generic frameworks or ex
 | File | `services/sessions.py`, `accounts.py`, `email.py` | Sessions, account deletion and its running-work check, SMTP | Service / M1 | Modified (`accounts.py`, Phase 4) |
 | File | `services/github.py` | GitHub App and REST calls, repository access check | Service / M1, M6 | Modified (Phase 5: API version 2026-03-10, `ensure_repository`, `RepositoryNotAccessible`, `api_error`; only installation-level 403/404 or any 401 end the connection; `get_repository` removed) |
 | File | `services/repositories.py`, `archives.py`, `storage.py` | Local repositories, ZIP checks, file storage | Service / M1, M6 | Modified (`repositories.py`, Phase 6: `version_scan_numbers`, `github_projects_by_repo`) |
-| File | `services/provider_keys.py` | Key verification, storage, defaults | Service / M1 | Existing |
+| File | `services/provider_keys.py` | Key verification, storage, defaults; the only place keys are encrypted or decrypted (`api_key_for` for Module 4) | Service / M1 | Modified (Phase 8: safe error per failure kind, key format check, per-user lock, `api_key_for`) |
+| File | `llm/base.py`, `llm/http.py`, `llm/anthropic.py` | Provider interface and adapters | LLM / M4 | Modified (Phase 8: `MODEL_UNAVAILABLE` kind for 404, auth errors drop the provider's text) |
+| File | `fixes/generator.py` | Fix generation | Fixes / M4 | Modified (Phase 8: gets the key through `provider_keys.api_key_for`) |
+| File | `frontend/src/pages/settings/AIProvidersTab.tsx` | MK3.4 AI Providers tab | Frontend / M1 | Modified (Phase 8: Retry only for temporary failures; default-save error shown inline) |
 | File | `services/projects.py`, `scans.py`, `findings.py`, `exports.py`, `fixes.py`, `validations.py`, `deliveries.py` | Other modules' business rules | Service / M2–M4 | Existing (`deliveries.py`: takes the account work lock first during PR creation, Phase 4) |
 | File | `schemas/auth.py` | Auth and profile request/response bodies, password rule | API / M1 | Modified (blank login password, Phase 3) |
 | File | `models/user.py` | users, sessions, password_reset_tokens | Model / M1 | Modified (theme CHECK) |
@@ -292,8 +295,9 @@ module, with test files). Summary:
 
 ## H. Current development state
 
-- **Last completed task:** Module 1 Phase 7, local Python repository upload (branch
-  `m1-phase7-upload`, stacked on `m1-phase6-repositories`).
+- **Last completed task:** Module 1 Phase 8, LLM provider credentials (branch
+  `m1-phase8-llm-keys`, based on `m1-phase7-upload`; it also carries the Phase 7 commit, which
+  PR #23 merged into the Phase 6 branch instead of main).
 - **Current task:** none; waiting for the owner's next phase prompt.
 - **Files being modified:** none.
 - **Limitations:** production can't run scans until the worker is deployed; no ML model; GitHub
@@ -360,8 +364,8 @@ module, with test files). Summary:
 
 - **Commands:** `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` (needs a role that can create databases, for `tests/test_schema.py`);
   `cd frontend && npm run lint && npm run build && npm test`.
-- **Last results:** local run on branch `m1-phase7-upload`: backend 321 passed, frontend 90
-  passed. Phase 6 run: backend 305 passed, frontend 90 passed. Phase 5 run: backend 301 passed, frontend 83 passed. Phase 4 run on `m1-phase4-profile`: backend 288 passed, frontend 74
+- **Last results:** local run on branch `m1-phase8-llm-keys`: backend 334 passed, frontend 92
+  passed. Phase 7 run: backend 321 passed, frontend 90 passed. Phase 6 run: backend 305 passed, frontend 90 passed. Phase 5 run: backend 301 passed, frontend 83 passed. Phase 4 run on `m1-phase4-profile`: backend 288 passed, frontend 74
   passed. Phase 3 local run: backend 269 passed, frontend 70 passed. CI on commit `0c5485d` (merged as `59853d2`): backend, frontend and Vercel
   preview checks passed. Earlier full local run: backend 244 passed, frontend 64 passed.
 - **Not run:** live GitHub and LLM tests, the real ML forward-pass test in CI (PyTorch not
@@ -710,12 +714,56 @@ Phases 3 and 4 changed no architecture and added no dependencies. The FR3.6 row 
 - **Known issues:** abandoned parts that are never assembled still stay until the next upload
   (K, low).
 
+### P.11 Phase 8 record: LLM provider credentials (29 Nov 2026)
+
+- **Status:** complete in code and automated tests. Not checked against live provider APIs.
+- **Requirements:** FE-5: FR3.22 to FR3.26, E3.27 to E3.33, SEC-3. Mockup MK3.4.
+- **Conflicts with the prompt, resolved by SRS and mockup:** the prompt asks for a dedicated
+  page and separate Save and Verify buttons. SRS E3.27 and MK3.4 put the providers in the AI
+  Providers tab of Profile and Settings, and E3.28 checks the key as part of Save, so an
+  unverified key is never stored. Kept as the tab with Save Key, Replace Key and Remove Key; the
+  Verifying state is the Save button's "Checking…". Models are fixed per provider (FR3.22), so
+  there is no model selection.
+- **Already correct and kept:** three providers (Gemini, OpenAI, Anthropic) behind
+  `llm/base.py` `LLMProvider`; Fernet encryption with `FERNET_KEY` from the environment
+  (refuses to run in production without it; set in Vercel production and preview); only the
+  last 4 characters returned; default only if Verified, moves to another Verified key on
+  removal or when a key turns Invalid; data-sharing notice; Invalid state with "Replace this
+  key to use it again." (E3.33); keys are per user and cascade on account deletion.
+- **Fixed:**
+  - A failed check showed the provider's own error text, which can echo part of the key.
+    Every failure now has its own safe message and code: `key_rejected`, `quota_exceeded`,
+    `model_unavailable` (422, no Retry), `rate_limited` (503), `provider_timeout` (504),
+    `provider_unreachable` (502) with Retry. Adapters drop the provider's text on auth errors,
+    so it is not stored in `llm_requests.error` either.
+  - A 404 for CodeAudit's model was reported as a generic error; it is now
+    `MODEL_UNAVAILABLE` (recorded as `OTHER_ERROR`, so no schema change).
+  - Keys with spaces, line breaks or non-ASCII characters reached the provider request; they
+    are now refused with the field message before any request.
+  - Two saves at once could both insert a row or a default and return 500; key changes now
+    lock the user row (after the provider check, so no lock is held during the network call).
+  - Module 4 decrypted keys itself; it now calls `provider_keys.api_key_for`, which marks an
+    unreadable key Invalid. `core/crypto.py` is used only by `provider_keys.py`.
+  - Frontend: Retry was offered for every non-rejection error (including a used-up quota); it
+    is now offered only for temporary failures. A failed default save replaced the whole tab
+    with an error; it now shows under the default selector.
+- **Tests added:** backend 13 (five failure kinds with no key or provider text in the
+  response; failed replacement keeps the saved key; four malformed keys; key not in logs;
+  `api_key_for` decrypts and marks unreadable keys Invalid; another user can't remove or
+  default someone's key; session required; adapter 404 and auth-echo checks for OpenAI and
+  Anthropic). Frontend 2 (Retry only for temporary failures with the key input masked; default
+  error keeps the page).
+- **Results:** backend `ruff` clean, `pytest` 334 passed (321 + 13); frontend `oxlint`,
+  `tsc -b`, `vite build` clean, `vitest` 92 passed (90 + 2).
+- **Files:** see the registry. No new dependencies, tables or migrations.
+- **Known issues:** live provider checks not run (no real keys in this environment).
+
 ## O. Next tasks
 
 0. Owner: run the live Phase 5 and 6 checks on production (authorize, cancel, repository list
    with "In project", refresh after changing access on GitHub, revoke).
-1. Module 1: cross-user tests for upload IDs and provider keys (SEC-1); FE-5 LLM credentials
-   phase (Phase 8) when prompted.
+1. Module 1: cross-user tests for upload IDs (SEC-1). Owner: a live check of one real key per
+   provider on production.
 2. Cross-account tests for the remaining endpoints (SEC-1).
 3. Seeded 2,000-finding benchmark for filter, sort and export (PER-2, PER-6).
 4. UI-6 notifications and Esc on the remaining dialogs (UI-7).

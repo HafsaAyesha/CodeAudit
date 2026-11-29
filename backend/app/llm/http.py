@@ -5,6 +5,7 @@ import httpx
 from app.core.config import get_settings
 from app.llm.base import (
     AUTH_ERROR,
+    MODEL_UNAVAILABLE,
     OTHER_ERROR,
     QUOTA_EXCEEDED,
     RATE_LIMITED,
@@ -60,7 +61,12 @@ def raise_for(label: str, response: httpx.Response, *, quota: bool = False) -> N
         return
     message = error_message(response)
     if status in (401, 403):
-        raise ProviderError(AUTH_ERROR, f"{label} rejected the API key: {message}")
+        # The provider's text is left out: it can echo part of the key.
+        raise ProviderError(AUTH_ERROR, f"{label} rejected the API key.")
+    if status == 404:
+        raise ProviderError(
+            MODEL_UNAVAILABLE, f"{label} doesn't offer CodeAudit's model to this key."
+        )
     if status == 402 or (status == 429 and quota):
         raise ProviderError(QUOTA_EXCEEDED, f"Your {label} quota is used up: {message}")
     if status == 429:

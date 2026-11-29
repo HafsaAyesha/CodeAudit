@@ -13,7 +13,6 @@ from sqlalchemy.orm import Session
 
 from app.analysis.index import build_index
 from app.analysis.snapshot import SnapshotError, prepare
-from app.core import crypto
 from app.fixes import context as fix_context
 from app.fixes.prompt import (
     MAX_OUTPUT_TOKENS,
@@ -88,10 +87,8 @@ def _generate_one(db: Session, project: Project, index, suggestion_id: int, gene
         )
         db.commit()
         return
-    try:
-        api_key = crypto.decrypt(key.encrypted_key)
-    except crypto.KeyDecryptionError:
-        provider_keys.mark_invalid(db, key)
+    api_key = provider_keys.api_key_for(db, key)
+    if api_key is None:
         _fail(s, f"Your {provider.label} API key can no longer be read. Replace it.", "KEY_INVALID")
         db.commit()
         return
