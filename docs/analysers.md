@@ -73,4 +73,9 @@ Limits come from each project's Quality Thresholds.
 
 ## ML Classifier (ML)
 
-This module is registered but unavailable until a fine-tuned model is installed (Milestone 10).
+The GraphCodeBERT classifier classifies every function of the target files into the semantic
+defect categories CA-ML-001 to CA-ML-006 and reports a finding when the predicted category is
+a defect and its confidence is at or above the model's calibrated threshold (FR14.4, FR14.5).
+It is switched off until a trained model is installed; the Start Scan dialog then shows why it
+is unavailable. See [ml-classifier.md](ml-classifier.md) for installing a model and for the
+offline training pipeline.

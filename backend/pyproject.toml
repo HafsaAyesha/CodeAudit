@@ -30,6 +30,13 @@ dependencies = [
     "anthropic>=2.14.0",
 ]
 
+[project.optional-dependencies]
+# ML Defect Classifier runtime and the offline training pipeline (FR14, FR19).
+ml = [
+    "torch>=2.5",
+    "transformers>=4.46",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=8.3",

@@ -8,6 +8,15 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
+# The ML Defect Classifier needs PyTorch and Transformers. They are left out by default
+# because the classifier is off until a trained model is installed. Build with
+# --build-arg WITH_ML=1 to add the CPU-only PyTorch build (much smaller than the CUDA one).
+ARG WITH_ML=0
+RUN if [ "$WITH_ML" = "1" ]; then \
+      uv pip install --python .venv/bin/python --index-url https://download.pytorch.org/whl/cpu "torch>=2.5" && \
+      uv pip install --python .venv/bin/python "transformers>=4.46"; \
+    fi
+
 COPY . .
 RUN useradd --create-home --uid 1000 codeaudit && mkdir -p /data && chown codeaudit /data
 USER codeaudit

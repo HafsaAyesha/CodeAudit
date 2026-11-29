@@ -26,6 +26,8 @@ class RawFinding:
     anchor: str
     evidence: dict = field(default_factory=dict)
     confidence: float | None = None
+    # The ML label map's default severity, used when the project has no override (FR14.4).
+    default_severity: str | None = None
 
 
 @dataclass
