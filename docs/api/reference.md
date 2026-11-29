@@ -141,15 +141,23 @@ Request body (application/json): SettingsIn
 
 Responses: `200` UserOut.
 
+### `GET /api/me/running-jobs`
+
+FR3.6 and E3.8: whether a scan, fix generation, validation or Pull Request creation is running
+for the user's projects. Response: `{"running": boolean}`.
+
+Responses: `200`.
+
 ### `POST /api/me/delete`
 
-FR3.6: permanent deletion after password confirmation.
+FR3.6: permanent deletion after password confirmation. Refused with `409 work_running` while a
+scan, fix generation, validation or Pull Request creation runs (checked before the password).
 
 Request body (application/json): DeleteAccountIn
 
 - `password`: string
 
-Responses: `204`.
+Responses: `204`; `400 wrong_password`; `409 work_running`.
 
 
 ## GitHub

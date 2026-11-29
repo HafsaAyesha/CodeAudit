@@ -118,7 +118,7 @@ Tests: backend test_profile.py, test_github.py, test_local_repositories.py, test
 | FR3.3 | The system shall allow the user to change their password after entering the current password. | Implemented, tests pass |
 | FR3.4 | The system shall allow the user to save application settings (theme and default findings filters). | Implemented, tests pass |
 | FR3.5 | The system shall allow the user to log out. | Implemented, tests pass |
-| FR3.6 | The system shall allow the user to permanently delete their account after confirming with their password. | Implemented, tests pass |
+| FR3.6 | The system shall allow the user to permanently delete their account after confirming with their password. | Implemented, tests pass (blocked while a scan, fix generation, validation or Pull Request creation runs, since Module 1 Phase 4) |
 | FR3.7 | The system shall display the repository permissions the CodeAudit GitHub App requests or holds. | Implemented, tests pass |
 | FR3.8 | The system shall allow the user to authorize the CodeAudit GitHub App and link the installation to their account. | Implemented, tests pass (GitHub API mocked) |
 | FR3.9 | The system shall display the connected GitHub account or organization and the number of accessible repositories. | Implemented, tests pass (GitHub API mocked) |

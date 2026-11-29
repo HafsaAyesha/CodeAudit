@@ -88,17 +88,17 @@ responsibility; no circular imports between modules; no generic frameworks or ex
 | File | `core/migrations.py` | Alembic upgrade under an advisory lock | Core | Existing |
 | File | `api/deps.py` | `get_auth`, `current_user` | API / M1 | Existing |
 | File | `api/routes/auth.py` | Register, login, logout, recovery | API / M1 | Existing |
-| File | `api/routes/me.py` | Profile, password, settings, deletion | API / M1 | Existing |
+| File | `api/routes/me.py` | Profile, password, settings, deletion, running-jobs check | API / M1 | Modified (Phase 4: `GET /api/me/running-jobs`, deletion checks running work first, email race answers 409) |
 | File | `api/routes/github.py` | GitHub connection and repositories | API / M1, M6 | Existing |
 | File | `api/routes/local_repositories.py` | Local repositories and versions | API / M1 | Existing |
 | File | `api/routes/uploads.py` | Uploads in parts | API / M1 | Existing |
 | File | `api/routes/ai.py` | Provider keys, fixes, validations, deliveries | API / M1, M4 | Existing |
 | File | `api/routes/projects.py`, `scans.py`, `findings.py`, `health.py` | Projects, scans, findings, health | API / M2, M3 | Existing (`projects.py`: rule catalogue needs a session, Phase 3) |
-| File | `services/sessions.py`, `accounts.py`, `email.py` | Sessions, account deletion, SMTP | Service / M1 | Existing |
+| File | `services/sessions.py`, `accounts.py`, `email.py` | Sessions, account deletion and its running-work check, SMTP | Service / M1 | Modified (`accounts.py`, Phase 4) |
 | File | `services/github.py` | GitHub App and REST calls | Service / M1, M6 | Existing |
 | File | `services/repositories.py`, `archives.py`, `storage.py` | Local repositories, ZIP checks, file storage | Service / M1, M6 | Existing |
 | File | `services/provider_keys.py` | Key verification, storage, defaults | Service / M1 | Existing |
-| File | `services/projects.py`, `scans.py`, `findings.py`, `exports.py`, `fixes.py`, `validations.py`, `deliveries.py` | Other modules' business rules | Service / M2–M4 | Existing |
+| File | `services/projects.py`, `scans.py`, `findings.py`, `exports.py`, `fixes.py`, `validations.py`, `deliveries.py` | Other modules' business rules | Service / M2–M4 | Existing (`deliveries.py`: takes the account work lock first during PR creation, Phase 4) |
 | File | `schemas/auth.py` | Auth and profile request/response bodies, password rule | API / M1 | Modified (blank login password, Phase 3) |
 | File | `models/user.py` | users, sessions, password_reset_tokens | Model / M1 | Modified (theme CHECK) |
 | File | `models/repository.py` | github_connections, local_repositories, repository_versions, stored_files | Model / M1 | Modified (CHECKs) |
@@ -106,13 +106,18 @@ responsibility; no circular imports between modules; no generic frameworks or ex
 | File | `models/project.py`, `scan.py` | Projects, configuration, scans, findings | Model / M2, M7, M13 | Existing |
 | File | `alembic/versions/20261129_7c1d2e3f4a5b_module_1_check_constraints.py` | Module 1 CHECK constraints | Migration / M1 | New |
 | File | `tests/test_schema.py` | Migrations equal models; Module 1 constraints | Test / M1 | New |
+| File | `tests/test_profile.py` | Profile, password, settings, deletion and its restrictions | Test / M1 | Modified (Phase 4: 19 tests added) |
 | Directory | `analysis/`, `fixes/`, `llm/`, `ml/`, `worker/`, `../pipeline/` | See R3 | M4–M13 | Existing |
 
 **Frontend (`frontend/src`)**: `pages/auth/*` and `pages/settings/*` (Module 1 screens MK1 to
 MK3.4), `pages/projects/*`, `pages/project/*` (other modules), `components/*`, `api/*`,
-`auth/*`, `layouts/*`, `theme/*`, `lib/*`. All existing; none changed in Phase 2.
+`auth/*`, `layouts/*`, `theme/*`, `lib/*`. All existing. Phase 4 changed
+`pages/settings/ProfileTab.tsx` (E3.8 check on Delete Account, Danger zone text),
+`api/auth.ts` (`meApi.runningJobs`), `auth/auth.ts`, `auth/AuthProvider.tsx` and
+`auth/RequireAuth.tsx` (`endSession(notice)` so Log In notices survive the redirect),
+`App.test.tsx` and `pages/project/findings/findings.test.tsx`.
 
-**Dependencies (all existing; none added in Phase 2)**
+**Dependencies (all existing; none added in Phases 2 to 4)**
 
 | Package | Purpose | Layer / module |
 | --- | --- | --- |
@@ -277,9 +282,10 @@ module, with test files). Summary:
 
 ## H. Current development state
 
-- **Last completed task:** Module 1 Phase 3, authentication.
-- **Current task:** Module 1 Phase 3 (authentication) done on branch `m1-phase3-auth`. Next: profile and account settings, including the FR3.6 deletion fix. Next: Phase 3, authentication and account lifecycle.
-- **Files being modified:** `CODEAUDIT_CONTEXT.md`.
+- **Last completed task:** Module 1 Phase 4, profile and account management (branch
+  `m1-phase4-profile`).
+- **Current task:** none; waiting for the owner's next phase prompt.
+- **Files being modified:** none.
 - **Limitations:** production can't run scans until the worker is deployed; no ML model; GitHub
   App not registered.
 
@@ -291,8 +297,6 @@ module, with test files). Summary:
 ## J. Remaining work
 
 **Critical**
-1. FR3.6: account deletion is allowed while fix generation, validation or PR creation runs
-   (data integrity). Module 1 Phase 2.
 1. SEC-1: cross-account tests for every endpoint that takes a project, scan, finding, upload,
    suggestion or validation ID.
 2. Deploy the worker (backlog, owner's call; needs Railway access).
@@ -320,9 +324,11 @@ module, with test files). Summary:
 | Bug | Severity | Location | Impact | Proposed fix | Status |
 | --- | --- | --- | --- | --- | --- |
 | Leftover production test account "deploy-check" with a queued scan | Low | Production database | Clutter; can't delete while queued | Delete once the worker runs | Open |
-| Account deletion not blocked by fix, validation or PR jobs | High | `services/accounts.py` | Deletes data under a running job | Check all four job types (FR3.6) | Open, M1 Phase 2 |
+| Account deletion not blocked by fix, validation or PR jobs | High | `services/accounts.py` | Deletes data under a running job | Check all four job types (FR3.6) | Fixed, M1 Phase 4 |
+| "Your session has expired." notice never shown | Medium | `auth/AuthProvider.tsx` | E2.7 notice lost; the guard's redirect replaced it | Redirect through `RequireAuth` with the notice | Fixed, M1 Phase 4 |
 | Local version history lacks "Used by" scans | Medium | `api/routes/local_repositories.py`, `LocalReposTab.tsx` | FR3.20 and MK3.3 not met | Add scan numbers per version | Open, M1 Phase 3 |
 | Forgot-password timing differs for registered emails | Medium | `api/routes/auth.py` | Response time can hint that an account exists | Send through the worker once deployed | Open |
+| A scan or fix started in the moment between the deletion check and its commit isn't blocked | Low | `services/accounts.py` | That job fails when its rows vanish; no data of another user is touched | Take the account lock when starting scans and fixes too | Open |
 | Abandoned upload parts kept | Low | `api/routes/uploads.py` | Storage use | Expire parts older than a day | Open |
 | No rate limit on forgot-password | Low | `api/routes/auth.py` | Can send many reset emails | Limit per email and IP | Open |
 
@@ -336,12 +342,14 @@ module, with test files). Summary:
 | Archives stored in Postgres (`STORAGE_BACKEND=database`) | API and worker share no disk | Object storage | Simple; fine at 50 MB limits |
 | Reset email sent in the request | Vercel may freeze the instance after the response | Background task | Slightly slower request |
 | ML preprocessing with `ast` instead of tree-sitter | Same data-flow edges without a native dependency | tree-sitter | Documented deviation from SI-5 |
+| PR creation marked by a Postgres advisory transaction lock per user | PR creation runs inside the request and stores no status; the lock ends with the transaction, even on a crash | A status column on deliveries | No schema change; deletion checks it without waiting |
 
 ## M. Testing and verification
 
 - **Commands:** `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` (needs a role that can create databases, for `tests/test_schema.py`);
   `cd frontend && npm run lint && npm run build && npm test`.
-- **Last results:** local run on branch `m1-phase3-auth`: backend 269 passed, frontend 70 passed. CI on commit `0c5485d` (merged as `59853d2`): backend, frontend and Vercel
+- **Last results:** local run on branch `m1-phase4-profile`: backend 288 passed, frontend 74
+  passed. Phase 3 local run: backend 269 passed, frontend 70 passed. CI on commit `0c5485d` (merged as `59853d2`): backend, frontend and Vercel
   preview checks passed. Earlier full local run: backend 244 passed, frontend 64 passed.
 - **Not run:** live GitHub and LLM tests, the real ML forward-pass test in CI (PyTorch not
   installed), performance measurements, usability test.
@@ -413,12 +421,12 @@ user, GitHub connection, local repositories and provider keys.
 | --- | --- | --- | --- |
 | 2 | Done: database constraints and migration tests (P.5) | SDS 3.5.1–3.5.7, SEC-1 data ownership | `tests/test_schema.py` |
 | 3 | Done: authentication (P.6) | FR1.x, FR2.x, FR3.5 | `test_auth.py`, `App.test.tsx` |
-| 3b | Block account deletion while fix generation, validation or PR creation runs; show the E3.8 message when Delete Account is clicked, before the password step; align the Danger zone text | FR3.6, E3.8 | API tests for each job type; ProfileTab test |
-| 4 | Add "Used by" scans to local version history (API field and MK3.3 column); cross-user tests for upload IDs, local repositories and provider keys | FR3.20, SEC-1 (Module 1 endpoints) | API and LocalReposTab tests |
+| 4 | Done: profile and account management (P.7) | FR3.1–FR3.4, FR3.6, FR3.7, E3.1–E3.10 | `test_profile.py`, `App.test.tsx` |
+| 4b | Add "Used by" scans to local version history (API field and MK3.3 column); cross-user tests for upload IDs, local repositories and provider keys | FR3.20, SEC-1 (Module 1 endpoints) | API and LocalReposTab tests |
 | 5 | Live checks once available: reset email on production; GitHub App authorize, cancel, revoke, rejection | FR2.8, FR3.7–3.11 | Manual, recorded in the test report |
 
-Phases 3 and 4 change no architecture and add no dependencies. Correct the FR3.6 and FR3.20
-rows in `docs/test-report.md`, which currently say "Implemented", when those phases land.
+Phases 3 and 4 changed no architecture and added no dependencies. The FR3.6 row in
+`docs/test-report.md` was corrected in Phase 4; correct the FR3.20 row when 4b lands.
 
 ### P.5 Phase 2 record: database and backend foundation (29 Nov 2026)
 
@@ -493,12 +501,54 @@ rows in `docs/test-report.md`, which currently say "Implemented", when those pha
     worker queue once the worker is deployed.
   - Reset email delivery on production still unconfirmed (backlog).
 
+### P.7 Phase 4 record: profile and account management (29 Nov 2026)
+
+- **Status:** complete. Verified by automated tests; not re-checked by hand on the live site.
+- **Requirements checked:** FR3.1 to FR3.4, FR3.6, FR3.7, E3.1 to E3.6, E3.8 to E3.10, mockups
+  MK3.1 (Profile tab) and MK3.2 (Permissions card).
+- **Already correct and kept:** profile view and edit; email change needs the current
+  password; taken email refused; password change needs the current password, follows the
+  password rule, must differ from the current one, keeps this session and ends the others;
+  theme (Light, Dark, System) and default findings filters saved and applied; deletion needs
+  the password and typed "DELETE", removes the user's rows (cascade), stored files and uploads,
+  ends every session and clears the cookie; GitHub tab lists the requested and granted
+  permissions (FR3.7).
+- **Fixed:**
+  - FR3.6: deletion is now refused (409 `work_running`, "Wait for running jobs to finish before
+    deleting your account.") while a scan, fix generation, validation or Pull Request creation
+    runs. Before, only scans and validations were checked. Fix generation uses the
+    GENERATING status (a fix not updated for the scan time limit plus 10 minutes counts as
+    stopped, as for scans). PR creation holds a per-user Postgres advisory transaction lock;
+    deletion tries it without waiting. PR creation takes the lock before anything else and
+    stops with 404 if the project was deleted while it waited. The running check comes before
+    the password check.
+  - E3.8: new `GET /api/me/running-jobs`; Delete Account calls it and shows the message at
+    once, before the password step. The Danger zone text now names all four job types.
+  - A simultaneous email change to a taken address answered 500; it now answers 409.
+  - The Log In notices "Your session has expired." (E2.7) and "Your account has been deleted."
+    never appeared: the sign-in guard's own redirect replaced the one carrying the notice.
+    `AuthProvider.endSession(notice)` now passes the notice through `RequireAuth`.
+- **Deviation:** MK3.1 Danger zone text says "scan or validation"; it now lists all four job
+  types, as FR3.6 requires. SRS wins on behaviour.
+- **Tests added:** backend 19 (no secrets in profile responses, invalid profile data, wrong
+  current password leaves the password unchanged, settings persist across a new login, invalid
+  filter rejected, profile and settings changes and deletion don't touch another user, all
+  sessions end on deletion, projects removed, each of the four job types blocks deletion, a
+  stale fix doesn't, running check before the password, another user's job doesn't block,
+  both endpoints need a session, a PR request after a finished deletion stops with 404; that last
+  one also passes without the lock-order change, so it guards the outcome rather than the race). Frontend 4 (password change success and wrong current
+  password, E3.8 block, full deletion with the notice) and the E2.7 test now checks the notice.
+- **Results:** backend `ruff check`, `ruff format --check` clean, `pytest` 288 passed (269 +
+  19); frontend `oxlint` clean, `tsc -b` clean, `vite build` OK, `vitest` 74 passed (70 + 4).
+  The notice fix was confirmed by the two notice tests failing before it.
+- **Files changed:** see the registry. No new files, dependencies, tables or migrations.
+- **Not in scope (unchanged):** GitHub App integration, repository management, ZIP uploads, LLM
+  credentials.
+
 ## O. Next tasks
 
-1. Module 1, profile and account settings: block account deletion while fix generation,
-   validation or PR creation runs, and show the E3.8 message before the password step (FR3.6).
-2. Module 1 Phase 4: "Used by" scans in local version history (FR3.20) and cross-user tests for
+1. Module 1 Phase 4b: "Used by" scans in local version history (FR3.20) and cross-user tests for
    Module 1 endpoints (SEC-1).
-3. Cross-account tests for the remaining endpoints (SEC-1).
-4. Seeded 2,000-finding benchmark for filter, sort and export (PER-2, PER-6).
-5. UI-6 notifications and Esc on the remaining dialogs (UI-7).
+2. Cross-account tests for the remaining endpoints (SEC-1).
+3. Seeded 2,000-finding benchmark for filter, sort and export (PER-2, PER-6).
+4. UI-6 notifications and Esc on the remaining dialogs (UI-7).

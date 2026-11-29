@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router'
 import { meApi, type FindingStatus, type Severity, type Theme } from '../../api/auth'
 import { useAuth } from '../../auth/auth'
 import { Alert } from '../../components/Alert'
@@ -175,20 +174,28 @@ function SessionCard() {
   )
 }
 
+const WORK_RUNNING = 'Wait for running jobs to finish before deleting your account.'
+
 function DangerCard() {
-  const { setUser } = useAuth()
-  const navigate = useNavigate()
+  const { endSession } = useAuth()
   const [open, setOpen] = useState(false)
   const [password, setPassword] = useState('')
   const [typed, setTyped] = useState('')
-  const { busy, error, fields, run } = useSubmit()
+  const { busy, error, fields, run, setError } = useSubmit()
+
+  // E3.8: tell the user straight away when a job is still running.
+  async function onStart() {
+    const res = await run(() => meApi.runningJobs())
+    if (!res) return
+    if (res.running) setError(WORK_RUNNING)
+    else setOpen(true)
+  }
 
   async function onDelete(e: FormEvent) {
     e.preventDefault()
     const res = await run(() => meApi.deleteAccount(password))
     if (res) {
-      setUser(null)
-      navigate('/login', { replace: true, state: { notice: 'Your account has been deleted.' } })
+      endSession('Your account has been deleted.')
     }
   }
 
@@ -197,16 +204,16 @@ function DangerCard() {
       <h3 className="danger-t">Danger zone</h3>
       <p className="muted" style={{ marginBottom: 12 }}>
         Permanently delete your account, projects, uploads, scan history and findings. Your stored API keys are deleted
-        too. Not available while a scan or validation is running. Remove the GitHub App installation on GitHub
+        too. Not available while a scan, fix generation, validation or Pull Request creation is running. Remove the GitHub App installation on GitHub
         separately. This cannot be undone.
       </p>
+      {error && <Alert kind="error">{error}</Alert>}
       {!open ? (
-        <button className="btn d" type="button" onClick={() => setOpen(true)}>
+        <button className="btn d" type="button" onClick={onStart} disabled={busy}>
           Delete Account
         </button>
       ) : (
         <form onSubmit={onDelete} noValidate>
-          {error && <Alert kind="error">{error}</Alert>}
           <Field label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} error={fields.password} autoComplete="current-password" />
           <Field label='Type "DELETE" to confirm' value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
           <div className="row">

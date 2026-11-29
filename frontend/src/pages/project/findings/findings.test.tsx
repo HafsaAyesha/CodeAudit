@@ -77,7 +77,7 @@ const SARA: User = { id: 1, full_name: 'Sara', email: 's@x.io', theme: 'LIGHT', 
 
 function renderAt(path: string, user: User = SARA) {
   return render(
-    <AuthContext.Provider value={{ user, loading: false, setUser: () => {}, logout: async () => {} }}>
+    <AuthContext.Provider value={{ user, loading: false, setUser: () => {}, logout: async () => {}, endSession: () => {}, exitState: null }}>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
           <Route path="/projects/:projectId" element={<ProjectLayout />}>

@@ -22,6 +22,7 @@ from app.models import (
     Scan,
 )
 from app.services import github
+from app.services.accounts import hold_account_work_lock
 from app.services.findings import resolve_scan
 from app.services.fixes import is_current
 from app.services.storage import get_store
@@ -164,6 +165,10 @@ def create_pull_request(db: Session, project: Project, branch: str, title: str) 
             "Enter a title.",
             fields={"pr_title": "Enter a title (at most 255 characters)."},
         )
+    # FR3.6: account deletion waits for this; if it won the race, the project is gone.
+    hold_account_work_lock(db, project.user_id)
+    if db.scalar(select(Project.id).where(Project.id == project.id)) is None:
+        raise ApiError(404, "not_found", "Project not found.")
     scan, fixes = _require(db, project)
     conn = _connection(db, project)
     repo = project.github_repo_full_name or ""
