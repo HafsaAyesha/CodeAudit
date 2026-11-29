@@ -90,7 +90,7 @@ responsibility; no circular imports between modules; no generic frameworks or ex
 | File | `api/routes/auth.py` | Register, login, logout, recovery | API / M1 | Existing |
 | File | `api/routes/me.py` | Profile, password, settings, deletion, running-jobs check | API / M1 | Modified (Phase 4: `GET /api/me/running-jobs`, deletion checks running work first, email race answers 409) |
 | File | `api/routes/github.py` | GitHub connection and repositories | API / M1, M6 | Modified (Phase 5: callback keeps the installation through the OAuth step, owner-approval requests, access check on branches) |
-| File | `api/routes/local_repositories.py` | Local repositories and versions | API / M1 | Modified (Phase 6: `VersionOut.scan_numbers`) |
+| File | `api/routes/local_repositories.py` | Local repositories and versions | API / M1 | Modified (Phase 6: `VersionOut.scan_numbers`; Phase 7: per-version archive keys, rejected parts removed, name race 409, version row lock) |
 | File | `api/routes/uploads.py` | Uploads in parts | API / M1 | Existing |
 | File | `api/routes/ai.py` | Provider keys, fixes, validations, deliveries | API / M1, M4 | Existing |
 | File | `api/routes/projects.py`, `scans.py`, `findings.py`, `health.py` | Projects, scans, findings, health | API / M2, M3 | Existing (`projects.py`: rule catalogue needs a session, Phase 3) |
@@ -292,8 +292,8 @@ module, with test files). Summary:
 
 ## H. Current development state
 
-- **Last completed task:** Module 1 Phase 6, repository management (branch
-  `m1-phase6-repositories`).
+- **Last completed task:** Module 1 Phase 7, local Python repository upload (branch
+  `m1-phase7-upload`, stacked on `m1-phase6-repositories`).
 - **Current task:** none; waiting for the owner's next phase prompt.
 - **Files being modified:** none.
 - **Limitations:** production can't run scans until the worker is deployed; no ML model; GitHub
@@ -326,7 +326,8 @@ module, with test files). Summary:
 **Low**
 10. Rate-limit `POST /api/auth/forgot-password` per email and IP (not an SRS requirement;
     prevents email spam).
-11. Abandoned upload parts stay until the user's next upload or account deletion.
+11. Abandoned upload parts (never assembled) stay until the user's next upload or account
+    deletion. Parts of a rejected upload are now removed at once (Phase 7).
 12. Check Neon and Upstash versions against OE-4.
 
 ## K. Known bugs and technical debt
@@ -340,7 +341,7 @@ module, with test files). Summary:
 | Local version history lacks "Used by" scans | Medium | `api/routes/local_repositories.py`, `LocalReposTab.tsx` | FR3.20 and MK3.3 not met | Add scan numbers per version | Fixed, M1 Phase 6 |
 | Forgot-password timing differs for registered emails | Medium | `api/routes/auth.py` | Response time can hint that an account exists | Send through the worker once deployed | Open |
 | A scan or fix started in the moment between the deletion check and its commit isn't blocked | Low | `services/accounts.py` | That job fails when its rows vanish; no data of another user is touched | Take the account lock when starting scans and fixes too | Open |
-| Abandoned upload parts kept | Low | `api/routes/uploads.py` | Storage use | Expire parts older than a day | Open |
+| Abandoned upload parts kept | Low | `api/routes/uploads.py` | Storage use | Expire parts older than a day | Partly fixed, M1 Phase 7 (rejected parts removed; abandoned parts still kept) |
 | No rate limit on forgot-password | Low | `api/routes/auth.py` | Can send many reset emails | Limit per email and IP | Open |
 
 ## L. Architecture and implementation decisions
@@ -359,8 +360,8 @@ module, with test files). Summary:
 
 - **Commands:** `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` (needs a role that can create databases, for `tests/test_schema.py`);
   `cd frontend && npm run lint && npm run build && npm test`.
-- **Last results:** local run on branch `m1-phase6-repositories`: backend 305 passed, frontend
-  90 passed. Phase 5 run: backend 301 passed, frontend 83 passed. Phase 4 run on `m1-phase4-profile`: backend 288 passed, frontend 74
+- **Last results:** local run on branch `m1-phase7-upload`: backend 321 passed, frontend 90
+  passed. Phase 6 run: backend 305 passed, frontend 90 passed. Phase 5 run: backend 301 passed, frontend 83 passed. Phase 4 run on `m1-phase4-profile`: backend 288 passed, frontend 74
   passed. Phase 3 local run: backend 269 passed, frontend 70 passed. CI on commit `0c5485d` (merged as `59853d2`): backend, frontend and Vercel
   preview checks passed. Earlier full local run: backend 244 passed, frontend 64 passed.
 - **Not run:** live GitHub and LLM tests, the real ML forward-pass test in CI (PyTorch not
@@ -672,12 +673,49 @@ Phases 3 and 4 changed no architecture and added no dependencies. The FR3.6 row 
   analyser changes.
 - **Known issues:** none new.
 
+### P.10 Phase 7 record: local Python repository upload (29 Nov 2026)
+
+- **Status:** complete in code and automated tests. Not checked by hand on the live site.
+- **Requirements:** FE-4: FR3.17 to FR3.21, E3.19 to E3.26. Mockup MK3.3 (upload card,
+  repository list, version history).
+- **Already correct and kept:** ZIP only, 50 MB limit while streaming (1 MB chunks), uploads in
+  parts for large files on Vercel; `inspect_archive` checks ZIP signature, entry count, path
+  traversal (`..`, absolute, drive and backslash paths), symlinks and special files, encrypted
+  entries, declared extracted size, CRC (`testzip`) and 1 to 500 `.py` files; `safe_extract`
+  re-checks paths and counts real bytes. Nothing in an archive is executed or imported. Delete
+  is refused while a project uses the repository (E3.26). MK3.3 card: drag and drop, Browse,
+  name, progress, error with retry (file stays selected), success message, new version, delete
+  confirmation, search.
+- **Fixed:**
+  - A new version overwrote the stored archive key before the database commit, so a failed
+    commit could lose the previous version. Archives are now stored per version
+    (`local/{user}/{repo}/vN.zip`, ids only, never the uploaded file name) and the previous key
+    is deleted only after the new version is committed.
+  - Parts of a rejected upload in parts were left in storage. They are now deleted when the
+    assembled archive is rejected.
+  - Two uploads with the same name at once could return 500 on the unique index; now 409
+    `name_taken` with the field message.
+  - Two new versions at once could take the same version number; the repository row is now
+    locked while the version is added.
+- **Not added:** a cancel button (MK3.3 has none); no scanning or analysis on upload.
+- **Tests added:** backend 16 (rejected parts removed; previous archive kept until a new
+  version is accepted; legacy `archive.zip` key replaced; file name never reaches storage;
+  trimmed unique name; upload needs a session; backslash traversal x3; device entries;
+  encrypted flag; understated header size; truncated archive; key assertions updated).
+- **Results:** backend `ruff` clean, `pytest` 321 passed (305 + 16); frontend unchanged
+  (`oxlint`, `tsc -b` clean, `vitest` 90 passed).
+- **Files:** `api/routes/local_repositories.py`, `tests/test_local_repositories.py`,
+  `tests/test_archives.py`. No new dependencies, tables or migrations. Existing archives under
+  `archive.zip` keep working and are replaced on the next version.
+- **Known issues:** abandoned parts that are never assembled still stay until the next upload
+  (K, low).
+
 ## O. Next tasks
 
 0. Owner: run the live Phase 5 and 6 checks on production (authorize, cancel, repository list
    with "In project", refresh after changing access on GitHub, revoke).
-1. Module 1: cross-user tests for upload IDs and provider keys (SEC-1); FE-4 ZIP upload and
-   FE-5 LLM credentials phases when prompted.
+1. Module 1: cross-user tests for upload IDs and provider keys (SEC-1); FE-5 LLM credentials
+   phase (Phase 8) when prompted.
 2. Cross-account tests for the remaining endpoints (SEC-1).
 3. Seeded 2,000-finding benchmark for filter, sort and export (PER-2, PER-6).
 4. UI-6 notifications and Esc on the remaining dialogs (UI-7).
