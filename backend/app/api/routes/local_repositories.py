@@ -20,6 +20,7 @@ from app.services.archives import ArchiveRejected, inspect_archive
 from app.services.repositories import (
     cancel_unfinished_fix_work,
     linked_project_name,
+    version_scan_numbers,
 )
 from app.services.storage import get_store, local_repo_prefix, upload_prefix
 
@@ -36,6 +37,7 @@ class VersionOut(BaseModel):
     extracted_size_bytes: int
     python_file_count: int
     uploaded_at: datetime
+    scan_numbers: list[int] = []  # FR3.20: scans that used this version
 
 
 class LocalRepositoryOut(BaseModel):
@@ -49,7 +51,13 @@ class LocalRepositoryOut(BaseModel):
 
 
 def _out(db: Session, repo: LocalRepository) -> LocalRepositoryOut:
-    versions = [VersionOut.model_validate(v) for v in repo.versions]
+    used = version_scan_numbers(db, repo)
+    versions = [
+        VersionOut.model_validate(v).model_copy(
+            update={"scan_numbers": used.get(v.version_number, [])}
+        )
+        for v in repo.versions
+    ]
     return LocalRepositoryOut(
         id=repo.id,
         name=repo.name,

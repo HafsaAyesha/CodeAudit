@@ -5,7 +5,7 @@ import { localReposApi, type LocalRepo } from '../../api/repositories'
 import { Alert } from '../../components/Alert'
 import { ConfirmButton } from '../../components/ConfirmButton'
 import { Field } from '../../components/Field'
-import { MAX_UPLOAD_BYTES, formatBytes, formatDate } from '../../lib/format'
+import { MAX_UPLOAD_BYTES, formatBytes, formatDate, usedBy } from '../../lib/format'
 
 /** Client-side checks before upload (E3.19); the server re-checks everything. */
 function precheck(file: File | null): string | null {
@@ -262,19 +262,20 @@ export default function LocalReposTab() {
                                 <th>Version</th>
                                 <th>Uploaded</th>
                                 <th>Size</th>
-                                <th>Python files</th>
+                                <th>Used by</th>
+                                <th />
                               </tr>
                             </thead>
                             <tbody>
                               {r.versions.map((v) => (
                                 <tr key={v.version_number}>
-                                  <td>
-                                    v{v.version_number}{' '}
-                                    {v.version_number === r.latest_version && <span className="badge nb st-ok">Current</span>}
-                                  </td>
+                                  <td className="mono">v{v.version_number}</td>
                                   <td>{formatDate(v.uploaded_at)}</td>
                                   <td>{formatBytes(v.archive_size_bytes)}</td>
-                                  <td>{v.python_file_count}</td>
+                                  <td className={v.scan_numbers.length ? '' : 'muted'}>{usedBy(v.scan_numbers)}</td>
+                                  <td>
+                                    {v.version_number === r.latest_version && <span className="badge nb s-ok">Current</span>}
+                                  </td>
                                 </tr>
                               ))}
                             </tbody>

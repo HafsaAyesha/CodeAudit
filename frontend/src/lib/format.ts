@@ -35,3 +35,12 @@ export function timeAgo(iso: string, now = Date.now()) {
 }
 
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+
+/** FR3.20 "Used by": "Scans #5–#6" for a run of numbers, "Scans #1, #3" otherwise. */
+export function usedBy(numbers: number[]): string {
+  if (numbers.length === 0) return 'No scans'
+  if (numbers.length === 1) return `Scan #${numbers[0]}`
+  const contiguous = numbers.every((n, i) => i === 0 || n === numbers[i - 1] + 1)
+  if (contiguous) return `Scans #${numbers[0]}–#${numbers[numbers.length - 1]}`
+  return `Scans ${numbers.map((n) => `#${n}`).join(', ')}`
+}

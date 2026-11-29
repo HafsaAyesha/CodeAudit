@@ -90,13 +90,13 @@ responsibility; no circular imports between modules; no generic frameworks or ex
 | File | `api/routes/auth.py` | Register, login, logout, recovery | API / M1 | Existing |
 | File | `api/routes/me.py` | Profile, password, settings, deletion, running-jobs check | API / M1 | Modified (Phase 4: `GET /api/me/running-jobs`, deletion checks running work first, email race answers 409) |
 | File | `api/routes/github.py` | GitHub connection and repositories | API / M1, M6 | Modified (Phase 5: callback keeps the installation through the OAuth step, owner-approval requests, access check on branches) |
-| File | `api/routes/local_repositories.py` | Local repositories and versions | API / M1 | Existing |
+| File | `api/routes/local_repositories.py` | Local repositories and versions | API / M1 | Modified (Phase 6: `VersionOut.scan_numbers`) |
 | File | `api/routes/uploads.py` | Uploads in parts | API / M1 | Existing |
 | File | `api/routes/ai.py` | Provider keys, fixes, validations, deliveries | API / M1, M4 | Existing |
 | File | `api/routes/projects.py`, `scans.py`, `findings.py`, `health.py` | Projects, scans, findings, health | API / M2, M3 | Existing (`projects.py`: rule catalogue needs a session, Phase 3) |
 | File | `services/sessions.py`, `accounts.py`, `email.py` | Sessions, account deletion and its running-work check, SMTP | Service / M1 | Modified (`accounts.py`, Phase 4) |
 | File | `services/github.py` | GitHub App and REST calls, repository access check | Service / M1, M6 | Modified (Phase 5: API version 2026-03-10, `ensure_repository`, `RepositoryNotAccessible`, `api_error`; only installation-level 403/404 or any 401 end the connection; `get_repository` removed) |
-| File | `services/repositories.py`, `archives.py`, `storage.py` | Local repositories, ZIP checks, file storage | Service / M1, M6 | Existing |
+| File | `services/repositories.py`, `archives.py`, `storage.py` | Local repositories, ZIP checks, file storage | Service / M1, M6 | Modified (`repositories.py`, Phase 6: `version_scan_numbers`, `github_projects_by_repo`) |
 | File | `services/provider_keys.py` | Key verification, storage, defaults | Service / M1 | Existing |
 | File | `services/projects.py`, `scans.py`, `findings.py`, `exports.py`, `fixes.py`, `validations.py`, `deliveries.py` | Other modules' business rules | Service / M2–M4 | Existing (`deliveries.py`: takes the account work lock first during PR creation, Phase 4) |
 | File | `schemas/auth.py` | Auth and profile request/response bodies, password rule | API / M1 | Modified (blank login password, Phase 3) |
@@ -106,6 +106,7 @@ responsibility; no circular imports between modules; no generic frameworks or ex
 | File | `models/project.py`, `scan.py` | Projects, configuration, scans, findings | Model / M2, M7, M13 | Existing |
 | File | `alembic/versions/20261129_7c1d2e3f4a5b_module_1_check_constraints.py` | Module 1 CHECK constraints | Migration / M1 | New |
 | File | `tests/test_schema.py` | Migrations equal models; Module 1 constraints | Test / M1 | New |
+| File | `tests/test_projects.py` | Projects, configuration; Phase 6 repository list tests | Test / M1, M2 | Modified (Phase 6: 4 tests added) |
 | File | `tests/test_github.py` | GitHub App connection, callback, access checks, credential exposure | Test / M1 | Modified (Phase 5: 13 tests added) |
 | File | `tests/test_profile.py` | Profile, password, settings, deletion and its restrictions | Test / M1 | Modified (Phase 4: 19 tests added) |
 | Directory | `analysis/`, `fixes/`, `llm/`, `ml/`, `worker/`, `../pipeline/` | See R3 | M4–M13 | Existing |
@@ -118,7 +119,10 @@ MK3.4), `pages/projects/*`, `pages/project/*` (other modules), `components/*`, `
 `auth/RequireAuth.tsx` (`endSession(notice)` so Log In notices survive the redirect),
 `App.test.tsx` and `pages/project/findings/findings.test.tsx`. Phase 5 changed
 `pages/settings/GitHubTab.tsx` (count follows Refresh, Authorize disabled while redirecting,
-revoke errors shown) and added `pages/settings/GitHubTab.test.tsx` (MK3.2 tests).
+revoke errors shown) and added `pages/settings/GitHubTab.test.tsx` (MK3.2 tests). Phase 6 changed `GitHubTab.tsx`
+("In project" instead of Create Project, name and visibility badge as in MK3.2),
+`LocalReposTab.tsx` ("Used by" column in version history as in MK3.3), `api/repositories.ts`
+(`project`, `scan_numbers`), `lib/format.ts` (`usedBy`), and added `LocalReposTab.test.tsx`.
 Phase 5 also changed `api/routes/projects.py`, `api/routes/scans.py`, `services/scans.py`
 (`require_github_repository`), `services/deliveries.py` and `analysis/snapshot.py` to check
 repository access on each operation, and `tests/test_validation.py` (delivery tests stub the check).
@@ -288,8 +292,8 @@ module, with test files). Summary:
 
 ## H. Current development state
 
-- **Last completed task:** Module 1 Phase 5, GitHub App authorization (branch
-  `m1-phase5-github`, stacked on `m1-phase4-profile`).
+- **Last completed task:** Module 1 Phase 6, repository management (branch
+  `m1-phase6-repositories`).
 - **Current task:** none; waiting for the owner's next phase prompt.
 - **Files being modified:** none.
 - **Limitations:** production can't run scans until the worker is deployed; no ML model; GitHub
@@ -333,7 +337,7 @@ module, with test files). Summary:
 | GitHub operations reached public repositories not granted to the installation | High | `services/github.py` and callers | SEC-1 / FR3.12: access beyond what the user granted | Check the installation's repository list on every operation | Fixed, M1 Phase 5 |
 | Account deletion not blocked by fix, validation or PR jobs | High | `services/accounts.py` | Deletes data under a running job | Check all four job types (FR3.6) | Fixed, M1 Phase 4 |
 | "Your session has expired." notice never shown | Medium | `auth/AuthProvider.tsx` | E2.7 notice lost; the guard's redirect replaced it | Redirect through `RequireAuth` with the notice | Fixed, M1 Phase 4 |
-| Local version history lacks "Used by" scans | Medium | `api/routes/local_repositories.py`, `LocalReposTab.tsx` | FR3.20 and MK3.3 not met | Add scan numbers per version | Open, M1 Phase 3 |
+| Local version history lacks "Used by" scans | Medium | `api/routes/local_repositories.py`, `LocalReposTab.tsx` | FR3.20 and MK3.3 not met | Add scan numbers per version | Fixed, M1 Phase 6 |
 | Forgot-password timing differs for registered emails | Medium | `api/routes/auth.py` | Response time can hint that an account exists | Send through the worker once deployed | Open |
 | A scan or fix started in the moment between the deletion check and its commit isn't blocked | Low | `services/accounts.py` | That job fails when its rows vanish; no data of another user is touched | Take the account lock when starting scans and fixes too | Open |
 | Abandoned upload parts kept | Low | `api/routes/uploads.py` | Storage use | Expire parts older than a day | Open |
@@ -355,8 +359,8 @@ module, with test files). Summary:
 
 - **Commands:** `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` (needs a role that can create databases, for `tests/test_schema.py`);
   `cd frontend && npm run lint && npm run build && npm test`.
-- **Last results:** local run on branch `m1-phase5-github`: backend 301 passed, frontend 83
-  passed. Phase 4 run on `m1-phase4-profile`: backend 288 passed, frontend 74
+- **Last results:** local run on branch `m1-phase6-repositories`: backend 305 passed, frontend
+  90 passed. Phase 5 run: backend 301 passed, frontend 83 passed. Phase 4 run on `m1-phase4-profile`: backend 288 passed, frontend 74
   passed. Phase 3 local run: backend 269 passed, frontend 70 passed. CI on commit `0c5485d` (merged as `59853d2`): backend, frontend and Vercel
   preview checks passed. Earlier full local run: backend 244 passed, frontend 64 passed.
 - **Not run:** live GitHub and LLM tests, the real ML forward-pass test in CI (PyTorch not
@@ -369,7 +373,7 @@ module, with test files). Summary:
 | --- | --- | --- |
 | Railway worker | Owner: Railway token, network access to `backboard.railway.com` | Backlog |
 | Password-reset email check | Owner: try a reset on the live site | Backlog |
-| GitHub App registration | Owner: register the App on GitHub ([github-app.md](docs/deployment/github-app.md)) and add the five `GITHUB_APP_*` variables in Vercel (only `FRONTEND_URL` is set today) | Not started; blocks live checks of Phase 5 |
+| GitHub App registration | Owner | Done 29 Nov 2026: App `codeaudit-github-app` registered, all five `GITHUB_APP_*` set in Vercel production and redeployed. Live authorize test by the owner still pending |
 | Trained ML model | Labelled dataset and a training run | Not started |
 
 ## P. Module 1: Authentication and Profile Management
@@ -430,7 +434,7 @@ user, GitHub connection, local repositories and provider keys.
 | 2 | Done: database constraints and migration tests (P.5) | SDS 3.5.1–3.5.7, SEC-1 data ownership | `tests/test_schema.py` |
 | 3 | Done: authentication (P.6) | FR1.x, FR2.x, FR3.5 | `test_auth.py`, `App.test.tsx` |
 | 4 | Done: profile and account management (P.7) | FR3.1–FR3.4, FR3.6, FR3.7, E3.1–E3.10 | `test_profile.py`, `App.test.tsx` |
-| 4b | Add "Used by" scans to local version history (API field and MK3.3 column); cross-user tests for upload IDs, local repositories and provider keys | FR3.20, SEC-1 (Module 1 endpoints) | API and LocalReposTab tests |
+| 4b | Done in Phase 6: "Used by" scans. Still open: cross-user tests for upload IDs and provider keys. Was: Add "Used by" scans to local version history (API field and MK3.3 column); cross-user tests for upload IDs, local repositories and provider keys | FR3.20, SEC-1 (Module 1 endpoints) | API and LocalReposTab tests |
 | 5 | Done in code: GitHub App authorization (P.8) | FR3.7–FR3.12, E3.11–E3.18, SI-1.1, SI-1.4 | `test_github.py`, `GitHubTab.test.tsx` |
 | 5b | Live checks once available: reset email on production; GitHub App authorize, cancel, revoke, rejection | FR2.8, FR3.7–3.11 | Manual, recorded in the test report |
 
@@ -630,13 +634,50 @@ Phases 3 and 4 changed no architecture and added no dependencies. The FR3.6 row 
   page) to each GitHub operation; fine at the SRS limits, revisit if installations with
   thousands of repositories appear.
 
+### P.9 Phase 6 record: repository management (29 Nov 2026)
+
+- **Status:** complete in code and automated tests. Not checked by hand on the live site.
+- **Requirements:** FE-3: FR3.12 to FR3.16, E3.15 to E3.18, E3.24; also FR3.20 ("Used by"),
+  which shares the MK3.3 table. Mockups MK3.2 (GitHub repositories card) and MK3.3 (Local
+  repositories card).
+- **Screen decision:** the SRS and mockups place repository management in Profile and Settings,
+  as the GitHub tab (MK3.2) and the Local Repositories tab (MK3.3). The prompt's suggested
+  single page with tabs, cards, owner and description columns was not built: it would redesign
+  approved mockups and duplicate both tabs. Both tabs already share one presentation (search
+  box, table, Create Project action), and the source stays clear from the tab.
+- **Already correct and kept:** GitHub list straight from the installation (Phase 5 access
+  checks); manual Refresh with the error shown and the last list kept; search by name on both
+  lists, over the user's own data only; local list with current version, upload date, size,
+  Python file count and linked project; empty and no-match states; Create Project opens MK4.2
+  with the repository preselected (`/projects/new?source=github&repo=…`,
+  `?source=local&local=…`), and Module 2 re-checks ownership and GitHub access on submit.
+- **Fixed:**
+  - MK3.2: a repository already in one of the user's projects shows "In project" instead of
+    Create Project (new `project` field, matched by GitHub repository id, own projects only).
+    Rows show the repository name in monospace and visibility as a badge, as in the mockup.
+  - FR3.20 / MK3.3: version history shows "Used by" (for example "Scans #5–#6") from the
+    version each scan recorded (`scans.head_revision` = `vN`), replacing the Python files
+    column the mockup doesn't have. No schema change.
+- **Note:** creating a second project for a repository that is "In project" stays possible from
+  Projects → New Project; the mockup only hides the button on this list, and the SRS sets no
+  one-project limit for GitHub repositories.
+- **Tests added:** backend 4 (scans per version across a new version, "In project" marking,
+  another user's project not shown and their repositories not listed, handoff refuses another
+  user's local repository). Frontend 7 (In project; local list details and linked project;
+  Create Project only for unlinked, with preselect URL; Used by; search and no match; empty
+  state; `usedBy` formatting). Existing tests updated for the new fields and the name column.
+- **Results:** backend `ruff` clean, `pytest` 305 passed (301 + 4); frontend `oxlint`, `tsc -b`,
+  `vite build` clean, `vitest` 90 passed (83 + 7).
+- **Files:** see the registry. No new dependencies, tables or migrations; no upload, scan or
+  analyser changes.
+- **Known issues:** none new.
+
 ## O. Next tasks
 
-0. Owner: register the GitHub App and set `GITHUB_APP_*` in Vercel; then run the live Phase 5
-   checks (authorize, cancel, manage access and refresh, revoke, uninstall on GitHub).
-
-1. Module 1 Phase 4b: "Used by" scans in local version history (FR3.20) and cross-user tests for
-   Module 1 endpoints (SEC-1).
+0. Owner: run the live Phase 5 and 6 checks on production (authorize, cancel, repository list
+   with "In project", refresh after changing access on GitHub, revoke).
+1. Module 1: cross-user tests for upload IDs and provider keys (SEC-1); FE-4 ZIP upload and
+   FE-5 LLM credentials phases when prompted.
 2. Cross-account tests for the remaining endpoints (SEC-1).
 3. Seeded 2,000-finding benchmark for filter, sort and export (PER-2, PER-6).
 4. UI-6 notifications and Esc on the remaining dialogs (UI-7).

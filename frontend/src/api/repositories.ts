@@ -23,6 +23,8 @@ export type GitHubRepo = {
   private: boolean
   default_branch: string
   updated_at: string | null
+  /** Name of the user's project for this repository, if any (MK3.2 "In project"). */
+  project: string | null
 }
 
 export type RepoVersion = {
@@ -31,6 +33,8 @@ export type RepoVersion = {
   extracted_size_bytes: number
   python_file_count: number
   uploaded_at: string
+  /** FR3.20: scans that used this version. */
+  scan_numbers: number[]
 }
 
 export type LocalRepo = {

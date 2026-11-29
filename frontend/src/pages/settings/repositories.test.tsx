@@ -45,10 +45,10 @@ const repo: LocalRepo = {
   latest_version: 2,
   created_at: '2026-10-01T10:00:00Z',
   linked_project: null,
-  current: { version_number: 2, archive_size_bytes: 2_000_000, extracted_size_bytes: 5_000_000, python_file_count: 40, uploaded_at: '2026-10-18T10:00:00Z' },
+  current: { version_number: 2, archive_size_bytes: 2_000_000, extracted_size_bytes: 5_000_000, python_file_count: 40, uploaded_at: '2026-10-18T10:00:00Z', scan_numbers: [] },
   versions: [
-    { version_number: 2, archive_size_bytes: 2_000_000, extracted_size_bytes: 5_000_000, python_file_count: 40, uploaded_at: '2026-10-18T10:00:00Z' },
-    { version_number: 1, archive_size_bytes: 1_000_000, extracted_size_bytes: 3_000_000, python_file_count: 30, uploaded_at: '2026-10-01T10:00:00Z' },
+    { version_number: 2, archive_size_bytes: 2_000_000, extracted_size_bytes: 5_000_000, python_file_count: 40, uploaded_at: '2026-10-18T10:00:00Z', scan_numbers: [] },
+    { version_number: 1, archive_size_bytes: 1_000_000, extracted_size_bytes: 3_000_000, python_file_count: 30, uploaded_at: '2026-10-01T10:00:00Z', scan_numbers: [] },
   ],
 }
 
@@ -69,15 +69,15 @@ describe('GitHub tab', () => {
     vi.mocked(githubApi.repositories).mockResolvedValue({
       last_refreshed_at: new Date().toISOString(),
       repositories: [
-        { id: 1, full_name: 'acme-labs/payments-service', name: 'payments-service', private: true, default_branch: 'main', updated_at: null },
-        { id: 2, full_name: 'acme-labs/shared-utils', name: 'shared-utils', private: false, default_branch: 'main', updated_at: null },
+        { id: 1, full_name: 'acme-labs/payments-service', name: 'payments-service', private: true, default_branch: 'main', updated_at: null, project: null },
+        { id: 2, full_name: 'acme-labs/shared-utils', name: 'shared-utils', private: false, default_branch: 'main', updated_at: null, project: null },
       ],
     })
     renderTab(<GitHubTab />)
-    expect(await screen.findByText('acme-labs/payments-service')).toBeInTheDocument()
+    expect(await screen.findByText('payments-service')).toBeInTheDocument()
     const user = userEvent.setup()
     await user.type(screen.getByLabelText('Search repositories'), 'shared')
-    expect(screen.queryByText('acme-labs/payments-service')).not.toBeInTheDocument()
+    expect(screen.queryByText('payments-service')).not.toBeInTheDocument()
     await user.clear(screen.getByLabelText('Search repositories'))
     await user.type(screen.getByLabelText('Search repositories'), 'zzz')
     expect(screen.getByText('No repositories found')).toBeInTheDocument()

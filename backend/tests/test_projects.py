@@ -9,6 +9,7 @@ from tests.conftest import login, register
 from tests.test_github import FakeGitHub, connect
 from tests.test_github import gh as gh  # noqa: F401  (fixture)
 from tests.test_local_repositories import zip_bytes
+from tests.test_scans import analysers, inline  # noqa: F401  (fixtures)
 
 
 def make_local_repo(client, name="legacy-billing") -> int:
@@ -348,3 +349,82 @@ def test_rule_catalogue(user_client):
     counts = {a["id"]: len(a["rules"]) for a in body["analysers"]}
     assert counts == {"STATIC": 24, "ML": 6, "ARCHITECTURE": 3, "SE_STANDARDS": 12}
     assert sum(counts.values()) == len(RULES)
+
+
+# ------------------------------------------------------------------ Phase 6: repository management
+
+
+def _versions(client):
+    return client.get("/api/local-repositories").json()[0]["versions"]
+
+
+def test_version_history_lists_the_scans_that_used_each_version(user_client, inline):
+    from tests.test_scans import new_version, scan, upload_project
+
+    project_id, repo_id = upload_project(user_client, {"app/a.py": b"x = 1\n"})
+    assert _versions(user_client)[0]["scan_numbers"] == []
+    scan(user_client, project_id)
+    scan(user_client, project_id)
+    new_version(user_client, repo_id, {"app/a.py": b"x = 2\n"})
+    scan(user_client, project_id)
+    by_version = {v["version_number"]: v["scan_numbers"] for v in _versions(user_client)}
+    assert by_version == {2: [3], 1: [1, 2]}
+
+
+def test_github_list_marks_repositories_already_in_a_project(user_client, gh_tree):
+    connect(user_client)
+    user_client.post(
+        "/api/projects",
+        json={
+            "name": "payments",
+            "source_type": "GITHUB",
+            "github_repo_full_name": "acme-labs/payments-service",
+            "branch": "main",
+        },
+    )
+    repos = user_client.get("/api/github/repositories").json()["repositories"]
+    assert {r["full_name"]: r["project"] for r in repos} == {
+        "acme-labs/payments-service": "payments",
+        "acme-labs/shared-utils": None,
+    }
+
+
+def test_another_users_project_is_not_shown_as_mine(user_client, gh_tree):
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    connect(user_client)
+    client = TestClient(create_app())
+    register(client, email="omar@example.com")
+    login(client, email="omar@example.com")
+    connect(client)  # Omar's GitHub user can reach the same installation
+    client.post(
+        "/api/projects",
+        json={
+            "name": "omars-project",
+            "source_type": "GITHUB",
+            "github_repo_full_name": "acme-labs/payments-service",
+            "branch": "main",
+        },
+    )
+    repos = user_client.get("/api/github/repositories").json()["repositories"]
+    assert all(r["project"] is None for r in repos)
+    assert user_client.get("/api/local-repositories").json() == []
+
+
+def test_create_project_handoff_revalidates_the_local_repository(user_client):
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    client = TestClient(create_app())
+    register(client, email="omar@example.com")
+    login(client, email="omar@example.com")
+    other_repo = make_local_repo(client, "omars-repo")
+    response = user_client.post(
+        "/api/projects",
+        json={"name": "p", "source_type": "LOCAL", "local_repository_id": other_repo},
+    )
+    assert response.status_code in (404, 422)
+    assert client.get("/api/local-repositories").json()[0]["linked_project"] is None

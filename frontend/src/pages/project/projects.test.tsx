@@ -88,7 +88,7 @@ describe('projects', () => {
   it('creates a local project', async () => {
     vi.mocked(githubApi.connection).mockResolvedValue({ configured: true, connected: false, status: null, account_login: null, account_type: null, repository_count: null, connected_at: null, last_refreshed_at: null, manage_url: null, permissions: [] })
     vi.mocked(localReposApi.list).mockResolvedValue([
-      { id: 3, name: 'legacy-billing', latest_version: 1, created_at: '', linked_project: null, current: { version_number: 1, archive_size_bytes: 1000, extracted_size_bytes: 1000, python_file_count: 2, uploaded_at: '' }, versions: [] },
+      { id: 3, name: 'legacy-billing', latest_version: 1, created_at: '', linked_project: null, current: { version_number: 1, archive_size_bytes: 1000, extracted_size_bytes: 1000, python_file_count: 2, uploaded_at: '', scan_numbers: [] }, versions: [] },
     ])
     vi.mocked(projectsApi.create).mockResolvedValue(project)
     render(<MemoryRouter initialEntries={['/projects/new?source=local&local=3']}><Routes><Route path="/projects/new" element={<ProjectFormPage />} /><Route path="/projects/:id" element={<p>opened</p>} /></Routes></MemoryRouter>)

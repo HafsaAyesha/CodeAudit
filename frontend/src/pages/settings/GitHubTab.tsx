@@ -185,16 +185,26 @@ export default function GitHubTab() {
                 <tbody>
                   {filtered.map((r) => (
                     <tr key={r.id}>
-                      <td className="b">{r.full_name}</td>
-                      <td>{r.private ? 'Private' : 'Public'}</td>
+                      <td className="mono" title={r.full_name}>
+                        {r.name}
+                      </td>
+                      <td>
+                        <span className="badge nb s-open">{r.private ? 'Private' : 'Public'}</span>
+                      </td>
                       <td>
                         <span className="badge nb br">{r.default_branch}</span>
                       </td>
                       <td className="muted">{r.updated_at ? timeAgo(r.updated_at) : '—'}</td>
-                      <td>
-                        <Link className="btn sm" to={`/projects/new?source=github&repo=${encodeURIComponent(r.full_name)}`}>
-                          Create Project
-                        </Link>
+                      <td style={{ textAlign: 'right' }}>
+                        {r.project ? (
+                          <span className="muted small" title={r.project}>
+                            In project
+                          </span>
+                        ) : (
+                          <Link className="btn sm" to={`/projects/new?source=github&repo=${encodeURIComponent(r.full_name)}`}>
+                            Create Project
+                          </Link>
+                        )}
                       </td>
                     </tr>
                   ))}
