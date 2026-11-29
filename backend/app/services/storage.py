@@ -9,7 +9,7 @@ import shutil
 from pathlib import Path
 from typing import Protocol
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -20,6 +20,8 @@ class FileStore(Protocol):
     def put(self, key: str, source: Path) -> None: ...
     def get_to(self, key: str, dest: Path) -> None: ...
     def delete_prefix(self, prefix: str) -> None: ...
+    def keys(self, prefix: str) -> list[str]: ...
+    def total_size(self, prefix: str) -> int: ...
 
 
 def _check_key(key: str) -> str:
@@ -50,6 +52,21 @@ class LocalFileStore:
         elif target.exists():
             target.unlink()
 
+    def keys(self, prefix: str) -> list[str]:
+        base = self._path(prefix.rstrip("/"))
+        if base.is_file() and not prefix.endswith("/"):
+            return [prefix]
+        if not base.is_dir():
+            return []
+        return sorted(
+            f"{prefix.rstrip('/')}/{p.relative_to(base).as_posix()}"
+            for p in base.rglob("*")
+            if p.is_file()
+        )
+
+    def total_size(self, prefix: str) -> int:
+        return sum(self._path(k).stat().st_size for k in self.keys(prefix))
+
 
 class DatabaseFileStore:
     def __init__(self, db: Session) -> None:
@@ -74,6 +91,26 @@ class DatabaseFileStore:
         _check_key(prefix.rstrip("/"))
         self.db.execute(delete(StoredFile).where(StoredFile.key.startswith(prefix)))
 
+    def keys(self, prefix: str) -> list[str]:
+        _check_key(prefix.rstrip("/"))
+        return list(
+            self.db.scalars(
+                select(StoredFile.key)
+                .where(StoredFile.key.startswith(prefix))
+                .order_by(StoredFile.key)
+            )
+        )
+
+    def total_size(self, prefix: str) -> int:
+        _check_key(prefix.rstrip("/"))
+        return int(
+            self.db.scalar(
+                select(func.coalesce(func.sum(StoredFile.size_bytes), 0)).where(
+                    StoredFile.key.startswith(prefix)
+                )
+            )
+        )
+
 
 def get_store(db: Session) -> FileStore:
     settings = get_settings()
@@ -88,3 +125,11 @@ def local_repo_prefix(user_id: int, repo_id: int) -> str:
 
 def user_prefix(user_id: int) -> str:
     return f"local/{user_id}/"
+
+
+def upload_prefix(user_id: int, upload_id: str) -> str:
+    return f"uploads/{user_id}/{upload_id}/"
+
+
+def user_uploads_prefix(user_id: int) -> str:
+    return f"uploads/{user_id}/"

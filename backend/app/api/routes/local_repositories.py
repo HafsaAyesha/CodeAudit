@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import current_user
+from app.api.routes.uploads import assemble
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.errors import ApiError
@@ -20,7 +21,7 @@ from app.services.repositories import (
     cancel_unfinished_fix_work,
     linked_project_name,
 )
-from app.services.storage import get_store, local_repo_prefix
+from app.services.storage import get_store, local_repo_prefix, upload_prefix
 
 router = APIRouter(prefix="/local-repositories", tags=["local repositories"])
 
@@ -99,15 +100,42 @@ def _receive(upload: UploadFile, workdir: Path) -> Path:
     return dest
 
 
-def _store_version(db: Session, repo: LocalRepository, upload: UploadFile, number: int) -> None:
+def _receive_parts(db: Session, user_id: int, upload_id: str, workdir: Path) -> Path:
+    try:
+        return assemble(
+            db, user_id, upload_id, workdir / "upload.zip", get_settings().upload_max_bytes
+        )
+    except ValueError as exc:
+        raise ArchiveRejected("This archive is larger than 50 MB.") from exc
+    except LookupError as exc:
+        raise ApiError(422, "validation_error", "The upload is incomplete. Try again.") from exc
+
+
+def _store_version(
+    db: Session,
+    repo: LocalRepository,
+    upload: UploadFile | None,
+    number: int,
+    upload_id: str | None = None,
+) -> None:
+    if upload is None and not upload_id:
+        raise ApiError(
+            422, "validation_error", "Please correct the highlighted fields.",
+            fields={"file": "Choose a .zip file."},
+        )  # fmt: skip
     with tempfile.TemporaryDirectory(prefix="codeaudit-upload-") as tmp:
         try:
-            path = _receive(upload, Path(tmp))
+            if upload is not None:
+                path = _receive(upload, Path(tmp))
+            else:
+                path = _receive_parts(db, repo.user_id, upload_id, Path(tmp))
             info = inspect_archive(path)
         except ArchiveRejected as exc:
             raise ApiError(422, "archive_rejected", str(exc)) from exc
         key = f"{local_repo_prefix(repo.user_id, repo.id)}archive.zip"
         get_store(db).put(key, path)  # only the latest archive is kept (FR3.20)
+        if upload_id:
+            get_store(db).delete_prefix(upload_prefix(repo.user_id, upload_id))
     repo.archive_path = key
     repo.latest_version = number
     db.add(
@@ -135,7 +163,8 @@ def list_repositories(user: User = Depends(current_user), db: Session = Depends(
 @router.post("", status_code=201, response_model=LocalRepositoryOut)
 def upload_repository(
     name: str = Form(...),
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(None),
+    upload_id: str | None = Form(None),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
@@ -156,7 +185,7 @@ def upload_repository(
     db.add(repo)
     db.flush()
     try:
-        _store_version(db, repo, file, 1)
+        _store_version(db, repo, file, 1, upload_id)
     except ApiError:
         db.rollback()
         raise
@@ -167,13 +196,14 @@ def upload_repository(
 @router.post("/{repo_id}/versions", status_code=201, response_model=LocalRepositoryOut)
 def upload_version(
     repo_id: int,
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(None),
+    upload_id: str | None = Form(None),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
     """E3.23: add the next version and cancel unfinished fix work for the previous one."""
     repo = _owned(db, user, repo_id)
-    _store_version(db, repo, file, repo.latest_version + 1)
+    _store_version(db, repo, file, repo.latest_version + 1, upload_id)
     cancel_unfinished_fix_work(db, repo)
     db.commit()
     db.expire(repo)

@@ -18,6 +18,7 @@ from app.api.routes import (
     me,
     projects,
     scans,
+    uploads,
 )
 from app.core.config import get_settings
 
@@ -87,6 +88,7 @@ def create_app() -> FastAPI:
         scans.router,
         findings.router,
         ai.router,
+        uploads.router,
     ):
         app.include_router(router, prefix="/api")
     return app
