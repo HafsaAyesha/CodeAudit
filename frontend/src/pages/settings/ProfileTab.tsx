@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type KeyboardEvent } from 'react'
 import { meApi, type FindingStatus, type Severity, type Theme } from '../../api/auth'
 import { useAuth } from '../../auth/auth'
 import { Alert } from '../../components/Alert'
@@ -10,6 +10,7 @@ import { useTheme } from '../../theme/theme'
 
 const SEVERITIES: Severity[] = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
 const STATUSES: FindingStatus[] = ['OPEN', 'IGNORED', 'FIXED']
+const THEMES: Theme[] = ['LIGHT', 'DARK', 'SYSTEM']
 const title = (s: string) => s.charAt(0) + s.slice(1).toLowerCase()
 
 function ProfileCard() {
@@ -40,12 +41,14 @@ function ProfileCard() {
     <form className="card" onSubmit={onSubmit} noValidate>
       <h3>Profile</h3>
       <div className="row" style={{ marginBottom: 16 }}>
-        <div className="av lg">{initials(user!.full_name)}</div>
+        <div className="av md">{initials(user!.full_name)}</div>
       </div>
       {error && <Alert kind="error">{error}</Alert>}
       {saved && <Alert kind="success">Profile updated.</Alert>}
-      <Field label="Full Name" value={form.full_name} maxLength={100} onChange={(e) => setForm({ ...form, full_name: e.target.value })} error={fields.full_name} />
-      <Field label="Email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} error={fields.email} />
+      <div className="grid2">
+        <Field label="Full Name" value={form.full_name} maxLength={100} onChange={(e) => setForm({ ...form, full_name: e.target.value })} error={fields.full_name} />
+        <Field label="Email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} error={fields.email} />
+      </div>
       {emailChanged && (
         <Field label="Current Password" type="password" value={form.current_password} onChange={(e) => setForm({ ...form, current_password: e.target.value })} error={fields.current_password} help="Required to change your email" autoComplete="current-password" />
       )}
@@ -82,8 +85,13 @@ function PasswordCard() {
       {error && <Alert kind="error">{error}</Alert>}
       {saved && <Alert kind="success">Password changed.</Alert>}
       <Field label="Current Password" type="password" value={form.current_password} onChange={(e) => setForm({ ...form, current_password: e.target.value })} error={fields.current_password} autoComplete="current-password" />
-      <Field label="New Password" type="password" placeholder="Enter a new password" value={form.new_password} onChange={(e) => setForm({ ...form, new_password: e.target.value })} error={fields.new_password} autoComplete="new-password" />
-      <Field label="Confirm New Password" type="password" placeholder="Repeat the new password" value={form.confirm_password} onChange={(e) => setForm({ ...form, confirm_password: e.target.value })} error={fields.confirm_password} help="At least 8 characters, with letters and numbers; must differ from your current password" autoComplete="new-password" />
+      <div className="grid2">
+        <Field label="New Password" type="password" placeholder="Enter a new password" value={form.new_password} onChange={(e) => setForm({ ...form, new_password: e.target.value })} error={fields.new_password} autoComplete="new-password" />
+        <Field label="Confirm New Password" type="password" placeholder="Repeat the new password" value={form.confirm_password} onChange={(e) => setForm({ ...form, confirm_password: e.target.value })} error={fields.confirm_password} autoComplete="new-password" />
+      </div>
+      <div className="help" style={{ margin: '-8px 0 14px' }}>
+        At least 8 characters, with letters and numbers; must differ from your current password
+      </div>
       <button className="btn p" type="submit" disabled={busy}>
         Change Password
       </button>
@@ -114,43 +122,51 @@ function SettingsCard() {
     }
   }
 
+  // Arrow keys move between the theme options, as in any radio group.
+  const onThemeKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
+    if (!step) return
+    e.preventDefault()
+    const next = THEMES[(THEMES.indexOf(theme) + step + THEMES.length) % THEMES.length]
+    setLocalTheme(next)
+    const buttons = e.currentTarget.querySelectorAll('button')
+    buttons[THEMES.indexOf(next)].focus()
+  }
+
   return (
     <form className="card" onSubmit={onSubmit}>
       <h3>Application settings</h3>
       {error && <Alert kind="error">{error}</Alert>}
       {saved && <Alert kind="success">Settings saved.</Alert>}
-      <fieldset className="field">
-        <legend className="l">Theme</legend>
-        <div className="row">
-          {(['LIGHT', 'DARK', 'SYSTEM'] as Theme[]).map((t) => (
-            <label key={t} className="row choice">
-              <input type="radio" name="theme" checked={theme === t} onChange={() => setLocalTheme(t)} />
-              {title(t)}
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      <fieldset className="field">
-        <legend className="l">Default findings filters</legend>
-        <div className="row wrap">
-          <span className="muted small">Severity</span>
-          {SEVERITIES.map((s) => (
-            <label key={s} className="row choice">
-              <input type="checkbox" checked={filters.severity.includes(s)} onChange={() => setFilters({ ...filters, severity: toggle(filters.severity, s) })} />
-              {title(s)}
-            </label>
-          ))}
-        </div>
-        <div className="row wrap" style={{ marginTop: 8 }}>
-          <span className="muted small">Status</span>
-          {STATUSES.map((s) => (
-            <label key={s} className="row choice">
-              <input type="checkbox" checked={filters.status.includes(s)} onChange={() => setFilters({ ...filters, status: toggle(filters.status, s) })} />
-              {title(s)}
-            </label>
-          ))}
-        </div>
-      </fieldset>
+      <div className="l" id="theme-label">Theme</div>
+      <div className="seg" role="radiogroup" aria-labelledby="theme-label" onKeyDown={onThemeKey}>
+        {THEMES.map((t) => (
+          <button key={t} type="button" role="radio" aria-checked={theme === t} tabIndex={theme === t ? 0 : -1} className={theme === t ? 'on' : ''} onClick={() => setLocalTheme(t)}>
+            {title(t)}
+          </button>
+        ))}
+      </div>
+      <div className="l">Default findings filters</div>
+      <div className="small muted" style={{ marginBottom: 6 }} id="sev-label">
+        Severity
+      </div>
+      <div className="row wrap" style={{ gap: 8, marginBottom: 10 }} role="group" aria-labelledby="sev-label">
+        {SEVERITIES.map((s) => (
+          <button key={s} type="button" className={`toggle-chip${filters.severity.includes(s) ? ' on' : ''}`} aria-pressed={filters.severity.includes(s)} onClick={() => setFilters({ ...filters, severity: toggle(filters.severity, s) })}>
+            {title(s)}
+          </button>
+        ))}
+      </div>
+      <div className="small muted" style={{ marginBottom: 6 }} id="status-label">
+        Status
+      </div>
+      <div className="row wrap" style={{ gap: 8, marginBottom: 14 }} role="group" aria-labelledby="status-label">
+        {STATUSES.map((s) => (
+          <button key={s} type="button" className={`toggle-chip${filters.status.includes(s) ? ' on' : ''}`} aria-pressed={filters.status.includes(s)} onClick={() => setFilters({ ...filters, status: toggle(filters.status, s) })}>
+            {title(s)}
+          </button>
+        ))}
+      </div>
       <p className="help" style={{ marginBottom: 14 }}>
         LLM API keys are managed on the AI Providers tab.
       </p>

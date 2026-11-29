@@ -52,7 +52,13 @@ export default function LoginPage() {
   }
 
   return (
-    <AuthLayout>
+    <AuthLayout
+      footer={
+        <>
+          New to CodeAudit? <Link to="/register">Create an account</Link>
+        </>
+      }
+    >
       <h1 className="auth-title">Log in to CodeAudit</h1>
       {state?.notice && !error && !lockedUntil && <Alert kind="info">{state.notice}</Alert>}
       {error && <Alert kind="error">{error}</Alert>}
@@ -75,9 +81,6 @@ export default function LoginPage() {
           {busy ? 'Logging in…' : 'Log In'}
         </button>
       </form>
-      <p className="center auth-foot">
-        New to CodeAudit? <Link to="/register">Create an account</Link>
-      </p>
     </AuthLayout>
   )
 }

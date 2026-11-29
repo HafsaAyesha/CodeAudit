@@ -155,3 +155,33 @@ def test_truncated_archive_is_rejected(tmp_path):
     archive.write_bytes(archive.read_bytes()[:-40])
     with pytest.raises(ArchiveRejected):
         inspect_archive(archive)
+
+
+# ------------------------------------------------------------------ Phase 10 acceptance cases
+
+
+def test_rejects_an_empty_archive(tmp_path):
+    archive = make_zip(tmp_path / "a.zip", {})
+    with pytest.raises(ArchiveRejected, match="no Python files"):
+        inspect_archive(archive)
+
+
+def test_accepts_python_files_that_do_not_parse(tmp_path):
+    """Archive rules only; a file with a syntax error is reported later by the analysers."""
+    files = {"app/good.py": b"x = 1\n", "app/broken.py": b"def broken(:\n", "notes.txt": b"hi"}
+    info = inspect_archive(make_zip(tmp_path / "a.zip", files))
+    assert info.python_file_count == 2
+
+
+def test_accepts_exactly_500_python_files(tmp_path):
+    files = {f"m{i}.py": b"" for i in range(500)}
+    assert inspect_archive(make_zip(tmp_path / "a.zip", files)).python_file_count == 500
+
+
+def test_only_directories_is_rejected(tmp_path):
+    path = tmp_path / "a.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("pkg/", b"")
+        zf.writestr("pkg/sub/", b"")
+    with pytest.raises(ArchiveRejected, match="no Python files"):
+        inspect_archive(path)

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { errorDetail } from '../../api/client'
 import { providersApi, type Provider, type ProviderName, type ProvidersOverview } from '../../api/ai'
 import { Alert } from '../../components/Alert'
@@ -7,6 +7,18 @@ import { ConfirmButton } from '../../components/ConfirmButton'
 // E3.30: temporary failures (provider unreachable, timeout, rate limit) offer Retry. A rejected
 // key, a used-up quota or an unavailable model needs a different key, so they don't.
 const RETRY_CODES = ['provider_unreachable', 'provider_timeout', 'rate_limited', 'network']
+
+// Card icons from MK3.4.
+const ICONS: Record<ProviderName, ReactNode> = {
+  GEMINI: <path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" />,
+  OPENAI: <path d="M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10" />,
+  ANTHROPIC: (
+    <>
+      <circle cx="8" cy="15" r="4" />
+      <path d="M11 12l9-9M17 6l3 3" />
+    </>
+  ),
+}
 
 const STATUS: Record<Provider['status'], [string, string]> = {
   VERIFIED: ['Verified', 's-ok'],
@@ -58,6 +70,9 @@ function ProviderCard({ p, onChange }: { p: Provider; onChange: (o: ProvidersOve
   return (
     <form className="card col" style={{ gap: 12 }} onSubmit={save} aria-label={p.label}>
       <div className="row">
+        <svg className="card-ico" viewBox="0 0 24 24" aria-hidden="true">
+          {ICONS[p.provider]}
+        </svg>
         <h3 style={{ margin: 0 }}>{p.label}</h3>
         <span style={{ flex: 1 }} />
         <span className={`badge nb ${cls}`}>{label}</span>

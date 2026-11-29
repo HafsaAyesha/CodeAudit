@@ -26,7 +26,13 @@ export default function RegisterPage() {
   }
 
   return (
-    <AuthLayout>
+    <AuthLayout
+      footer={
+        <>
+          Already have an account? <Link to="/login">Log in</Link>
+        </>
+      }
+    >
       <h1 className="auth-title">Create your CodeAudit account</h1>
       {error && <Alert kind="error">{error}</Alert>}
       <form onSubmit={onSubmit} noValidate>
@@ -39,9 +45,6 @@ export default function RegisterPage() {
         </button>
       </form>
       <p className="help center">You can connect GitHub later. It isn't needed to sign up.</p>
-      <p className="center auth-foot">
-        Already have an account? <Link to="/login">Log in</Link>
-      </p>
     </AuthLayout>
   )
 }
