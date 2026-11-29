@@ -33,5 +33,6 @@ export const meApi = {
     api.post('/me/password', body),
   updateSettings: (body: { theme: Theme; default_findings_filters: FindingsFilters }) =>
     api.put<User>('/me/settings', body).then((r) => r.data),
+  runningJobs: () => api.get<{ running: boolean }>('/me/running-jobs').then((r) => r.data),
   deleteAccount: (password: string) => api.post('/me/delete', { password }),
 }

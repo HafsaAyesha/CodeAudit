@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, Depends, Response
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import AuthContext, current_user, get_auth
@@ -52,7 +53,16 @@ def update_profile(
             )
     user.full_name = body.full_name
     user.email = body.email
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:  # another account took the email meanwhile
+        db.rollback()
+        raise ApiError(
+            409,
+            "email_taken",
+            "Email already registered.",
+            fields={"email": "Email already registered."},
+        ) from exc
     return user
 
 
@@ -92,6 +102,15 @@ def update_settings(
     return user
 
 
+WORK_RUNNING = "Wait for running jobs to finish before deleting your account."
+
+
+@router.get("/running-jobs")
+def running_jobs(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    """E3.8: lets Delete Account say at once that deletion has to wait."""
+    return {"running": account_has_running_work(db, user)}
+
+
 @router.post("/delete", status_code=204)
 def delete_me(
     body: DeleteAccountIn,
@@ -99,19 +118,15 @@ def delete_me(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> None:
-    """FR3.6: permanent deletion after password confirmation."""
+    """FR3.6: permanent deletion after password confirmation (E3.8 to E3.10)."""
+    if account_has_running_work(db, user):
+        raise ApiError(409, "work_running", WORK_RUNNING)
     if not verify_password(user.password_hash, body.password):
         raise ApiError(
             400,
             "wrong_password",
             "Password is incorrect.",
             fields={"password": "Password is incorrect."},
-        )
-    if account_has_running_work(db, user):
-        raise ApiError(
-            409,
-            "work_running",
-            "Wait for running jobs to finish before deleting your account.",
         )
     delete_account(db, user)
     clear_session_cookie(response)

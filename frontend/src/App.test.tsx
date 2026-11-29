@@ -18,7 +18,7 @@ vi.mock('./api/auth', () => ({
     checkResetToken: vi.fn(),
     resetPassword: vi.fn(),
   },
-  meApi: { get: vi.fn() },
+  meApi: { get: vi.fn(), changePassword: vi.fn(), runningJobs: vi.fn(), deleteAccount: vi.fn() },
 }))
 
 const sara: User = {
@@ -135,6 +135,7 @@ describe('authentication', () => {
     await screen.findByRole('heading', { name: 'Profile' })
     window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT, { detail: { expired: true } }))
     expect(await screen.findByRole('heading', { name: 'Log in to CodeAudit' })).toBeInTheDocument()
+    expect(screen.getByText('Your session has expired.')).toBeInTheDocument()
   })
 
   it('shows the profile tab for a signed-in user', async () => {
@@ -232,5 +233,65 @@ describe('authentication, Phase 3 additions', () => {
     await user.click(screen.getByRole('button', { name: 'Log Out' }))
     expect(await screen.findByRole('heading', { name: 'Log in to CodeAudit' })).toBeInTheDocument()
     expect(authApi.logout).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('profile and account, Phase 4', () => {
+  it('changes the password and clears the form (FR3.3)', async () => {
+    vi.mocked(meApi.get).mockResolvedValue(sara)
+    vi.mocked(meApi.changePassword).mockResolvedValue({} as never)
+    renderAt('/settings')
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Current Password'), 'oldpass123')
+    await user.type(screen.getByLabelText('New Password'), 'newpass456')
+    await user.type(screen.getByLabelText('Confirm New Password'), 'newpass456')
+    await user.click(screen.getByRole('button', { name: 'Change Password' }))
+    expect(await screen.findByText('Password changed.')).toBeInTheDocument()
+    expect(meApi.changePassword).toHaveBeenCalledWith({
+      current_password: 'oldpass123',
+      new_password: 'newpass456',
+      confirm_password: 'newpass456',
+    })
+    expect(screen.getByLabelText('Current Password')).toHaveValue('')
+  })
+
+  it('shows the wrong current password error (E3.4)', async () => {
+    vi.mocked(meApi.get).mockResolvedValue(sara)
+    vi.mocked(meApi.changePassword).mockRejectedValue(
+      apiError(400, { code: 'wrong_password', message: 'Current password is incorrect.' }),
+    )
+    renderAt('/settings')
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Current Password'), 'wrongpass1')
+    await user.type(screen.getByLabelText('New Password'), 'newpass456')
+    await user.type(screen.getByLabelText('Confirm New Password'), 'newpass456')
+    await user.click(screen.getByRole('button', { name: 'Change Password' }))
+    expect(await screen.findByText('Current password is incorrect.')).toBeInTheDocument()
+  })
+
+  it('blocks Delete Account while a job is running (E3.8)', async () => {
+    vi.mocked(meApi.get).mockResolvedValue(sara)
+    vi.mocked(meApi.runningJobs).mockResolvedValue({ running: true })
+    renderAt('/settings')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Delete Account' }))
+    expect(await screen.findByText('Wait for running jobs to finish before deleting your account.')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
+  })
+
+  it('deletes the account after password and DELETE confirmation (FR3.6)', async () => {
+    vi.mocked(meApi.get).mockResolvedValue(sara)
+    vi.mocked(meApi.runningJobs).mockResolvedValue({ running: false })
+    vi.mocked(meApi.deleteAccount).mockResolvedValue({} as never)
+    renderAt('/settings')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Delete Account' }))
+    const confirm = await screen.findByRole('button', { name: 'Permanently Delete Account' })
+    await user.type(screen.getByLabelText('Password'), 'oldpass123')
+    expect(confirm).toBeDisabled()
+    await user.type(screen.getByLabelText('Type "DELETE" to confirm'), 'DELETE')
+    await user.click(confirm)
+    expect(await screen.findByText('Your account has been deleted.')).toBeInTheDocument()
+    expect(meApi.deleteAccount).toHaveBeenCalledWith('oldpass123')
   })
 })
