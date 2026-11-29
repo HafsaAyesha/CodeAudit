@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Response
+from fastapi import APIRouter, Depends, Response
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -128,9 +128,7 @@ def logout(
 
 
 @router.post("/forgot-password", status_code=202)
-def forgot_password(
-    body: ForgotPasswordIn, background: BackgroundTasks, db: Session = Depends(get_db)
-) -> dict[str, str]:
+def forgot_password(body: ForgotPasswordIn, db: Session = Depends(get_db)) -> dict[str, str]:
     """FR2.8: same response whether or not the email is registered."""
     settings = get_settings()
     message = (
@@ -160,8 +158,9 @@ def forgot_password(
     )
     db.commit()
     link = f"{settings.frontend_url.rstrip('/')}/reset-password?token={token}"
-    background.add_task(
-        send_email,
+    # Sent before responding: on serverless hosts (Vercel) work scheduled after the response
+    # can be frozen with the instance, so a background task may never send the email.
+    send_email(
         user.email,
         "Reset your CodeAudit password",
         f"Hi {user.full_name},\n\n"
