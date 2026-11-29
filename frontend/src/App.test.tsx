@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { authApi, meApi, type User } from './api/auth'
+import { SESSION_EXPIRED_EVENT } from './api/client'
 import { AuthProvider } from './auth/AuthProvider'
 import { ThemeProvider } from './theme/ThemeContext'
 
@@ -106,6 +107,34 @@ describe('authentication', () => {
     renderAt('/reset-password?token=abc')
     expect(await screen.findByText('This reset link has expired.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Request a new reset link' })).toBeInTheDocument()
+  })
+
+  it('keeps a signed-out visitor on the reset link instead of sending them to Log In', async () => {
+    // As the real client does: the start-up /me call gets a 401 and announces it.
+    vi.mocked(meApi.get).mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 0)) // the response arrives after mounting
+      window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT, { detail: { expired: false } }))
+      throw apiError(401, { code: 'not_authenticated', message: '' })
+    })
+    vi.mocked(authApi.checkResetToken).mockResolvedValue({} as never)
+    vi.mocked(authApi.resetPassword).mockResolvedValue({ message: 'Password reset. Please log in.' })
+    renderAt('/reset-password?token=abc')
+    expect(await screen.findByLabelText('New Password')).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('New Password'), 'new-pass-123')
+    await userEvent.type(screen.getByLabelText('Confirm New Password'), 'new-pass-123')
+    await userEvent.click(screen.getByRole('button', { name: 'Set New Password' }))
+    expect(authApi.resetPassword).toHaveBeenCalledWith({
+      token: 'abc', password: 'new-pass-123', confirm_password: 'new-pass-123',
+    })
+    expect(await screen.findByText('Password reset. Please log in.')).toBeInTheDocument()
+  })
+
+  it('sends a signed-in user to Log In when the session ends (E2.7)', async () => {
+    vi.mocked(meApi.get).mockResolvedValue(sara)
+    renderAt('/settings')
+    await screen.findByRole('heading', { name: 'Profile' })
+    window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT, { detail: { expired: true } }))
+    expect(await screen.findByRole('heading', { name: 'Log in to CodeAudit' })).toBeInTheDocument()
   })
 
   it('shows the profile tab for a signed-in user', async () => {
