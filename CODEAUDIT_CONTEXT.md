@@ -93,12 +93,13 @@ responsibility; no circular imports between modules; no generic frameworks or ex
 | File | `api/routes/local_repositories.py` | Local repositories and versions | API / M1 | Existing |
 | File | `api/routes/uploads.py` | Uploads in parts | API / M1 | Existing |
 | File | `api/routes/ai.py` | Provider keys, fixes, validations, deliveries | API / M1, M4 | Existing |
-| File | `api/routes/projects.py`, `scans.py`, `findings.py`, `health.py` | Projects, scans, findings, health | API / M2, M3 | Existing |
+| File | `api/routes/projects.py`, `scans.py`, `findings.py`, `health.py` | Projects, scans, findings, health | API / M2, M3 | Existing (`projects.py`: rule catalogue needs a session, Phase 3) |
 | File | `services/sessions.py`, `accounts.py`, `email.py` | Sessions, account deletion, SMTP | Service / M1 | Existing |
 | File | `services/github.py` | GitHub App and REST calls | Service / M1, M6 | Existing |
 | File | `services/repositories.py`, `archives.py`, `storage.py` | Local repositories, ZIP checks, file storage | Service / M1, M6 | Existing |
 | File | `services/provider_keys.py` | Key verification, storage, defaults | Service / M1 | Existing |
 | File | `services/projects.py`, `scans.py`, `findings.py`, `exports.py`, `fixes.py`, `validations.py`, `deliveries.py` | Other modules' business rules | Service / M2–M4 | Existing |
+| File | `schemas/auth.py` | Auth and profile request/response bodies, password rule | API / M1 | Modified (blank login password, Phase 3) |
 | File | `models/user.py` | users, sessions, password_reset_tokens | Model / M1 | Modified (theme CHECK) |
 | File | `models/repository.py` | github_connections, local_repositories, repository_versions, stored_files | Model / M1 | Modified (CHECKs) |
 | File | `models/ai.py` | provider_keys, fix_suggestions, llm_requests, validations, deliveries | Model / M1, M4 | Modified (provider_keys CHECKs) |
@@ -276,8 +277,8 @@ module, with test files). Summary:
 
 ## H. Current development state
 
-- **Last completed task:** Module 1 Phase 2, schema constraints and migration tests.
-- **Current task:** Module 1 Phase 2 (database and backend foundation) done on branch `m1-phase2-schema`. Next: Phase 3, authentication and account lifecycle.
+- **Last completed task:** Module 1 Phase 3, authentication.
+- **Current task:** Module 1 Phase 3 (authentication) done on branch `m1-phase3-auth`. Next: profile and account settings, including the FR3.6 deletion fix. Next: Phase 3, authentication and account lifecycle.
 - **Files being modified:** `CODEAUDIT_CONTEXT.md`.
 - **Limitations:** production can't run scans until the worker is deployed; no ML model; GitHub
   App not registered.
@@ -321,6 +322,7 @@ module, with test files). Summary:
 | Leftover production test account "deploy-check" with a queued scan | Low | Production database | Clutter; can't delete while queued | Delete once the worker runs | Open |
 | Account deletion not blocked by fix, validation or PR jobs | High | `services/accounts.py` | Deletes data under a running job | Check all four job types (FR3.6) | Open, M1 Phase 2 |
 | Local version history lacks "Used by" scans | Medium | `api/routes/local_repositories.py`, `LocalReposTab.tsx` | FR3.20 and MK3.3 not met | Add scan numbers per version | Open, M1 Phase 3 |
+| Forgot-password timing differs for registered emails | Medium | `api/routes/auth.py` | Response time can hint that an account exists | Send through the worker once deployed | Open |
 | Abandoned upload parts kept | Low | `api/routes/uploads.py` | Storage use | Expire parts older than a day | Open |
 | No rate limit on forgot-password | Low | `api/routes/auth.py` | Can send many reset emails | Limit per email and IP | Open |
 
@@ -339,7 +341,7 @@ module, with test files). Summary:
 
 - **Commands:** `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` (needs a role that can create databases, for `tests/test_schema.py`);
   `cd frontend && npm run lint && npm run build && npm test`.
-- **Last results:** local run on branch `m1-phase2-schema`: backend 254 passed. CI on commit `0c5485d` (merged as `59853d2`): backend, frontend and Vercel
+- **Last results:** local run on branch `m1-phase3-auth`: backend 269 passed, frontend 70 passed. CI on commit `0c5485d` (merged as `59853d2`): backend, frontend and Vercel
   preview checks passed. Earlier full local run: backend 244 passed, frontend 64 passed.
 - **Not run:** live GitHub and LLM tests, the real ML forward-pass test in CI (PyTorch not
   installed), performance measurements, usability test.
@@ -410,7 +412,8 @@ user, GitHub connection, local repositories and provider keys.
 | Phase | Work | Requirements | Tests |
 | --- | --- | --- | --- |
 | 2 | Done: database constraints and migration tests (P.5) | SDS 3.5.1–3.5.7, SEC-1 data ownership | `tests/test_schema.py` |
-| 3 | Block account deletion while fix generation, validation or PR creation runs; show the E3.8 message when Delete Account is clicked, before the password step; align the Danger zone text | FR3.6, E3.8 | API tests for each job type; ProfileTab test |
+| 3 | Done: authentication (P.6) | FR1.x, FR2.x, FR3.5 | `test_auth.py`, `App.test.tsx` |
+| 3b | Block account deletion while fix generation, validation or PR creation runs; show the E3.8 message when Delete Account is clicked, before the password step; align the Danger zone text | FR3.6, E3.8 | API tests for each job type; ProfileTab test |
 | 4 | Add "Used by" scans to local version history (API field and MK3.3 column); cross-user tests for upload IDs, local repositories and provider keys | FR3.20, SEC-1 (Module 1 endpoints) | API and LocalReposTab tests |
 | 5 | Live checks once available: reset email on production; GitHub App authorize, cancel, revoke, rejection | FR2.8, FR3.7–3.11 | Manual, recorded in the test report |
 
@@ -445,11 +448,55 @@ rows in `docs/test-report.md`, which currently say "Implemented", when those pha
   Migration also applied to a populated local database (`ca_manual`) without errors.
 - **Not run:** frontend suite (no frontend changes).
 
+### P.6 Phase 3 record: authentication (29 Nov 2026)
+
+- **Status:** complete. Verified by automated tests; not re-checked by hand on the live site.
+- **Requirements:** FR1.1 to FR1.6, E1.1 to E1.6, FR2.1 to FR2.10, E2.1 to E2.12, logout
+  (FR3.5, E3.7), SEC-3 (password hashes), SEC-5 (lockout), CI-6 (reset email over SMTP with
+  STARTTLS).
+- **Already correct and kept:** Argon2 hashing, case-insensitive unique email, generic login
+  error with equal timing for unknown emails, 5-failure 15-minute lock, 256-bit session ids
+  stored as SHA-256 hashes in HttpOnly SameSite=Lax cookies (Secure in production), a new
+  session id on every login, 60-minute sliding idle expiry, logout ends the server session and
+  clears the cookie, single-use 30-minute reset links with earlier links cancelled, reset ends
+  every session and clears the lock, protected screens behind `RequireAuth`, session-expired
+  redirect with "Your session has expired."
+- **Fixed:**
+  - `GET /api/analysis/rules` was the only data endpoint open without a session (FR2.4); it
+    now requires one.
+  - A blank login password counted as a failed attempt; it is now a form error ("Please enter
+    your password.") on both sides and doesn't count toward the lock.
+  - E1.5 notice now reads exactly "Account created.".
+- **Files changed:** `backend/app/api/routes/projects.py`, `backend/app/schemas/auth.py`,
+  `backend/tests/test_auth.py`, `frontend/src/pages/auth/LoginPage.tsx`,
+  `frontend/src/pages/auth/RegisterPage.tsx`, `frontend/src/App.test.tsx`. No new files, no
+  new dependencies, no schema change.
+- **Tests added:** every API route is called anonymously and must answer 401 unless it is on the
+  public list (register, login, recovery, GitHub callback, health), so a new route can't be left
+  open; cookie flags and Secure in production; logout invalidates the old cookie; malformed and
+  over-long registration bodies; the concurrent-duplicate path; blank password; email format;
+  login after the lock ends; no lock extension while locked; unknown, weak and mismatched reset
+  attempts; SMTP failure gives the same answer; no plain-text passwords or tokens stored.
+  Frontend: E1.5, E1.2/E1.3 inline errors keeping values, E2.2, E2.4, E2.9, E3.7.
+- **Results:** backend `ruff check`, `ruff format --check` clean, `pytest` 269 passed (254 + 15);
+  frontend `oxlint` clean, `tsc -b` clean, `vite build` OK, `vitest` 70 passed (64 + 6). The
+  two backend fixes were confirmed by running the new tests without them (2 failed).
+- **Decisions:**
+  - E2.9 recovery message follows the SRS wording; mockup MK2.2 shows a shorter variant
+    ("…a reset link is on its way."). SRS wins on text.
+  - Rate limiting is the SRS's per-account lockout (SEC-5). No IP-based limit was added; the
+    SRS doesn't ask for one.
+- **Known issues:**
+  - Medium: for a registered email, forgot-password waits for the SMTP send,
+    while an unknown email answers at once, so response time can hint that an account exists.
+    Sending after the response isn't reliable on Vercel (PR #15). Possible fix: send through the
+    worker queue once the worker is deployed.
+  - Reset email delivery on production still unconfirmed (backlog).
+
 ## O. Next tasks
 
-1. Module 1 Phase 3 (authentication and account lifecycle): block account deletion while fix
-   generation, validation or PR creation runs, and show the E3.8 message before the password
-   step (FR3.6).
+1. Module 1, profile and account settings: block account deletion while fix generation,
+   validation or PR creation runs, and show the E3.8 message before the password step (FR3.6).
 2. Module 1 Phase 4: "Used by" scans in local version history (FR3.20) and cross-user tests for
    Module 1 endpoints (SEC-1).
 3. Cross-account tests for the remaining endpoints (SEC-1).

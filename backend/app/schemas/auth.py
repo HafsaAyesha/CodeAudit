@@ -56,6 +56,14 @@ class LoginIn(BaseModel):
     def _lower(cls, v: str) -> str:
         return v.lower()
 
+    @field_validator("password")
+    @classmethod
+    def _present(cls, v: str) -> str:
+        # A blank password is a form error, not a failed attempt (E2.3 counts attempts).
+        if not v:
+            raise ValueError("Please enter your password.")
+        return v
+
 
 class ForgotPasswordIn(BaseModel):
     email: EmailStr

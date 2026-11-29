@@ -52,9 +52,12 @@ SAVED = "Saved. Applies from the next scan."
 # ----------------------------------------------------------------------------- catalogue
 
 
-@router.get("/analysis/rules")
+@router.get("/analysis/rules", dependencies=[Depends(current_user)])
 def rule_catalogue() -> dict:
-    """FR5.7: rules grouped by analyser with ID, name, description and default severity."""
+    """FR5.7: rules grouped by analyser with ID, name, description and default severity.
+
+    Only the Project Settings screen uses it, so it needs a session like every screen (FR2.4).
+    """
     return {
         "analysers": [
             {
