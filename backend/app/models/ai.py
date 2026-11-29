@@ -7,6 +7,7 @@ from datetime import datetime
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -40,6 +41,8 @@ class ProviderKey(Base):
     __tablename__ = "provider_keys"
     __table_args__ = (
         UniqueConstraint("user_id", "provider"),
+        CheckConstraint("provider IN ('GEMINI', 'OPENAI', 'ANTHROPIC')", name="provider"),
+        CheckConstraint("status IN ('VERIFIED', 'INVALID')", name="status"),
         # At most one default provider per user.
         Index(
             "uq_provider_keys_default",
@@ -56,7 +59,7 @@ class ProviderKey(Base):
     provider: Mapped[str] = mapped_column(String(20), nullable=False)
     encrypted_key: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     key_last_four: Mapped[str] = mapped_column(String(4), nullable=False)
-    status: Mapped[str] = mapped_column(String(10), nullable=False)  # VERIFIED | INVALID
+    status: Mapped[str] = mapped_column(String(10), nullable=False)
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status_reason: Mapped[str | None] = mapped_column(Text)

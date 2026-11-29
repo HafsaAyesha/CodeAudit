@@ -3,6 +3,133 @@
 The working context for CodeAudit development. Read it before each task and update it after.
 Detailed requirements stay in their source documents; this file points to them.
 
+## APPROVED ARCHITECTURE RULES
+
+Derived from the SDS (Chapter 3: 3.1 to 3.3 architecture, 3.4 design models, 3.5 data design)
+and the repository. The SDS isn't in the repository yet (there is no `sds` folder); it was read
+from the approved copy supplied for this project.
+
+**R1. Style.** Client–server with a modular backend and a task queue (SDS 3.3). React client
+for presentation and input only; FastAPI API for short operations; Celery worker on Redis for
+scans and fix validations; PostgreSQL for data. No microservices.
+
+**R2. Where code runs.** In the API: authentication, profile, project settings, uploads,
+findings, fix generation, delivery. In the worker: snapshot (M6), index (M5), analysers (M8, M9,
+M11, M12) under the orchestrator (M7), aggregation (M13), validation. M10 runs offline and only
+supplies the model.
+
+**R3. Backend layers and placement.**
+
+| Layer | Directory | Responsibility | May call |
+| --- | --- | --- | --- |
+| Routes | `backend/app/api/routes/` | HTTP: request/response schemas (Pydantic), status codes, `ApiError` | services, deps, models for simple reads |
+| Dependencies | `backend/app/api/deps.py` | Session check (`get_auth`, `current_user`) | services/sessions |
+| Services | `backend/app/services/` | Business rules, ownership checks, transactions | models, core, analysis, fixes, llm |
+| Models | `backend/app/models/` | SQLAlchemy tables (SDS 3.5); one file per area | base only |
+| Core | `backend/app/core/` | Config, DB engine, errors, hashing, encryption, migrations | nothing in app |
+| Analysis | `backend/app/analysis/` | Snapshot, index, orchestrator, analysers, aggregator | models, core |
+| Fixes / LLM | `backend/app/fixes/`, `backend/app/llm/` | Fix context, prompts, validation; one class per provider behind `llm/base.py` | analysis, core |
+| Worker | `backend/app/worker/` | Celery app and task entry points | services, analysis, fixes |
+| Migrations | `backend/alembic/versions/` | One migration per schema change, dated file name | — |
+| ML pipeline | `backend/pipeline/` | Offline M10 only; never imported by the app | app.ml |
+
+**R4. Frontend placement.** `pages/<area>/` one component per screen or tab (mockup IDs in
+comments), `components/` shared UI, `api/` one client per backend area, `auth/` session state,
+`layouts/` shells, `theme/` theme, `lib/` pure helpers. Data comes only from the API.
+
+**R5. Module boundaries.** Analysers share the `Analyser` interface (`analysis/base.py`) and
+don't import each other, the frontend, GitHub or LLM code. GitHub calls live only in
+`services/github.py`; LLM calls only in `llm/`. Repository acquisition (`analysis/snapshot.py`)
+is separate from analysis. Module 1 code owns users, sessions, reset tokens, GitHub connections,
+local repositories and provider keys; other modules read them through services, never write them.
+
+**R6. API conventions.** JSON REST under `/api`, no version prefix (the frontend and API ship
+together). Errors are `ApiError` → `{"detail": {"code", "message", "fields"?}}`. Every route
+that takes an ID loads it through an ownership-checking service (`owned_project` and
+equivalents) and answers 404 for another user's data. Long work returns 202 and is polled.
+
+**R7. Data rules.** Every user-owned table links to `users` directly or through `projects` with
+`ON DELETE CASCADE` (SDS 3.5). Enumerated columns get database CHECK constraints. Schema changes
+go through Alembic only; `tests/test_schema.py` must show the migrations equal the models.
+Passwords Argon2, keys Fernet, session and reset tokens stored as SHA-256 hashes.
+
+**R8. Technology.** Only the stack in section C and the registry below. A new dependency needs a
+requirement the existing stack can't meet, and is recorded in the registry.
+
+**R9. Restrictions.** No webhooks or automatic scans; no execution of repository code; no
+repository-provided config for tools; no duplicate APIs, tables or services for an existing
+responsibility; no circular imports between modules; no generic frameworks or extra layers.
+
+**R10. Decisions and open questions.**
+- Approved: hosting on Vercel, Neon and Upstash (owner's choice); uploads in 4 MB parts;
+  migrations on API start.
+- Assumption: theme also allows `SYSTEM` because mockup MK3.1 shows it (SDS 3.5.1 lists
+  `LIGHT`, `DARK`).
+- **Open (needs owner):** archives are stored in PostgreSQL (`stored_files`,
+  `STORAGE_BACKEND=database`) because the Vercel API and the worker share no disk. The SDS
+  describes "private, non-executable file storage". Functionally equivalent; switching to object
+  storage would be a new service.
+- **Open (needs owner):** preview deployments share the production database and run migrations
+  on start, so an unmerged branch with a migration changes production.
+
+## PROJECT FILE AND DEPENDENCY REGISTRY
+
+**Backend (`backend/app`)**
+
+| Item | Location | Responsibility | Layer / module | Status |
+| --- | --- | --- | --- | --- |
+| File | `main.py` | App factory, CORS, routers, migrations on start | API | Existing |
+| File | `core/config.py` | Settings from environment | Core | Existing |
+| File | `core/db.py` | Engine and sessions | Core | Existing |
+| File | `core/errors.py` | `ApiError` format | Core | Existing |
+| File | `core/security.py` | Argon2 hashing, token hashing | Core / M1 | Existing |
+| File | `core/crypto.py` | Fernet encryption of keys and tokens | Core / M1 | Existing |
+| File | `core/migrations.py` | Alembic upgrade under an advisory lock | Core | Existing |
+| File | `api/deps.py` | `get_auth`, `current_user` | API / M1 | Existing |
+| File | `api/routes/auth.py` | Register, login, logout, recovery | API / M1 | Existing |
+| File | `api/routes/me.py` | Profile, password, settings, deletion | API / M1 | Existing |
+| File | `api/routes/github.py` | GitHub connection and repositories | API / M1, M6 | Existing |
+| File | `api/routes/local_repositories.py` | Local repositories and versions | API / M1 | Existing |
+| File | `api/routes/uploads.py` | Uploads in parts | API / M1 | Existing |
+| File | `api/routes/ai.py` | Provider keys, fixes, validations, deliveries | API / M1, M4 | Existing |
+| File | `api/routes/projects.py`, `scans.py`, `findings.py`, `health.py` | Projects, scans, findings, health | API / M2, M3 | Existing |
+| File | `services/sessions.py`, `accounts.py`, `email.py` | Sessions, account deletion, SMTP | Service / M1 | Existing |
+| File | `services/github.py` | GitHub App and REST calls | Service / M1, M6 | Existing |
+| File | `services/repositories.py`, `archives.py`, `storage.py` | Local repositories, ZIP checks, file storage | Service / M1, M6 | Existing |
+| File | `services/provider_keys.py` | Key verification, storage, defaults | Service / M1 | Existing |
+| File | `services/projects.py`, `scans.py`, `findings.py`, `exports.py`, `fixes.py`, `validations.py`, `deliveries.py` | Other modules' business rules | Service / M2–M4 | Existing |
+| File | `models/user.py` | users, sessions, password_reset_tokens | Model / M1 | Modified (theme CHECK) |
+| File | `models/repository.py` | github_connections, local_repositories, repository_versions, stored_files | Model / M1 | Modified (CHECKs) |
+| File | `models/ai.py` | provider_keys, fix_suggestions, llm_requests, validations, deliveries | Model / M1, M4 | Modified (provider_keys CHECKs) |
+| File | `models/project.py`, `scan.py` | Projects, configuration, scans, findings | Model / M2, M7, M13 | Existing |
+| File | `alembic/versions/20261129_7c1d2e3f4a5b_module_1_check_constraints.py` | Module 1 CHECK constraints | Migration / M1 | New |
+| File | `tests/test_schema.py` | Migrations equal models; Module 1 constraints | Test / M1 | New |
+| Directory | `analysis/`, `fixes/`, `llm/`, `ml/`, `worker/`, `../pipeline/` | See R3 | M4–M13 | Existing |
+
+**Frontend (`frontend/src`)**: `pages/auth/*` and `pages/settings/*` (Module 1 screens MK1 to
+MK3.4), `pages/projects/*`, `pages/project/*` (other modules), `components/*`, `api/*`,
+`auth/*`, `layouts/*`, `theme/*`, `lib/*`. All existing; none changed in Phase 2.
+
+**Dependencies (all existing; none added in Phase 2)**
+
+| Package | Purpose | Layer / module |
+| --- | --- | --- |
+| fastapi, uvicorn, pydantic, pydantic-settings, email-validator, python-multipart | API, validation, settings, form uploads | API |
+| sqlalchemy, psycopg, alembic | ORM, driver, migrations | Data |
+| celery[redis], redis | Job queue | Worker |
+| argon2-cffi, cryptography, pyjwt[crypto] | Password hashing, Fernet, GitHub App JWTs | Security / M1 |
+| httpx | GitHub, Gemini and OpenAI HTTP calls | M1, M4, M6 |
+| anthropic | Anthropic provider client (`llm/anthropic.py`) | M4 |
+| networkx | Dependency graphs | M5, M11 |
+| bandit, detect-secrets, pylint, mypy, pycodestyle, radon, vulture | Analysis tools (SI-6) | M8, M12 |
+| torch, transformers (optional `ml` extra) | GraphCodeBERT | M9, M10 |
+| pytest, ruff (dev) | Tests, lint, format | Dev |
+| react, react-dom, react-router, axios | Frontend | Frontend |
+| vite, typescript, vitest, testing-library, jsdom, oxlint (dev) | Build, tests, lint | Frontend |
+
+SDS Table 3.1 also names PyGithub and Recharts; neither is used (GitHub calls go through httpx;
+no screen needs charts). Recorded, not added.
+
 ## A. Project overview
 
 - **Project:** CodeAudit, static analysis and LLM-assisted remediation for Python repositories
@@ -40,7 +167,7 @@ Detailed requirements stay in their source documents; this file points to them.
 
 Checked against the code on `main` (commit `59853d2`).
 
-- **Frontend:** React 19, Vite, TypeScript, React Router 7, Axios, Vitest and Testing Library,
+- **Frontend:** React 19, Vite 8, TypeScript 7, React Router 8, Axios, Vitest and Testing Library,
   oxlint.
 - **Backend:** Python 3.12, FastAPI, Pydantic settings, SQLAlchemy 2, Alembic (8 migrations),
   psycopg 3, argon2-cffi for password hashing, `cryptography` Fernet for stored secrets, httpx.
@@ -148,8 +275,8 @@ module, with test files). Summary:
 
 ## H. Current development state
 
-- **Last completed task:** M12 project documents (PR #16, merged).
-- **Current task:** Module 1 Phase 1 (reconnaissance) done; Phase 2 waits for the go-ahead (branch `baseline-context`).
+- **Last completed task:** Module 1 Phase 2, schema constraints and migration tests.
+- **Current task:** Module 1 Phase 2 (database and backend foundation) done locally on branch `m1-phase2-schema`; push waits on the preview-database decision (R10). Next: Phase 3, authentication and account lifecycle.
 - **Files being modified:** `CODEAUDIT_CONTEXT.md`.
 - **Limitations:** production can't run scans until the worker is deployed; no ML model; GitHub
   App not registered.
@@ -209,9 +336,9 @@ module, with test files). Summary:
 
 ## M. Testing and verification
 
-- **Commands:** `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest`;
+- **Commands:** `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` (needs a role that can create databases, for `tests/test_schema.py`);
   `cd frontend && npm run lint && npm run build && npm test`.
-- **Last results:** CI on commit `0c5485d` (merged as `59853d2`): backend, frontend and Vercel
+- **Last results:** local run on branch `m1-phase2-schema`: backend 254 passed. CI on commit `0c5485d` (merged as `59853d2`): backend, frontend and Vercel
   preview checks passed. Earlier full local run: backend 244 passed, frontend 64 passed.
 - **Not run:** live GitHub and LLM tests, the real ML forward-pass test in CI (PyTorch not
   installed), performance measurements, usability test.
@@ -252,7 +379,7 @@ MK3.4), SEC-1, SEC-3 to SEC-5, SI-1.4, SI-2.2, CI-6.
 | GitHub | `api/routes/github.py`, `services/github.py` | `pages/settings/GitHubTab.tsx` |
 | Local repositories and uploads | `api/routes/local_repositories.py`, `api/routes/uploads.py`, `services/repositories.py`, `services/archives.py`, `services/storage.py` | `pages/settings/LocalReposTab.tsx`, `api/repositories.ts` |
 | Credentials | `api/routes/ai.py` (provider routes), `services/provider_keys.py`, `core/crypto.py`, `llm/*` | `pages/settings/AIProvidersTab.tsx`, `api/ai.ts` |
-| Authorization | `api/deps.py` (`current_user`, `owned_project`), per-user queries in services | `RequireAuth`, session-expiry handling in `AuthProvider` |
+| Authorization | `api/deps.py` (`current_user`, `owned_project` in `services/projects.py`), per-user queries in services | `RequireAuth`, session-expiry handling in `AuthProvider` |
 
 Module 1 depends on nothing outside it except `services/scans.active_scan` (deletion check) and
 `services/fixes.cancel_for_new_version` (FR3.19). Modules 2 to 4 depend on it for the current
@@ -281,18 +408,48 @@ user, GitHub connection, local repositories and provider keys.
 
 | Phase | Work | Requirements | Tests |
 | --- | --- | --- | --- |
-| 2 | Block account deletion while fix generation, validation or PR creation runs; show the E3.8 message when Delete Account is clicked, before the password step; align the Danger zone text | FR3.6, E3.8 | API tests for each job type; ProfileTab test |
-| 3 | Add "Used by" scans to local version history (API field and MK3.3 column); cross-user tests for upload IDs, local repositories and provider keys | FR3.20, SEC-1 (Module 1 endpoints) | API and LocalReposTab tests |
-| 4 | Live checks once available: reset email on production; GitHub App authorize, cancel, revoke, rejection | FR2.8, FR3.7–3.11 | Manual, recorded in the test report |
+| 2 | Done: database constraints and migration tests (P.5) | SDS 3.5.1–3.5.7, SEC-1 data ownership | `tests/test_schema.py` |
+| 3 | Block account deletion while fix generation, validation or PR creation runs; show the E3.8 message when Delete Account is clicked, before the password step; align the Danger zone text | FR3.6, E3.8 | API tests for each job type; ProfileTab test |
+| 4 | Add "Used by" scans to local version history (API field and MK3.3 column); cross-user tests for upload IDs, local repositories and provider keys | FR3.20, SEC-1 (Module 1 endpoints) | API and LocalReposTab tests |
+| 5 | Live checks once available: reset email on production; GitHub App authorize, cancel, revoke, rejection | FR2.8, FR3.7–3.11 | Manual, recorded in the test report |
 
-Phases 2 and 3 change no architecture and add no dependencies. Correct the FR3.6 and FR3.20
+Phases 3 and 4 change no architecture and add no dependencies. Correct the FR3.6 and FR3.20
 rows in `docs/test-report.md`, which currently say "Implemented", when those phases land.
+
+### P.5 Phase 2 record: database and backend foundation (29 Nov 2026)
+
+- **Status:** complete in code and tests; push waiting on the preview-database question (R10).
+- **Reviewed against SDS 3.5.1 to 3.5.7:** all seven Module 1 tables already exist with the
+  SDS columns, foreign keys with `ON DELETE CASCADE`, indexes, and uniqueness (email; one GitHub
+  connection per user; repository name per user; version number per repository; one key per
+  provider per user; at most one default key, partial unique index). Extra columns kept, each
+  needed by the SRS: `github_connections.repository_count` (FR3.9),
+  `provider_keys.status_reason` (E3.33), `password_reset_tokens.created_at`.
+- **Gap fixed:** enumerated columns had no database CHECK constraints. Added for
+  `users.theme`, `github_connections.account_type` and `status`, `provider_keys.provider` and
+  `status`, and `repository_versions.version_number >= 1`
+  (migration `7c1d2e3f4a5b`, revises `4bf28a766943`).
+- **Gap fixed:** migrations were never tested (tests build the schema with `create_all`).
+  `tests/test_schema.py` now migrates an empty database to head and compares it with the models
+  (including CHECK names), downgrades to empty and upgrades again, and tests every Module 1
+  constraint and the cascade on user deletion.
+- **No new tables.** Settings stay as `users.theme` and `users.default_findings_filters` (SDS
+  3.5.1); GitHub repository metadata is fetched live, not stored (SDS has no table for it).
+- **Conventions confirmed (R6, R7):** Pydantic request/response models in routes, `ApiError`
+  responses, service functions own transactions (`db.commit()` in the service or route that
+  completes the action), `current_user` for authentication, ownership helpers for authorization,
+  `logging.getLogger(__name__)` for logs.
+- **Tests run:** `ruff check` and `ruff format --check` clean; `pytest`: 254 passed (244 before
+  plus 10 new). `tests/test_schema.py` failed 4 tests before the migration and passes after it.
+  Migration also applied to a populated local database (`ca_manual`) without errors.
+- **Not run:** frontend suite (no frontend changes).
 
 ## O. Next tasks
 
-1. Module 1 Phase 2: block account deletion while fix generation, validation or PR creation
-   runs, and show the E3.8 message before the password step (FR3.6).
-2. Module 1 Phase 3: "Used by" scans in local version history (FR3.20) and cross-user tests for
+1. Module 1 Phase 3 (authentication and account lifecycle): block account deletion while fix
+   generation, validation or PR creation runs, and show the E3.8 message before the password
+   step (FR3.6).
+2. Module 1 Phase 4: "Used by" scans in local version history (FR3.20) and cross-user tests for
    Module 1 endpoints (SEC-1).
 3. Cross-account tests for the remaining endpoints (SEC-1).
 4. Seeded 2,000-finding benchmark for filter, sort and export (PER-2, PER-6).

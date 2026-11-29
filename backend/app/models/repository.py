@@ -4,6 +4,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Integer,
@@ -20,7 +21,11 @@ from app.models.base import Base
 
 class GitHubConnection(Base):
     __tablename__ = "github_connections"
-    __table_args__ = (UniqueConstraint("user_id", "installation_id"),)
+    __table_args__ = (
+        UniqueConstraint("user_id", "installation_id"),
+        CheckConstraint("account_type IN ('USER', 'ORGANIZATION')", name="account_type"),
+        CheckConstraint("status IN ('CONNECTED', 'INVALID')", name="status"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     user_id: Mapped[int] = mapped_column(
@@ -28,8 +33,8 @@ class GitHubConnection(Base):
     )
     installation_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     account_login: Mapped[str] = mapped_column(String(100), nullable=False)
-    account_type: Mapped[str] = mapped_column(String(20), nullable=False)  # USER | ORGANIZATION
-    status: Mapped[str] = mapped_column(String(20), nullable=False)  # CONNECTED | INVALID
+    account_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
     repository_count: Mapped[int | None] = mapped_column(Integer)
     connected_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -62,7 +67,10 @@ class LocalRepository(Base):
 
 class RepositoryVersion(Base):
     __tablename__ = "repository_versions"
-    __table_args__ = (UniqueConstraint("local_repository_id", "version_number"),)
+    __table_args__ = (
+        UniqueConstraint("local_repository_id", "version_number"),
+        CheckConstraint("version_number >= 1", name="version_number"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     local_repository_id: Mapped[int] = mapped_column(
