@@ -264,6 +264,26 @@ describe('Findings (MK8.1)', () => {
     expect(within(drawer).getByText('if x:').closest('.ln')).toHaveClass('hl')
   })
 
+  it('shows the classifier evidence for an ML finding (FR14.4)', async () => {
+    vi.mocked(findingsApi.detail).mockResolvedValue({
+      ...f2, rule_id: 'CA-ML-002', rule_name: 'Boundary error', analysers: ['ML'], status: 'OPEN',
+      rule_description: 'Off-by-one', default_severity: 'HIGH', last_scan_number: 2, confidence: 0.91,
+      message: 'Boundary error predicted in last (91% confidence).',
+      evidence: {
+        snippet: { start_line: 9, code: 'def last(items):\n    return items[len(items)]' },
+        function: 'last', threshold: 0.72, model_version: 'v1',
+        top_predictions: [{ category: 'Boundary error', confidence: 0.91 }, { category: 'No defect', confidence: 0.05 }],
+      },
+    })
+    renderAt('/projects/7/findings')
+    await userEvent.click(await screen.findByText('High cyclomatic complexity'))
+    const drawer = await screen.findByRole('dialog', { name: 'Finding details' })
+    expect(await within(drawer).findByText('Function: last')).toBeInTheDocument()
+    expect(within(drawer).getByText('Model scores: Boundary error 0.91, No defect 0.05')).toBeInTheDocument()
+    expect(within(drawer).getByText('Reported at confidence 0.72 or above · model v1')).toBeInTheDocument()
+    expect(within(drawer).getByText('Confidence 0.91')).toBeInTheDocument()
+  })
+
   it('exports with the current filters; architecture needs its check (E8.9, E8.10)', async () => {
     vi.mocked(findingsApi.export).mockResolvedValue({ blob: new Blob(['x']), name: 'f.csv' })
     renderAt('/projects/7/findings')

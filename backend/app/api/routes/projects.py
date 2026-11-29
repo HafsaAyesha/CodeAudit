@@ -5,11 +5,11 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.analysis.analysers.ml import current_threshold
 from app.analysis.rules import (
     ANALYSER_NAMES,
     ANALYSERS,
     DEFAULT_EXCLUSIONS,
-    DEFAULT_ML_THRESHOLD,
     DEFAULT_THRESHOLDS,
     RULES,
 )
@@ -64,7 +64,7 @@ def rule_catalogue() -> dict:
             }
             for a in ANALYSERS
         ],
-        "ml_confidence_threshold": DEFAULT_ML_THRESHOLD,
+        "ml_confidence_threshold": current_threshold(),
         "default_thresholds": DEFAULT_THRESHOLDS,
         "default_exclusions": DEFAULT_EXCLUSIONS,
     }

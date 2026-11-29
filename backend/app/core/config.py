@@ -64,6 +64,11 @@ class Settings(BaseSettings):
     anthropic_api_url: str = "https://api.anthropic.com"
     llm_timeout_seconds: float = 60.0  # FR18.3
 
+    # ML Defect Classifier (FR14). The directory holds an export from the offline pipeline
+    # (manifest.json, tokenizer, weights). Empty means the classifier is switched off.
+    ml_model_dir: str = ""
+    ml_threads: int = 0  # PyTorch CPU threads; 0 lets PyTorch decide
+
     scan_time_limit_seconds: int = 30 * 60
     session_idle_minutes: int = 60
 

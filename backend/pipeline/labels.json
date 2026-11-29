@@ -1,0 +1,9 @@
+[
+  {"index": 0, "rule_id": null, "name": "No defect"},
+  {"index": 1, "rule_id": "CA-ML-001", "name": "Incorrect condition", "severity": "HIGH"},
+  {"index": 2, "rule_id": "CA-ML-002", "name": "Boundary error", "severity": "HIGH"},
+  {"index": 3, "rule_id": "CA-ML-003", "name": "Missing edge-case handling", "severity": "MEDIUM"},
+  {"index": 4, "rule_id": "CA-ML-004", "name": "Incorrect return value", "severity": "HIGH"},
+  {"index": 5, "rule_id": "CA-ML-005", "name": "API misuse", "severity": "MEDIUM"},
+  {"index": 6, "rule_id": "CA-ML-006", "name": "Incorrect state update", "severity": "MEDIUM"}
+]

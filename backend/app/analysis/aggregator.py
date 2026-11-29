@@ -50,6 +50,10 @@ def normalise(results: dict[str, list[RawFinding]], rule_settings: dict) -> list
             enabled, severity = effective_rule(raw.rule_id, rule_settings)
             if not enabled:
                 continue
+            if raw.default_severity and not (rule_settings.get(raw.rule_id) or {}).get(
+                "severity_override"
+            ):
+                severity = raw.default_severity
             key = (raw.rule_id, raw.file_path, raw.anchor)
             occurrence = seen[key]
             seen[key] += 1

@@ -55,6 +55,14 @@ function details(rule: string, ev: Evidence): string[] {
     }
     if (ev.code) out.push(`pycodestyle ${String(ev.code)} · ${String(ev.count)} place${ev.count === 1 ? '' : 's'}${Array.isArray(ev.lines) ? ` (lines ${(ev.lines as number[]).join(', ')})` : ''}`)
   }
+  if (rule.startsWith('CA-ML-')) {
+    if (ev.function) out.push(`Function: ${String(ev.function)}`)
+    if (Array.isArray(ev.top_predictions)) {
+      const top = ev.top_predictions as { category: string; confidence: number }[]
+      out.push(`Model scores: ${top.map((p) => `${p.category} ${p.confidence.toFixed(2)}`).join(', ')}`)
+    }
+    if (ev.threshold != null) out.push(`Reported at confidence ${String(ev.threshold)} or above · model ${String(ev.model_version || 'unversioned')}`)
+  }
   if (Array.isArray(ev.sources) && ev.sources.length) out.push(`Detected by: ${(ev.sources as string[]).join(', ')}`)
   return out
 }
