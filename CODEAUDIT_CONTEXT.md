@@ -91,7 +91,8 @@ responsibility; no circular imports between modules; no generic frameworks or ex
 | File | `api/routes/me.py` | Profile, password, settings, deletion, running-jobs check | API / M1 | Modified (Phase 4: `GET /api/me/running-jobs`, deletion checks running work first, email race answers 409) |
 | File | `api/routes/github.py` | GitHub connection and repositories | API / M1, M6 | Modified (Phase 5: callback keeps the installation through the OAuth step, owner-approval requests, access check on branches) |
 | File | `api/routes/local_repositories.py` | Local repositories and versions | API / M1 | Modified (Phase 6: `VersionOut.scan_numbers`; Phase 7: per-version archive keys, rejected parts removed, name race 409, version row lock) |
-| File | `api/routes/uploads.py` | Uploads in parts | API / M1 | Existing |
+| File | `api/routes/uploads.py` | Uploads in parts | API / M1 | Modified (Phase 9: one size limit over all of a user's pending parts) |
+| File | `backend/tests/test_module1_integration.py` | Module 1 workflows A to F, cross-user checks, Phase 9 regression | Tests / M1 | New (Phase 9) |
 | File | `api/routes/ai.py` | Provider keys, fixes, validations, deliveries | API / M1, M4 | Existing |
 | File | `api/routes/projects.py`, `scans.py`, `findings.py`, `health.py` | Projects, scans, findings, health | API / M2, M3 | Existing (`projects.py`: rule catalogue needs a session, Phase 3) |
 | File | `services/sessions.py`, `accounts.py`, `email.py` | Sessions, account deletion and its running-work check, SMTP | Service / M1 | Modified (`accounts.py`, Phase 4) |
@@ -232,7 +233,7 @@ verified end to end in production, because the worker isn't deployed.
 
 | Module | Status | Implemented | Missing | Verification |
 | --- | --- | --- | --- | --- |
-| M1 Authentication/Profile | Implemented | Register, login, lockout, reset, profile, password, theme, account deletion, GitHub, local repos, AI keys | FR3.6 deletion check misses fix, validation and PR jobs; FR3.20 "Used by" scans; reset email not confirmed live; GitHub App not registered (see P) | test_auth, test_profile, test_local_repositories, App.test |
+| M1 Authentication/Profile | Verified (fakes), Phase 9 | Register, login, lockout, reset, profile, password, theme, account deletion, GitHub, local repos, AI keys | Live checks pending: reset email, GitHub App authorize, real provider keys | test_auth, test_profile, test_github, test_local_repositories, test_ai_fixes, test_module1_integration, App.test |
 | M2 Project Configuration | Verified | Projects, layers, mappings, dependency rules, rules, severities, thresholds, exclusions, PR comments | None known | test_projects, projects.test |
 | M3 Analysis Dashboard | Verified | Dashboard, scans, history, findings, filters, details, ignore, exports | UI-6 toasts, UI-7 Esc on two dialogs, UI-9 text separation | test_findings, test_scans, frontend tests |
 | M4 LLM Fix/Validation | Verified (fakes) | Generation, review, overlap checks, isolated validation, combined validation, PR and patch delivery | Not run against live providers or GitHub | test_ai_fixes, test_validation |
@@ -282,7 +283,7 @@ module, with test files). Summary:
 | PER-4 Queued within 5 s | Implemented | Not measured |
 | PER-5 300 files, 4 analysers, 10 min | Not measured | |
 | PER-6 export 2,000 findings within 5 s | Not measured | |
-| SEC-1 no cross-account access | Partly verified | Cross-account tests cover projects and local repositories only, not every endpoint |
+| SEC-1 no cross-account access | Partly verified | Module 1 endpoints fully covered (Phase 9: profile, settings, GitHub, local repositories, upload IDs, provider keys, project handoff); projects covered; scans, findings, fixes, validations not yet swept |
 | SEC-2 TLS everywhere | Implemented | Vercel HTTPS, `rediss://`, providers over HTTPS |
 | SEC-3 secrets unreadable in DB | Implemented | argon2 hashes, Fernet for keys and tokens |
 | SEC-4 keys never returned | Implemented | Provider endpoints return only status and the last four characters |
@@ -295,9 +296,8 @@ module, with test files). Summary:
 
 ## H. Current development state
 
-- **Last completed task:** Module 1 Phase 8, LLM provider credentials (branch
-  `m1-phase8-llm-keys`, based on `m1-phase7-upload`; it also carries the Phase 7 commit, which
-  PR #23 merged into the Phase 6 branch instead of main).
+- **Last completed task:** Module 1 Phase 9, integration verification (branch
+  `m1-phase9-integration`). Module 1 (FE-1 to FE-5) is complete in code and automated tests.
 - **Current task:** none; waiting for the owner's next phase prompt.
 - **Files being modified:** none.
 - **Limitations:** production can't run scans until the worker is deployed; no ML model; GitHub
@@ -345,7 +345,7 @@ module, with test files). Summary:
 | Local version history lacks "Used by" scans | Medium | `api/routes/local_repositories.py`, `LocalReposTab.tsx` | FR3.20 and MK3.3 not met | Add scan numbers per version | Fixed, M1 Phase 6 |
 | Forgot-password timing differs for registered emails | Medium | `api/routes/auth.py` | Response time can hint that an account exists | Send through the worker once deployed | Open |
 | A scan or fix started in the moment between the deletion check and its commit isn't blocked | Low | `services/accounts.py` | That job fails when its rows vanish; no data of another user is touched | Take the account lock when starting scans and fixes too | Open |
-| Abandoned upload parts kept | Low | `api/routes/uploads.py` | Storage use | Expire parts older than a day | Partly fixed, M1 Phase 7 (rejected parts removed; abandoned parts still kept) |
+| Abandoned upload parts kept | Low | `api/routes/uploads.py` | Storage use | Expire parts older than a day | Partly fixed, M1 Phases 7 and 9 (rejected parts removed; pending parts capped at 50 MB per user; abandoned parts still kept) |
 | No rate limit on forgot-password | Low | `api/routes/auth.py` | Can send many reset emails | Limit per email and IP | Open |
 
 ## L. Architecture and implementation decisions
@@ -380,6 +380,7 @@ module, with test files). Summary:
 | Password-reset email check | Owner: try a reset on the live site | Backlog |
 | GitHub App registration | Owner | Done 29 Nov 2026: App `codeaudit-github-app` registered, all five `GITHUB_APP_*` set in Vercel production and redeployed. Live authorize test by the owner still pending |
 | Trained ML model | Labelled dataset and a training run | Not started |
+| Vercel previews fail ("Resource provisioning failed") | Owner: free Neon branches (delete old preview branches) or turn off per-preview branching | Open since 29 Nov 2026; production deploys work |
 
 ## P. Module 1: Authentication and Profile Management
 
@@ -758,12 +759,57 @@ Phases 3 and 4 changed no architecture and added no dependencies. The FR3.6 row 
 - **Files:** see the registry. No new dependencies, tables or migrations.
 - **Known issues:** live provider checks not run (no real keys in this environment).
 
+### P.12 Phase 9 record: Module 1 integration verification (29 Nov 2026)
+
+- **Status:** complete. Module 1 (FE-1 to FE-5) verified working together with automated tests
+  and a local browser run. Not verified live: GitHub App authorize, reset email delivery, real
+  provider keys (need the owner's accounts).
+- **Existing coverage confirmed:** 100+ Module 1 tests already covered each feature (auth 34,
+  profile 27, GitHub 24, local repositories 20, provider keys 15). Phase 9 adds workflow-level
+  tests that chain the features through the real API, and a single cross-user sweep.
+- **Workflows tested (`tests/test_module1_integration.py`, all passed):**
+  - A: register (doesn't sign in), log in, dashboard project list, profile, settings, log out,
+    protected endpoints 401, settings persist after a new login.
+  - B: forgot password, link from the outbox, link check, reset, old session ended, old
+    password refused, new password works.
+  - C (fake GitHub): connect, account linked, repository list, project from a repository,
+    "In project" marking, access removed on GitHub blocks a new project (409), revoke blocks
+    scans and keeps the project.
+  - D: invalid ZIP rejected with nothing stored, upload, metadata (version 1, 1 Python file),
+    list, project handoff, delete blocked while linked (E3.26), new version accepted.
+  - E (fake providers): save, replace, list shows last 4 only, Module 4 reads the current key
+    through `provider_keys.api_key_for`, ciphertext has no plaintext, remove clears default.
+  - F: wrong password refused, deletion removes user, sessions, GitHub connection, local
+    repositories, versions, projects, provider keys, reset tokens, stored archives and pending
+    parts; old cookie 401, login refused, email reusable.
+- **Cross-user (two users, every Module 1 endpoint that names a resource):** B sees only B's
+  profile and settings; B has no GitHub connection or repositories through A's installation,
+  and B's disconnect leaves A connected; B can't list, version, delete or start a project from
+  A's local repository (404); A's upload ID is scoped to B's own storage, so B can't take over
+  A's parts; B can't see, remove or default A's provider key. A's data is unchanged and A's
+  upload still completes.
+- **Browser run (Playwright, local API and Vite):** protected route redirects to login,
+  register then login, reload keeps the session, ZIP upload shows the repository, Create
+  Project opens `/projects/new?source=local&local=N`, AI Providers shows three cards, GitHub tab
+  shows the not-configured state, logout asks for confirmation and ends the session. No page
+  errors.
+- **Defect found and fixed:** the 50 MB limit for uploads in parts was checked per upload ID, so
+  a user could store more by sending parts under new IDs without starting an upload. The limit
+  now covers all of the user's pending parts (`api/routes/uploads.py`). Regression test added.
+- **Regression:** full backend 342 passed (334 + 8), frontend 92 passed; lint, types, format
+  clean. Projects, scans, findings, fixes and validation suites unchanged and passing.
+- **Not run:** live GitHub, SMTP and provider checks; Vercel preview (blocked by the Neon branch
+  limit, see N).
+- **Known issues:** abandoned parts still stay until the next upload (K, low; now bounded to
+  50 MB per user).
+
 ## O. Next tasks
 
 0. Owner: run the live Phase 5 and 6 checks on production (authorize, cancel, repository list
    with "In project", refresh after changing access on GitHub, revoke).
-1. Module 1: cross-user tests for upload IDs (SEC-1). Owner: a live check of one real key per
-   provider on production.
-2. Cross-account tests for the remaining endpoints (SEC-1).
+1. Owner: live checks on production: reset email, one real key per provider, GitHub App
+   authorize. Module 1 is otherwise done.
+2. Cross-account tests for the remaining modules' endpoints (SEC-1: scans, findings, fixes,
+   validations, deliveries).
 3. Seeded 2,000-finding benchmark for filter, sort and export (PER-2, PER-6).
 4. UI-6 notifications and Esc on the remaining dialogs (UI-7).

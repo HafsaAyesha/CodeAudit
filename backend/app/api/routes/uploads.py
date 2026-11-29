@@ -76,10 +76,12 @@ async def put_part(
     prefix = upload_prefix(user.id, upload_id)
     key = f"{prefix}part-{number:05d}"
     # Stop storing as soon as the parts together pass the limit (a re-sent part replaces
-    # the earlier copy, so its old size is not counted twice).
+    # the earlier copy, so its old size is not counted twice). The limit covers all of the
+    # user's pending parts, so new upload IDs can't be used to store more.
+    pending = user_uploads_prefix(user.id)
     existing = store.total_size(key)
-    if store.total_size(prefix) - existing + len(data) > get_settings().upload_max_bytes:
-        store.delete_prefix(prefix)
+    if store.total_size(pending) - existing + len(data) > get_settings().upload_max_bytes:
+        store.delete_prefix(pending)
         db.commit()
         raise ApiError(422, "archive_rejected", "This archive is larger than 50 MB.")
     with tempfile.TemporaryDirectory(prefix="codeaudit-part-") as tmp:
