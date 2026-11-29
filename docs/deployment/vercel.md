@@ -24,8 +24,10 @@ root and deploy. Vercel reads `vercel.json` and builds both services.
 
 In the project, **Storage → Create Database**:
 
-- **Neon** (Postgres). It sets `DATABASE_URL`; CodeAudit accepts its `postgresql://` form.
-- **Upstash for Redis**. Copy its `rediss://` URL into `REDIS_URL`.
+- **Neon** (Postgres). It sets `DATABASE_URL` (pooled) and `DATABASE_URL_UNPOOLED` (direct, used for
+  migrations); CodeAudit accepts their `postgresql://` form.
+- **Upstash for Redis**. It sets `REDIS_URL` (`rediss://`); CodeAudit adds the certificate check
+  Celery requires.
 
 ## 3. Environment variables
 
@@ -33,7 +35,7 @@ In the project, **Storage → Create Database**:
 | --- | --- |
 | `ENVIRONMENT` | `production` |
 | `DATABASE_URL` | set by Neon |
-| `REDIS_URL` | Upstash `rediss://...` URL |
+| `REDIS_URL` | set by Upstash |
 | `MIGRATE_ON_STARTUP` | `true` (the API creates and updates its tables when it starts) |
 | `STORAGE_BACKEND` | `database` (archives in Postgres, shared with the worker) |
 | `FERNET_KEY` | output of `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
