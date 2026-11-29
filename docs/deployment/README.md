@@ -30,7 +30,7 @@ site works but scans, AI fixes and validations stay queued.
 | `DATABASE_URL` | ✓ | ✓ | Pooled Postgres URL; `postgres://` and `postgresql://` are accepted |
 | `DATABASE_URL_UNPOOLED` | ✓ | | Direct URL, used for migrations when set |
 | `REDIS_URL` | ✓ | ✓ | `rediss://` gets the certificate check Celery needs |
-| `MIGRATE_ON_STARTUP` | ✓ | | `true` on Vercel (there's no release step) |
+| `MIGRATE_ON_STARTUP` | ✓ | | `true` on Vercel, Production target only (previews share the database) |
 | `STORAGE_BACKEND` | ✓ | ✓ | `database`, so the API and worker share archives |
 | `FERNET_KEY` | ✓ | ✓ | Encrypts provider keys and GitHub tokens; must match on both |
 | `FRONTEND_URL` | ✓ | ✓ | Used in reset links and GitHub callbacks |
