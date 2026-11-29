@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -69,8 +69,20 @@ class Settings(BaseSettings):
     ml_model_dir: str = ""
     ml_threads: int = 0  # PyTorch CPU threads; 0 lets PyTorch decide
 
+    # Serverless hosts (Vercel) have no release step: apply migrations when the API starts.
+    migrate_on_startup: bool = False
+
     scan_time_limit_seconds: int = 30 * 60
     session_idle_minutes: int = 60
+
+    @field_validator("database_url")
+    @classmethod
+    def _psycopg_driver(cls, url: str) -> str:
+        """Hosted Postgres (Neon, Railway) gives postgres:// URLs; SQLAlchemy needs the driver."""
+        for prefix in ("postgres://", "postgresql://"):
+            if url.startswith(prefix):
+                return "postgresql+psycopg://" + url.removeprefix(prefix)
+        return url
 
     @property
     def is_production(self) -> bool:

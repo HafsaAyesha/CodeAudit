@@ -1,9 +1,12 @@
 """CodeAudit Backend API (FastAPI)."""
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from app.api.routes import (
     ai,
@@ -15,6 +18,7 @@ from app.api.routes import (
     me,
     projects,
     scans,
+    uploads,
 )
 from app.core.config import get_settings
 
@@ -47,9 +51,19 @@ async def validation_error_handler(_: Request, exc: RequestValidationError) -> J
     )
 
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if get_settings().migrate_on_startup:
+        from app.core.migrations import upgrade_to_head
+
+        await run_in_threadpool(upgrade_to_head)
+    yield
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
+        lifespan=lifespan,
         title="CodeAudit API",
         version="0.1.0",
         docs_url="/api/docs",
@@ -74,6 +88,7 @@ def create_app() -> FastAPI:
         scans.router,
         findings.router,
         ai.router,
+        uploads.router,
     ):
         app.include_router(router, prefix="/api")
     return app

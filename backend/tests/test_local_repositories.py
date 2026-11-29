@@ -139,3 +139,98 @@ def test_account_deletion_removes_uploads(user_client, db):
     upload(user_client)
     assert user_client.post("/api/me/delete", json={"password": "Secret123"}).status_code == 204
     assert db.scalar(select(func.count()).select_from(LocalRepository)) == 0
+
+
+# ----------------------------------------------------------------------------- uploads in parts
+
+
+def upload_in_parts(client, data: bytes, part: int, filename="repo.zip") -> str:
+    started = client.post("/api/uploads", json={"filename": filename, "size_bytes": len(data)})
+    assert started.status_code == 201, started.text
+    upload_id = started.json()["upload_id"]
+    for n, i in enumerate(range(0, len(data), part)):
+        r = client.put(
+            f"/api/uploads/{upload_id}/parts/{n}",
+            content=data[i : i + part],
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        assert r.status_code == 204, r.text
+    return upload_id
+
+
+import pytest  # noqa: E402
+
+from app.core.config import get_settings  # noqa: E402
+from app.models import StoredFile  # noqa: E402
+
+
+@pytest.fixture(params=["local", "database"])
+def store_backend(request, monkeypatch, tmp_path):
+    monkeypatch.setattr(get_settings(), "storage_backend", request.param)
+    monkeypatch.setattr(get_settings(), "storage_dir", str(tmp_path / "store"))
+    return request.param
+
+
+def test_upload_in_parts_creates_repository_and_version(user_client, db, store_backend):
+    big = zip_bytes({f"app/m{i}.py": f"x = {i}\n".encode() * 50 for i in range(40)})
+    upload_id = upload_in_parts(user_client, big, part=1000)
+    r = user_client.post("/api/local-repositories", data={"name": "parts", "upload_id": upload_id})
+    assert r.status_code == 201, r.text
+    assert r.json()["current"]["archive_size_bytes"] == len(big)
+    assert r.json()["current"]["python_file_count"] == 40
+
+    upload_id = upload_in_parts(user_client, GOOD, part=100)
+    r = user_client.post(
+        f"/api/local-repositories/{r.json()['id']}/versions", data={"upload_id": upload_id}
+    )
+    assert r.status_code == 201 and r.json()["latest_version"] == 2
+    if store_backend == "database":  # the parts are removed once the archive is stored
+        keys = db.scalars(select(StoredFile.key)).all()
+        assert keys and not any(k.startswith("uploads/") for k in keys)
+
+
+def test_upload_in_parts_is_checked_like_a_single_upload(user_client, store_backend, monkeypatch):
+    assert (
+        user_client.post("/api/uploads", json={"filename": "a.tar", "size_bytes": 10}).json()[
+            "detail"
+        ]["message"]
+        == "Only .zip files are accepted."
+    )
+    too_big = user_client.post("/api/uploads", json={"filename": "a.zip", "size_bytes": 60 << 20})
+    assert too_big.status_code == 422
+
+    # A missing part, an unknown upload and an archive without Python are all refused.
+    started = user_client.post("/api/uploads", json={"filename": "a.zip", "size_bytes": 10})
+    upload_id = started.json()["upload_id"]
+    user_client.put(f"/api/uploads/{upload_id}/parts/1", content=b"x")
+    r = user_client.post("/api/local-repositories", data={"name": "x", "upload_id": upload_id})
+    assert r.status_code == 422 and "incomplete" in r.json()["detail"]["message"]
+    r = user_client.post("/api/local-repositories", data={"name": "x", "upload_id": "../etc"})
+    assert r.status_code == 404
+    r = user_client.post("/api/local-repositories", data={"name": "x"})
+    assert r.status_code == 422
+
+    upload_id = upload_in_parts(user_client, zip_bytes({"README.md": b"hi"}), part=50)
+    r = user_client.post("/api/local-repositories", data={"name": "x", "upload_id": upload_id})
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "archive_rejected"
+
+    # The parts' total is limited too, whatever the client said when it started.
+    monkeypatch.setattr(get_settings(), "upload_max_bytes", 300)
+    upload_id = upload_in_parts(user_client, b"z" * 250, part=100)
+    r = user_client.put(f"/api/uploads/{upload_id}/parts/1", content=b"z" * 100)
+    assert r.status_code == 204  # re-sending a part replaces it
+    r = user_client.put(f"/api/uploads/{upload_id}/parts/3", content=b"z" * 100)
+    assert r.status_code == 422 and "50 MB" in r.json()["detail"]["message"]
+    r = user_client.post("/api/local-repositories", data={"name": "x", "upload_id": upload_id})
+    assert r.status_code == 422 and "incomplete" in r.json()["detail"]["message"]
+
+
+def test_parts_are_private_to_their_user(client, store_backend):
+    register(client, "a@example.com")
+    login(client, "a@example.com")
+    upload_id = upload_in_parts(client, GOOD, part=100)
+    client.post("/api/auth/logout")
+    register(client, "b@example.com")
+    login(client, "b@example.com")
+    r = client.post("/api/local-repositories", data={"name": "steal", "upload_id": upload_id})
+    assert r.status_code == 422  # b has no such upload

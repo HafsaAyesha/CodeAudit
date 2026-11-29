@@ -3,7 +3,7 @@
 from sqlalchemy.orm import Session
 
 from app.models import User
-from app.services.storage import get_store, user_prefix
+from app.services.storage import get_store, user_prefix, user_uploads_prefix
 
 
 def account_has_running_work(db: Session, user: User) -> bool:
@@ -26,5 +26,6 @@ def delete_account(db: Session, user: User) -> None:
     Stored archives are removed too (FR3.6).
     """
     get_store(db).delete_prefix(user_prefix(user.id))
+    get_store(db).delete_prefix(user_uploads_prefix(user.id))
     db.delete(user)
     db.commit()
