@@ -9,23 +9,44 @@ re-checked by the analysers before they are delivered as a GitHub pull request o
 
 The implementation follows the SRS 2.0 and the SDS (Chapter 3) for project FA23-BSE-(035,018).
 
+Live deployment: <https://codeaudit-seven.vercel.app>
+
 ## Architecture
 
 | Part | Technology | Hosting |
 |---|---|---|
-| Frontend | React 19, Vite, Axios, React Router | Vercel |
-| Backend API | Python 3.12, FastAPI, SQLAlchemy, Alembic | Railway (Docker) |
-| Analysis worker | Celery, same image as the API | Railway (Docker) |
-| Database | PostgreSQL 17 | Railway |
-| Job queue | Redis 8 | Railway |
+| Frontend | React 19, Vite, Axios, React Router | Vercel service `frontend` |
+| Backend API | Python 3.12, FastAPI, SQLAlchemy, Alembic | Vercel service `backend` (Python function) |
+| Analysis worker | Celery, from `backend/Dockerfile` | Railway (Docker) |
+| Database | PostgreSQL | Neon (Vercel Storage) |
+| Job queue | Redis | Upstash (Vercel Storage) |
 
-The browser only talks to the frontend origin: Vercel rewrites `/api/*` to the backend, so the
-session cookie stays first-party. Vite's dev server does the same locally.
+Both services share one domain: Vercel routes `/api/*` to the API and everything else to the
+frontend, so the session cookie stays first-party. Vite's dev server does the same locally.
+Scans, AI fixes and validations run in the worker; the API only queues them.
 
 ```
-backend/    FastAPI app (app/), Celery worker (app/worker), Alembic migrations, tests
+backend/    FastAPI app (app/), Celery worker (app/worker), Alembic migrations, ML pipeline, tests
 frontend/   React app
-docs/       Design references (screen mockups) and project documents
+docs/       Project documents and design references (screen mockups)
+```
+
+## Documents
+
+| Document | What it covers |
+|---|---|
+| [User manual](docs/user-manual/README.md) | Using the application, with screenshots |
+| [Deployment guide](docs/deployment/README.md) | Vercel, the Railway worker, the GitHub App and every environment variable |
+| [API reference](docs/api/reference.md) | Every endpoint, generated from FastAPI ([OpenAPI JSON](docs/api/openapi.json)) |
+| [Test report](docs/test-report.md) | Test results against each SRS functional requirement |
+| [Analysers](docs/analysers.md) | The rules each analyser checks |
+| [AI fixes](docs/ai-fixes.md) | How fixes are generated, validated and delivered |
+| [ML classifier](docs/ml-classifier.md) | The defect classifier and its offline training pipeline |
+
+Regenerate the API reference after changing routes:
+
+```bash
+cd backend && uv run python scripts/export_api_docs.py
 ```
 
 ## Local development
