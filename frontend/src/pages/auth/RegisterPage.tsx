@@ -22,7 +22,7 @@ export default function RegisterPage() {
       return
     }
     const created = await run(() => authApi.register(form))
-    if (created) navigate('/login', { state: { notice: 'Account created. Please log in.' } })
+    if (created) navigate('/login', { state: { notice: 'Account created.' } })
   }
 
   return (

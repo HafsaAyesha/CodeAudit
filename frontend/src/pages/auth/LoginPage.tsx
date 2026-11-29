@@ -24,16 +24,16 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null)
   const [lockedUntil, setLockedUntil] = useState<string | null>(null)
   const [emailError, setEmailError] = useState<string | undefined>()
+  const [passwordError, setPasswordError] = useState<string | undefined>()
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
     setError(null)
     setLockedUntil(null)
-    if (!/^\S+@\S+\.\S+$/.test(email)) {
-      setEmailError('Please enter a valid email address.')
-      return
-    }
-    setEmailError(undefined)
+    const badEmail = !/^\S+@\S+\.\S+$/.test(email)
+    setEmailError(badEmail ? 'Please enter a valid email address.' : undefined)
+    setPasswordError(password ? undefined : 'Please enter your password.')
+    if (badEmail || !password) return
     setBusy(true)
     try {
       const user = await authApi.login({ email, password })
@@ -42,7 +42,10 @@ export default function LoginPage() {
     } catch (err) {
       const detail = errorDetail(err)
       if (detail.code === 'locked' && typeof detail.locked_until === 'string') setLockedUntil(detail.locked_until)
-      else setError(detail.fields?.email ?? detail.message)
+      else if (detail.fields?.email || detail.fields?.password) {
+        setEmailError(detail.fields.email)
+        setPasswordError(detail.fields.password)
+      } else setError(detail.message)
     } finally {
       setBusy(false)
     }
@@ -67,7 +70,7 @@ export default function LoginPage() {
             Forgot password?
           </Link>
         </div>
-        <Field label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
+        <Field label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} error={passwordError} autoComplete="current-password" required />
         <button className="btn p full" type="submit" disabled={busy}>
           {busy ? 'Logging in…' : 'Log In'}
         </button>
