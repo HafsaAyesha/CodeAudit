@@ -7,7 +7,10 @@ from app.core.config import get_settings
 from app.models import Base
 
 config = context.config
-if config.config_file_name is not None:
+# When the API applies migrations itself (app.core.migrations) it passes its connection and
+# keeps its own logging configuration.
+_connection = config.attributes.get("connection")
+if config.config_file_name is not None and _connection is None:
     fileConfig(config.config_file_name)
 
 config.set_main_option("sqlalchemy.url", get_settings().database_url)
@@ -26,6 +29,13 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
+    if _connection is not None:
+        context.configure(
+            connection=_connection, target_metadata=target_metadata, compare_type=True
+        )
+        with context.begin_transaction():
+            context.run_migrations()
+        return
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",

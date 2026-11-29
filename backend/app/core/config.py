@@ -69,6 +69,9 @@ class Settings(BaseSettings):
     ml_model_dir: str = ""
     ml_threads: int = 0  # PyTorch CPU threads; 0 lets PyTorch decide
 
+    # Serverless hosts (Vercel) have no release step: apply migrations when the API starts.
+    migrate_on_startup: bool = False
+
     scan_time_limit_seconds: int = 30 * 60
     session_idle_minutes: int = 60
 
