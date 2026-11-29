@@ -97,13 +97,19 @@ def prepare(
             if conn is None or conn.status != "CONNECTED":
                 raise SnapshotError("GitHub authorization required.")
             try:
+                # FR3.11: access is checked again when the scan runs, not only when it starts.
+                full_name = github.ensure_repository(
+                    conn.installation_id,
+                    project.github_repo_full_name or "",
+                    project.github_repo_id,
+                ).full_name
                 revision = ref or github.branch_head(
-                    conn.installation_id, project.github_repo_full_name or "", project.branch or ""
+                    conn.installation_id, full_name, project.branch or ""
                 )
                 archive = workspace / "source.zip"
                 github.download_zipball(
                     conn.installation_id,
-                    project.github_repo_full_name or "",
+                    full_name,
                     revision,
                     archive,
                     GITHUB_DOWNLOAD_LIMIT,

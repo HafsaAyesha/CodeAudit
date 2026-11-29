@@ -162,6 +162,11 @@ Responses: `204`; `400 wrong_password`; `409 work_running`.
 
 ## GitHub
 
+Every operation on a GitHub repository (project creation, branch change, folder picker,
+Pull Request list, starting a scan, preparing its snapshot in the worker, branch check and fix
+Pull Request) first checks that the user's installation still grants the repository. A missing
+grant answers `409 repository_not_accessible` and leaves the connection valid.
+
 ### `GET /api/github/connection`
 
 Get Connection
@@ -200,11 +205,13 @@ Responses: `200` RepoListOut.
 
 ### `GET /api/github/repositories/{owner}/{repo}/branches`
 
-Branches
+Branches of a repository the installation grants.
 
 Parameters: `owner` (path), `repo` (path).
 
-Responses: `200` object.
+Responses: `200` object; `409 repository_not_accessible` when the installation doesn't grant
+the repository (public repositories included); `409 github_invalid` when GitHub rejects the
+installation (E3.16).
 
 
 ## Local repositories

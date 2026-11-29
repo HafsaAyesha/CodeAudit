@@ -136,6 +136,13 @@ def _github_connection(db: Session, user: User) -> GitHubConnection:
     return conn
 
 
+def _github_failure(db: Session, conn: GitHubConnection, exc: GitHubError) -> ApiError:
+    if exc.auth_failed:  # E3.16: the App was uninstalled or suspended
+        conn.status = "INVALID"
+        db.commit()
+    return github.api_error(exc)
+
+
 @router.get("/projects", response_model=list[ProjectOut])
 def list_projects(user: User = Depends(current_user), db: Session = Depends(get_db)):
     projects = db.scalars(
@@ -155,16 +162,10 @@ def create_project(
     if body.source_type == "GITHUB":
         conn = _github_connection(db, user)
         try:
-            repo = github.get_repository(conn.installation_id, body.github_repo_full_name or "")
+            repo = github.ensure_repository(conn.installation_id, body.github_repo_full_name or "")
             branches = github.list_branches(conn.installation_id, repo.full_name)
         except GitHubError as exc:
-            raise ApiError(
-                409 if exc.auth_failed else 502,
-                "github_error",
-                "This repository isn't accessible through your GitHub connection."
-                if exc.auth_failed
-                else str(exc),
-            ) from exc
+            raise _github_failure(db, conn, exc) from exc
         if body.branch not in branches:
             raise ApiError(
                 422,
@@ -217,11 +218,12 @@ def update_project(
     if project.source_type == "GITHUB" and body.branch and body.branch != project.branch:
         conn = _github_connection(db, user)
         try:
-            branches = github.list_branches(
-                conn.installation_id, project.github_repo_full_name or ""
+            repo = github.ensure_repository(
+                conn.installation_id, project.github_repo_full_name or "", project.github_repo_id
             )
+            branches = github.list_branches(conn.installation_id, repo.full_name)
         except GitHubError as exc:
-            raise ApiError(502, "github_error", str(exc)) from exc
+            raise _github_failure(db, conn, exc) from exc
         if body.branch not in branches:
             raise ApiError(
                 422,
@@ -259,13 +261,16 @@ def folders(project_id: int, user: User = Depends(current_user), db: Session = D
         return {"folders": local_folders(db, local) if local else []}
     conn = _github_connection(db, user)
     try:
+        repo = github.ensure_repository(
+            conn.installation_id, project.github_repo_full_name or "", project.github_repo_id
+        )
         return {
             "folders": github.list_directories(
-                conn.installation_id, project.github_repo_full_name or "", project.branch or ""
+                conn.installation_id, repo.full_name, project.branch or ""
             )
         }
     except GitHubError as exc:
-        raise ApiError(502, "github_error", str(exc)) from exc
+        raise _github_failure(db, conn, exc) from exc
 
 
 # ----------------------------------------------------------------------------- settings

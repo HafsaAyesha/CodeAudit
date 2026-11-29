@@ -120,6 +120,8 @@ def start_scan(
         diff = scan_service.resolve_diff(
             db, project, body.diff_mode, body.pr_number, body.base, body.head
         )
+    elif project.source_type == "GITHUB":
+        scan_service.require_github_repository(db, project)  # FR3.11, checked again in the worker
     scan = scan_service.create_scan(db, project, body.analysers, diff)
     scan_service.enqueue(scan.id)
     db.refresh(scan)
@@ -197,15 +199,17 @@ def pull_requests(
     if conn is None or conn.status != "CONNECTED":
         raise ApiError(409, "github_invalid", "GitHub authorization required.")
     try:
+        repo = github.ensure_repository(
+            conn.installation_id, project.github_repo_full_name or "", project.github_repo_id
+        )
         pulls = github.list_pull_requests(
-            conn.installation_id, project.github_repo_full_name or "", project.branch or ""
+            conn.installation_id, repo.full_name, project.branch or ""
         )
     except github.GitHubError as exc:
         if exc.auth_failed:
             conn.status = "INVALID"
             db.commit()
-            raise ApiError(409, "github_invalid", "GitHub authorization required.") from exc
-        raise ApiError(502, "github_error", str(exc)) from exc
+        raise github.api_error(exc) from exc
     return [
         PullRequestOut(
             number=p.number,

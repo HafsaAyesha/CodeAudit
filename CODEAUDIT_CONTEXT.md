@@ -89,13 +89,13 @@ responsibility; no circular imports between modules; no generic frameworks or ex
 | File | `api/deps.py` | `get_auth`, `current_user` | API / M1 | Existing |
 | File | `api/routes/auth.py` | Register, login, logout, recovery | API / M1 | Existing |
 | File | `api/routes/me.py` | Profile, password, settings, deletion, running-jobs check | API / M1 | Modified (Phase 4: `GET /api/me/running-jobs`, deletion checks running work first, email race answers 409) |
-| File | `api/routes/github.py` | GitHub connection and repositories | API / M1, M6 | Existing |
+| File | `api/routes/github.py` | GitHub connection and repositories | API / M1, M6 | Modified (Phase 5: callback keeps the installation through the OAuth step, owner-approval requests, access check on branches) |
 | File | `api/routes/local_repositories.py` | Local repositories and versions | API / M1 | Existing |
 | File | `api/routes/uploads.py` | Uploads in parts | API / M1 | Existing |
 | File | `api/routes/ai.py` | Provider keys, fixes, validations, deliveries | API / M1, M4 | Existing |
 | File | `api/routes/projects.py`, `scans.py`, `findings.py`, `health.py` | Projects, scans, findings, health | API / M2, M3 | Existing (`projects.py`: rule catalogue needs a session, Phase 3) |
 | File | `services/sessions.py`, `accounts.py`, `email.py` | Sessions, account deletion and its running-work check, SMTP | Service / M1 | Modified (`accounts.py`, Phase 4) |
-| File | `services/github.py` | GitHub App and REST calls | Service / M1, M6 | Existing |
+| File | `services/github.py` | GitHub App and REST calls, repository access check | Service / M1, M6 | Modified (Phase 5: API version 2026-03-10, `ensure_repository`, `RepositoryNotAccessible`, `api_error`; only installation-level 403/404 or any 401 end the connection; `get_repository` removed) |
 | File | `services/repositories.py`, `archives.py`, `storage.py` | Local repositories, ZIP checks, file storage | Service / M1, M6 | Existing |
 | File | `services/provider_keys.py` | Key verification, storage, defaults | Service / M1 | Existing |
 | File | `services/projects.py`, `scans.py`, `findings.py`, `exports.py`, `fixes.py`, `validations.py`, `deliveries.py` | Other modules' business rules | Service / M2–M4 | Existing (`deliveries.py`: takes the account work lock first during PR creation, Phase 4) |
@@ -106,6 +106,7 @@ responsibility; no circular imports between modules; no generic frameworks or ex
 | File | `models/project.py`, `scan.py` | Projects, configuration, scans, findings | Model / M2, M7, M13 | Existing |
 | File | `alembic/versions/20261129_7c1d2e3f4a5b_module_1_check_constraints.py` | Module 1 CHECK constraints | Migration / M1 | New |
 | File | `tests/test_schema.py` | Migrations equal models; Module 1 constraints | Test / M1 | New |
+| File | `tests/test_github.py` | GitHub App connection, callback, access checks, credential exposure | Test / M1 | Modified (Phase 5: 13 tests added) |
 | File | `tests/test_profile.py` | Profile, password, settings, deletion and its restrictions | Test / M1 | Modified (Phase 4: 19 tests added) |
 | Directory | `analysis/`, `fixes/`, `llm/`, `ml/`, `worker/`, `../pipeline/` | See R3 | M4–M13 | Existing |
 
@@ -115,9 +116,14 @@ MK3.4), `pages/projects/*`, `pages/project/*` (other modules), `components/*`, `
 `pages/settings/ProfileTab.tsx` (E3.8 check on Delete Account, Danger zone text),
 `api/auth.ts` (`meApi.runningJobs`), `auth/auth.ts`, `auth/AuthProvider.tsx` and
 `auth/RequireAuth.tsx` (`endSession(notice)` so Log In notices survive the redirect),
-`App.test.tsx` and `pages/project/findings/findings.test.tsx`.
+`App.test.tsx` and `pages/project/findings/findings.test.tsx`. Phase 5 changed
+`pages/settings/GitHubTab.tsx` (count follows Refresh, Authorize disabled while redirecting,
+revoke errors shown) and added `pages/settings/GitHubTab.test.tsx` (MK3.2 tests).
+Phase 5 also changed `api/routes/projects.py`, `api/routes/scans.py`, `services/scans.py`
+(`require_github_repository`), `services/deliveries.py` and `analysis/snapshot.py` to check
+repository access on each operation, and `tests/test_validation.py` (delivery tests stub the check).
 
-**Dependencies (all existing; none added in Phases 2 to 4)**
+**Dependencies (all existing; none added in Phases 2 to 5)**
 
 | Package | Purpose | Layer / module |
 | --- | --- | --- |
@@ -282,8 +288,8 @@ module, with test files). Summary:
 
 ## H. Current development state
 
-- **Last completed task:** Module 1 Phase 4, profile and account management (branch
-  `m1-phase4-profile`).
+- **Last completed task:** Module 1 Phase 5, GitHub App authorization (branch
+  `m1-phase5-github`, stacked on `m1-phase4-profile`).
 - **Current task:** none; waiting for the owner's next phase prompt.
 - **Files being modified:** none.
 - **Limitations:** production can't run scans until the worker is deployed; no ML model; GitHub
@@ -324,6 +330,7 @@ module, with test files). Summary:
 | Bug | Severity | Location | Impact | Proposed fix | Status |
 | --- | --- | --- | --- | --- | --- |
 | Leftover production test account "deploy-check" with a queued scan | Low | Production database | Clutter; can't delete while queued | Delete once the worker runs | Open |
+| GitHub operations reached public repositories not granted to the installation | High | `services/github.py` and callers | SEC-1 / FR3.12: access beyond what the user granted | Check the installation's repository list on every operation | Fixed, M1 Phase 5 |
 | Account deletion not blocked by fix, validation or PR jobs | High | `services/accounts.py` | Deletes data under a running job | Check all four job types (FR3.6) | Fixed, M1 Phase 4 |
 | "Your session has expired." notice never shown | Medium | `auth/AuthProvider.tsx` | E2.7 notice lost; the guard's redirect replaced it | Redirect through `RequireAuth` with the notice | Fixed, M1 Phase 4 |
 | Local version history lacks "Used by" scans | Medium | `api/routes/local_repositories.py`, `LocalReposTab.tsx` | FR3.20 and MK3.3 not met | Add scan numbers per version | Open, M1 Phase 3 |
@@ -348,7 +355,8 @@ module, with test files). Summary:
 
 - **Commands:** `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` (needs a role that can create databases, for `tests/test_schema.py`);
   `cd frontend && npm run lint && npm run build && npm test`.
-- **Last results:** local run on branch `m1-phase4-profile`: backend 288 passed, frontend 74
+- **Last results:** local run on branch `m1-phase5-github`: backend 301 passed, frontend 83
+  passed. Phase 4 run on `m1-phase4-profile`: backend 288 passed, frontend 74
   passed. Phase 3 local run: backend 269 passed, frontend 70 passed. CI on commit `0c5485d` (merged as `59853d2`): backend, frontend and Vercel
   preview checks passed. Earlier full local run: backend 244 passed, frontend 64 passed.
 - **Not run:** live GitHub and LLM tests, the real ML forward-pass test in CI (PyTorch not
@@ -361,7 +369,7 @@ module, with test files). Summary:
 | --- | --- | --- |
 | Railway worker | Owner: Railway token, network access to `backboard.railway.com` | Backlog |
 | Password-reset email check | Owner: try a reset on the live site | Backlog |
-| GitHub App registration | Owner: register the App, add `GITHUB_APP_*` | Not started |
+| GitHub App registration | Owner: register the App on GitHub ([github-app.md](docs/deployment/github-app.md)) and add the five `GITHUB_APP_*` variables in Vercel (only `FRONTEND_URL` is set today) | Not started; blocks live checks of Phase 5 |
 | Trained ML model | Labelled dataset and a training run | Not started |
 
 ## P. Module 1: Authentication and Profile Management
@@ -423,7 +431,8 @@ user, GitHub connection, local repositories and provider keys.
 | 3 | Done: authentication (P.6) | FR1.x, FR2.x, FR3.5 | `test_auth.py`, `App.test.tsx` |
 | 4 | Done: profile and account management (P.7) | FR3.1–FR3.4, FR3.6, FR3.7, E3.1–E3.10 | `test_profile.py`, `App.test.tsx` |
 | 4b | Add "Used by" scans to local version history (API field and MK3.3 column); cross-user tests for upload IDs, local repositories and provider keys | FR3.20, SEC-1 (Module 1 endpoints) | API and LocalReposTab tests |
-| 5 | Live checks once available: reset email on production; GitHub App authorize, cancel, revoke, rejection | FR2.8, FR3.7–3.11 | Manual, recorded in the test report |
+| 5 | Done in code: GitHub App authorization (P.8) | FR3.7–FR3.12, E3.11–E3.18, SI-1.1, SI-1.4 | `test_github.py`, `GitHubTab.test.tsx` |
+| 5b | Live checks once available: reset email on production; GitHub App authorize, cancel, revoke, rejection | FR2.8, FR3.7–3.11 | Manual, recorded in the test report |
 
 Phases 3 and 4 changed no architecture and added no dependencies. The FR3.6 row in
 `docs/test-report.md` was corrected in Phase 4; correct the FR3.20 row when 4b lands.
@@ -545,7 +554,86 @@ Phases 3 and 4 changed no architecture and added no dependencies. The FR3.6 row 
 - **Not in scope (unchanged):** GitHub App integration, repository management, ZIP uploads, LLM
   credentials.
 
+### P.8 Phase 5 record: GitHub App authorization (29 Nov 2026)
+
+- **Status:** complete in code and automated tests. **Not verified live:** the GitHub App isn't
+  registered yet and no `GITHUB_APP_*` variable is set in Vercel, so no real installation was
+  made.
+- **Requirements:** FR3.7 to FR3.12, E3.11 to E3.18, SI-1.1, SI-1.2, SI-1.4, SEC-3, SDS 3.5.4 and
+  the GitHub Connection state diagram (CONNECTED, INVALID), mockup MK3.2.
+- **Already correct and kept:**
+  - Separate from CodeAudit login: the App is authorized from a signed-in session, and no
+    GitHub sign-in exists.
+  - Connect returns the App's install URL, with a random state tied to the user in an HttpOnly
+    cookie limited to `/api/github`.
+  - The callback trusts no installation id from the URL: GitHub must confirm, with the user's
+    one-time OAuth token, that this GitHub user can reach the installation. The token is used
+    once and never stored.
+  - Stored per SDS 3.5.4: installation id, account login and type, status, connected and last
+    refreshed times, plus the repository count (FR3.9).
+  - Installation tokens are fetched for each call and never stored. The App private key and
+    client secret come only from environment variables.
+  - The repository list is reloaded from GitHub on every Refresh (no webhooks); a failure keeps
+    the last list.
+  - Manage access opens the installation settings on GitHub in a new tab.
+  - Revoke asks first, then removes the link; projects keep their history.
+  - GitHub refusing the installation marks it INVALID and shows "GitHub authorization
+    required" with the Authorize button.
+  - Permissions shown and documented are exactly SI-1.4: Metadata read, Contents and Pull
+    requests read and write.
+- **Fixed:**
+  - **Access to repositories not granted (security, high).** An installation token can read any
+    public repository, so creating a project, listing branches or Pull Requests, the folder
+    picker, scans and fix Pull Requests worked on public repositories the user never granted,
+    and kept working on a repository after its grant was removed. Every operation now checks
+    the installation's own repository list first (`github.ensure_repository`, matched by
+    repository id once a project exists), including again in the worker before download.
+  - **A missing repository ended the whole connection.** Any 403 or 404, even for one
+    repository or branch, marked the connection INVALID. Now only a 401, or a 403 or 404 on the
+    installation itself, does; a repository out of reach answers 409
+    `repository_not_accessible`.
+  - **Full scans after revoke** were queued and failed in the worker; Start Scan now refuses them
+    at once ("GitHub authorization required.") (FR3.11).
+  - **Wrong installation after the OAuth step.** When GitHub redirected without the OAuth code,
+    the installation id was lost and the lowest-numbered installation the user could reach was
+    linked. It is now kept in the state cookie.
+  - **Owner approval pending** (`setup_action=request`) looped back to the install page; it now
+    ends with "GitHub authorization was not completed."
+  - REST API version header was 2022-11-28; SI-1.1 names 2026-03-10. Checked GitHub's published
+    breaking changes for that version: none affect the endpoints or fields CodeAudit uses.
+  - The connection card's repository count didn't follow Refresh; Authorize could be clicked
+    twice; a failed revoke gave no message.
+- **Decisions:**
+  - Revoke removes CodeAudit's link only. It doesn't uninstall the App on GitHub, because an
+    installation (for example an organization's) can be linked by several CodeAudit users;
+    uninstalling is done on GitHub, as FR3.6 already says for account deletion.
+  - No new connection statuses. The prompt's UI states map to existing ones: Not connected, a
+    disabled Authorize button while redirecting (Connecting), Connected, "Refreshing…"
+    (Synchronizing), the error alert (Error), INVALID (Revoked), and the refreshed count and
+    list (Access changed). The SDS has only CONNECTED and INVALID.
+  - No webhooks (SRS scope excludes them).
+- **Tests:** backend 13 new tests: installation named by GitHub kept through OAuth, owner
+  approval, another user's state refused, connection per user, refresh count and time, public
+  repository not granted, removed repository blocks its project only, repository-level 404
+  keeps the connection, revoke blocks scans and keeps projects, uninstall blocks scans, worker
+  re-check, no token or secret in responses, redirects or logs, session required. The API
+  version is asserted on every repository listing. Frontend 9 new tests for MK3.2 (E3.11,
+  E3.12, FR3.9, FR3.10, FR3.12, E3.14 to E3.18). The access-check, OAuth-step,
+  owner-approval and scan-start tests fail on the old code.
+- **Results:** backend `ruff` clean, `pytest` 301 passed (288 + 13); frontend `oxlint`,
+  `tsc -b`, `vite build` clean, `vitest` 83 passed (74 + 9).
+- **Integration:** uses Phase 3 sessions (`current_user`, `get_auth`), Phase 4 settings screens;
+  Repository Integration (`services/github.py`, `analysis/snapshot.py`) stays the only GitHub
+  client. `require_github_repository` in `services/scans.py` is what later phases call before
+  GitHub work. No schema change, no new dependency.
+- **Known issues:** the access check adds one repository-list call (up to 100 repositories a
+  page) to each GitHub operation; fine at the SRS limits, revisit if installations with
+  thousands of repositories appear.
+
 ## O. Next tasks
+
+0. Owner: register the GitHub App and set `GITHUB_APP_*` in Vercel; then run the live Phase 5
+   checks (authorize, cancel, manage access and refresh, revoke, uninstall on GitHub).
 
 1. Module 1 Phase 4b: "Used by" scans in local version history (FR3.20) and cross-user tests for
    Module 1 endpoints (SEC-1).

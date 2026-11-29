@@ -3,7 +3,7 @@
 import secrets
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -90,8 +90,7 @@ def _github_failure(db: Session, conn: GitHubConnection, exc: GitHubError) -> Ap
     if exc.auth_failed:
         conn.status = "INVALID"
         db.commit()
-        return ApiError(409, "github_invalid", "GitHub authorization required.")
-    return ApiError(502, "github_error", str(exc))
+    return github.api_error(exc)
 
 
 @router.get("/connection", response_model=ConnectionOut)
@@ -106,18 +105,21 @@ def start_connect(user: User = Depends(current_user)):
     if not settings.github_configured:
         raise ApiError(503, "github_not_configured", "GitHub integration is not configured.")
     state = secrets.token_urlsafe(24)
-    response_body = {"url": github.install_url(state)}
-    response = JSONResponse(response_body)
+    response = JSONResponse({"url": github.install_url(state)})
+    _set_state_cookie(response, f"{user.id}:{state}")
+    return response
+
+
+def _set_state_cookie(response: Response, value: str) -> None:
     response.set_cookie(
         STATE_COOKIE,
-        f"{user.id}:{state}",
+        value,
         max_age=15 * 60,
         httponly=True,
-        secure=settings.is_production,
+        secure=get_settings().is_production,
         samesite="lax",
         path="/api/github",
     )
-    return response
 
 
 def _back_to_settings(**params: str) -> RedirectResponse:
@@ -150,15 +152,25 @@ def callback(
     except ApiError:
         return RedirectResponse(f"{settings.frontend_url.rstrip('/')}/login", status_code=303)
 
-    expected = request.cookies.get(STATE_COOKIE, "")
+    # Cookie: "<user id>:<state>", plus ":<installation id>" once GitHub has named one.
+    parts = request.cookies.get(STATE_COOKIE, "").split(":") + ["", "", ""]
+    expected_user, expected_state, pending_installation = parts[:3]
     if not state:
         return _back_to_settings(error="GitHub authorization was not completed.")
-    if not secrets.compare_digest(expected, f"{user.id}:{state}"):
+    if not secrets.compare_digest(f"{expected_user}:{expected_state}", f"{user.id}:{state}"):
         return _back_to_settings(error="GitHub authorization could not be verified. Try again.")
+    if setup_action == "request":
+        # An organization member asked an owner to approve the install; nothing to link yet.
+        return _back_to_settings(error="GitHub authorization was not completed.")
+    if installation_id is None and pending_installation.isdigit():
+        installation_id = int(pending_installation)
     if not code:
         if installation_id:
-            # Installed without the OAuth step: ask GitHub to authorize the user, keeping state.
-            return RedirectResponse(github.authorize_url(state), status_code=303)
+            # Installed without the OAuth step: ask GitHub to authorize the user. The
+            # installation id is kept in the state cookie so the right one is linked after.
+            response = RedirectResponse(github.authorize_url(state), status_code=303)
+            _set_state_cookie(response, f"{user.id}:{state}:{installation_id}")
+            return response
         return _back_to_settings(error="GitHub authorization was not completed.")
     try:
         user_token = github.exchange_user_code(code)
@@ -212,7 +224,8 @@ def branches(
 ) -> dict[str, list[str]]:
     conn = _require_connection(db, user)
     try:
-        return {"branches": github.list_branches(conn.installation_id, f"{owner}/{repo}")}
+        found = github.ensure_repository(conn.installation_id, f"{owner}/{repo}")
+        return {"branches": github.list_branches(conn.installation_id, found.full_name)}
     except GitHubError as exc:
         raise _github_failure(db, conn, exc) from exc
 

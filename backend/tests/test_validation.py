@@ -232,6 +232,11 @@ def as_github(db):
     return convert
 
 
+def granted(installation_id, full_name, repo_id=None):
+    """The installation grants the repository (FR3.12 access check)."""
+    return github.Repo(1, full_name, full_name.split("/")[1], True, "main", None)
+
+
 def test_pull_request_delivery(
     user_client, fake, inline, fix_inline, validate_inline, as_github, monkeypatch, db
 ):
@@ -246,6 +251,7 @@ def test_pull_request_delivery(
 
     branches = {"main"}
     created: dict = {}
+    monkeypatch.setattr(github, "ensure_repository", granted)
     monkeypatch.setattr(github, "branch_exists", lambda inst, repo, name: name in branches)
     monkeypatch.setattr(github, "file_at", lambda inst, repo, path, ref: TWO.decode())
 
@@ -297,6 +303,7 @@ def test_github_error_keeps_fixes_approved(
         json={"fix_ids": [cards[0]["id"]]},
     )
     as_github(project_id)
+    monkeypatch.setattr(github, "ensure_repository", granted)
     monkeypatch.setattr(github, "branch_exists", lambda *a: False)
     monkeypatch.setattr(github, "file_at", lambda *a: TWO.decode())
 

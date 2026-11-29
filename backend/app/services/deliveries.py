@@ -131,6 +131,8 @@ def _github_error(db: Session, conn: GitHubConnection, exc: github.GitHubError) 
     if exc.auth_failed:
         conn.status = "INVALID"
         db.commit()
+    if isinstance(exc, github.RepositoryNotAccessible):
+        return github.api_error(exc)
     return ApiError(502, "github_error", str(exc))
 
 
@@ -141,7 +143,10 @@ def check_branch(db: Session, project: Project, name: str) -> bool:
         raise ApiError(422, "validation_error", "Enter a valid branch name.")
     conn = _connection(db, project)
     try:
-        return github.branch_exists(conn.installation_id, project.github_repo_full_name or "", name)
+        repo = github.ensure_repository(
+            conn.installation_id, project.github_repo_full_name or "", project.github_repo_id
+        )
+        return github.branch_exists(conn.installation_id, repo.full_name, name)
     except github.GitHubError as exc:
         raise _github_error(db, conn, exc) from exc
 
@@ -171,9 +176,11 @@ def create_pull_request(db: Session, project: Project, branch: str, title: str) 
         raise ApiError(404, "not_found", "Project not found.")
     scan, fixes = _require(db, project)
     conn = _connection(db, project)
-    repo = project.github_repo_full_name or ""
     sha = scan.head_revision or ""
     try:
+        repo = github.ensure_repository(
+            conn.installation_id, project.github_repo_full_name or "", project.github_repo_id
+        ).full_name
         if github.branch_exists(conn.installation_id, repo, branch):
             raise ApiError(
                 409,

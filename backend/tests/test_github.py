@@ -8,8 +8,9 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import select
 
 from app.core.config import get_settings
-from app.models import GitHubConnection
+from app.models import GitHubConnection, Project
 from app.services import github
+from tests.test_scans import analysers  # noqa: F401  (fixture)
 
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 PEM = KEY.private_bytes(
@@ -44,6 +45,7 @@ class FakeGitHub:
     def __init__(self):
         self.user_installations = [42]
         self.installation_status = 200
+        self.repos = list(REPOS)  # repositories the installation grants
         self.calls: list[str] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -64,12 +66,18 @@ class FakeGitHub:
                 return httpx.Response(self.installation_status, json={"message": "Not Found"})
             if path.endswith("/access_tokens"):
                 return httpx.Response(201, json={"token": "inst-token"})
+            installation = int(path.split("/")[3])
             return httpx.Response(
-                200, json={"id": 42, "account": {"login": "acme-labs", "type": "Organization"}}
+                200,
+                json={
+                    "id": installation,
+                    "account": {"login": "acme-labs", "type": "Organization"},
+                },
             )
         if path == "/installation/repositories":
             assert auth == "Bearer inst-token"
-            return httpx.Response(200, json={"repositories": REPOS})
+            assert request.headers["x-github-api-version"] == "2026-03-10"  # SI-1.1
+            return httpx.Response(200, json={"repositories": self.repos})
         if path == "/repos/acme-labs/payments-service/branches":
             return httpx.Response(200, json=[{"name": "main"}, {"name": "feature/x"}])
         return httpx.Response(404)
@@ -192,3 +200,214 @@ def test_not_configured(user_client):
 def test_callback_without_session_goes_to_login(client, gh):
     response = client.get("/api/github/callback", params={"state": "x"}, follow_redirects=False)
     assert response.headers["location"].endswith("/login")
+
+
+# ------------------------------------------------------------------ Phase 5 additions
+
+
+class PublicRepoGitHub(FakeGitHub):
+    """Like GitHub, an installation token can also read public repositories it wasn't
+    granted, so only the installation's own list proves access."""
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/repos/someone/public-lib/branches":
+            return httpx.Response(200, json=[{"name": "main"}])
+        if request.url.path == "/repos/someone/public-lib":
+            return httpx.Response(
+                200,
+                json={
+                    "id": 77,
+                    "full_name": "someone/public-lib",
+                    "name": "public-lib",
+                    "private": False,
+                    "default_branch": "main",
+                },
+            )
+        return super().__call__(request)
+
+
+@pytest.fixture
+def gh_public(gh):
+    fake = PublicRepoGitHub()
+    github.set_transport(httpx.MockTransport(fake))
+    return fake
+
+
+def _github_project(client, full_name="acme-labs/payments-service"):
+    return client.post(
+        "/api/projects",
+        json={
+            "name": full_name.split("/")[1],
+            "source_type": "GITHUB",
+            "github_repo_full_name": full_name,
+            "branch": "main",
+        },
+    )
+
+
+def test_install_without_oauth_links_the_installation_github_named(user_client, gh, db):
+    gh.user_installations = [7, 42]
+    url = user_client.post("/api/github/connect").json()["url"]
+    state = parse_qs(urlparse(url).query)["state"][0]
+    first = user_client.get(
+        "/api/github/callback",
+        params={"state": state, "installation_id": 42, "setup_action": "install"},
+        follow_redirects=False,
+    )
+    assert first.headers["location"].startswith("https://github.com/login/oauth/authorize?")
+    second = user_client.get(
+        "/api/github/callback", params={"state": state, "code": "abc"}, follow_redirects=False
+    )
+    assert second.headers["location"].endswith("?connected=1")
+    assert db.scalar(select(GitHubConnection)).installation_id == 42  # not the other one, 7
+
+
+def test_install_waiting_for_owner_approval_links_nothing(user_client, gh, db):
+    url = user_client.post("/api/github/connect").json()["url"]
+    state = parse_qs(urlparse(url).query)["state"][0]
+    response = user_client.get(
+        "/api/github/callback",
+        params={"state": state, "code": "abc", "setup_action": "request"},
+        follow_redirects=False,
+    )
+    assert "was+not+completed" in response.headers["location"]
+    assert db.scalar(select(GitHubConnection)) is None
+
+
+def test_state_from_another_user_is_refused(user_client, gh, db):
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+    from tests.conftest import login, register
+
+    url = user_client.post("/api/github/connect").json()["url"]
+    state = parse_qs(urlparse(url).query)["state"][0]
+    other = TestClient(create_app())
+    register(other, email="omar@example.com")
+    login(other, email="omar@example.com")
+    other.post("/api/github/connect")  # Omar's own state cookie
+    response = other.get(
+        "/api/github/callback",
+        params={"state": state, "code": "abc", "installation_id": 42},
+        follow_redirects=False,
+    )
+    assert "could+not+be+verified" in response.headers["location"]
+    assert db.scalar(select(GitHubConnection)) is None
+
+
+def test_connection_belongs_to_its_user_only(user_client, gh):
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+    from tests.conftest import login, register
+
+    connect(user_client)
+    other = TestClient(create_app())
+    register(other, email="omar@example.com")
+    login(other, email="omar@example.com")
+    assert other.get("/api/github/connection").json()["connected"] is False
+    assert other.get("/api/github/repositories").status_code == 409
+    assert other.delete("/api/github/connection").status_code == 204
+    assert user_client.get("/api/github/connection").json()["connected"] is True
+
+
+def test_refresh_updates_count_and_time(user_client, gh, db):
+    connect(user_client)
+    db.execute(
+        GitHubConnection.__table__.update().values(
+            last_refreshed_at=github.utcnow().replace(year=2025)
+        )
+    )
+    db.commit()
+    gh.repos = REPOS[:1]  # access to one repository removed on GitHub (FR3.10)
+    body = user_client.get("/api/github/repositories").json()
+    assert [r["full_name"] for r in body["repositories"]] == ["acme-labs/payments-service"]
+    connection = user_client.get("/api/github/connection").json()
+    assert connection["repository_count"] == 1
+    assert connection["last_refreshed_at"].startswith("2026")
+
+
+def test_public_repository_not_granted_is_refused(user_client, gh_public):
+    connect(user_client)
+    branches = user_client.get("/api/github/repositories/someone/public-lib/branches")
+    assert branches.status_code == 409
+    assert branches.json()["detail"]["code"] == "repository_not_accessible"
+    created = _github_project(user_client, "someone/public-lib")
+    assert created.status_code == 409
+    assert created.json()["detail"]["code"] == "repository_not_accessible"
+    # One repository out of reach doesn't end the whole connection.
+    assert user_client.get("/api/github/connection").json()["status"] == "CONNECTED"
+
+
+def test_removed_repository_blocks_its_project_only(user_client, gh, analysers, db):
+    connect(user_client)
+    project_id = _github_project(user_client).json()["id"]
+    gh.repos = REPOS[1:]  # payments-service removed from the installation on GitHub
+    response = user_client.post(f"/api/projects/{project_id}/scans", json={"analysers": ["STATIC"]})
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "repository_not_accessible"
+    assert user_client.get(f"/api/projects/{project_id}/folders").status_code == 409
+    assert user_client.get(f"/api/projects/{project_id}/pull-requests").status_code == 409
+    assert db.scalar(select(GitHubConnection)).status == "CONNECTED"
+    assert user_client.get(f"/api/projects/{project_id}").status_code == 200  # history kept
+
+
+def test_repository_level_404_keeps_the_connection(user_client, gh, db):
+    connect(user_client)
+    # A granted repository whose branch list is missing: GitHub answers 404.
+    response = user_client.get("/api/github/repositories/acme-labs/shared-utils/branches")
+    assert response.status_code == 502
+    assert db.scalar(select(GitHubConnection)).status == "CONNECTED"
+
+
+def test_revoked_authorization_blocks_scans_and_keeps_projects(user_client, gh, analysers):
+    connect(user_client)
+    project_id = _github_project(user_client).json()["id"]
+    assert user_client.delete("/api/github/connection").status_code == 204
+    response = user_client.post(f"/api/projects/{project_id}/scans", json={"analysers": ["STATIC"]})
+    assert response.status_code == 409
+    assert response.json()["detail"]["message"] == "GitHub authorization required."
+    assert user_client.get(f"/api/projects/{project_id}").status_code == 200
+
+
+def test_uninstalled_app_blocks_scans(user_client, gh, analysers, db):
+    connect(user_client)
+    project_id = _github_project(user_client).json()["id"]
+    gh.installation_status = 404
+    response = user_client.post(f"/api/projects/{project_id}/scans", json={"analysers": ["STATIC"]})
+    assert response.status_code == 409 and response.json()["detail"]["code"] == "github_invalid"
+    assert db.scalar(select(GitHubConnection)).status == "INVALID"
+
+
+def test_worker_checks_access_again(user_client, gh, analysers, db):
+    from app.analysis.snapshot import SnapshotError, prepare
+
+    connect(user_client)
+    project_id = _github_project(user_client).json()["id"]
+    gh.repos = []
+    project = db.get(Project, project_id)
+    with pytest.raises(SnapshotError, match="isn't accessible"):
+        prepare(db, project, [])
+
+
+def test_no_token_or_secret_reaches_the_browser_or_logs(user_client, gh, caplog):
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    response = connect(user_client)
+    pages = [
+        response.headers.get("location", ""),
+        user_client.get("/api/github/connection").text,
+        user_client.get("/api/github/repositories").text,
+    ]
+    for secret in ("user-token", "inst-token", "secret", "PRIVATE KEY"):
+        assert all(secret not in page for page in pages)
+        assert secret not in caplog.text
+    cookie = user_client.post("/api/github/connect").headers["set-cookie"]
+    assert "HttpOnly" in cookie and "Path=/api/github" in cookie
+
+
+def test_connection_requires_a_session(client):
+    assert client.get("/api/github/connection").status_code == 401
+    assert client.post("/api/github/connect").status_code == 401
+    assert client.delete("/api/github/connection").status_code == 401

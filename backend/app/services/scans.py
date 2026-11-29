@@ -79,6 +79,24 @@ class DiffTarget:
         return f"compare:{self.base_ref}...{self.head_ref}"
 
 
+def require_github_repository(db: Session, project: Project) -> tuple[GitHubConnection, str]:
+    """FR3.11: a GitHub project is scanned only while the user's installation is valid and
+    still grants its repository. Returns the connection and the repository's current name."""
+    conn = db.query(GitHubConnection).filter_by(user_id=project.user_id).one_or_none()
+    if conn is None or conn.status != "CONNECTED":
+        raise ApiError(409, "github_invalid", "GitHub authorization required.")
+    try:
+        repo = github.ensure_repository(
+            conn.installation_id, project.github_repo_full_name or "", project.github_repo_id
+        )
+    except github.GitHubError as exc:
+        if exc.auth_failed:
+            conn.status = "INVALID"
+            db.commit()
+        raise github.api_error(exc) from exc
+    return conn, repo.full_name
+
+
 def resolve_diff(
     db: Session,
     project: Project,
@@ -92,10 +110,7 @@ def resolve_diff(
         raise ApiError(
             422, "validation_error", "Diff-aware scans are available for GitHub projects only."
         )
-    conn = db.query(GitHubConnection).filter_by(user_id=project.user_id).one_or_none()
-    if conn is None or conn.status != "CONNECTED":
-        raise ApiError(409, "github_invalid", "GitHub authorization required.")
-    repo = project.github_repo_full_name or ""
+    conn, repo = require_github_repository(db, project)
     try:
         if mode == "PULL_REQUEST":
             if not pr_number:
