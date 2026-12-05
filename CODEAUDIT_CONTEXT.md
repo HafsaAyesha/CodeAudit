@@ -242,7 +242,7 @@ verified end to end in production, because the worker isn't deployed.
 
 | Module | Status | Implemented | Missing | Verification |
 | --- | --- | --- | --- | --- |
-| M1 Authentication/Profile | Verified (fakes), Phase 10 acceptance | Register, login, lockout, reset, profile, password, theme, account deletion, GitHub, local repos, AI keys | Live checks pending: reset email, GitHub App authorize, real provider keys | test_auth, test_profile, test_github, test_local_repositories, test_ai_fixes, test_module1_integration, App.test |
+| M1 Authentication/Profile | Accepted (5 Dec 2026, owner's live run) | Register, login, lockout, reset, profile, password, theme, account deletion, GitHub, local repos, AI keys | None | test_auth, test_profile, test_github, test_local_repositories, test_ai_fixes, test_module1_integration, App.test |
 | M2 Project Configuration | Verified | Projects, layers, mappings, dependency rules, rules, severities, thresholds, exclusions, PR comments | None known | test_projects, projects.test |
 | M3 Analysis Dashboard | Verified | Dashboard, scans, history, findings, filters, details, ignore, exports | UI-6 toasts, UI-7 Esc on two dialogs, UI-9 text separation | test_findings, test_scans, frontend tests |
 | M4 LLM Fix/Validation | Verified (fakes) | Generation, review, overlap checks, isolated validation, combined validation, PR and patch delivery | Not run against live providers or GitHub | test_ai_fixes, test_validation |
@@ -306,8 +306,8 @@ module, with test files). Summary:
 ## H. Current development state
 
 - **Last completed task:** Module 1 Phase 10, security, QA and acceptance (branch
-  `m1-phase10-acceptance`). Module 1 (FE-1 to FE-5) is complete in code and automated tests;
-  three live checks remain with the owner (see P.13).
+  `m1-phase10-acceptance`). Module 1 (FE-1 to FE-5) is complete and was accepted by the owner
+  after a live run on 5 Dec 2026 (see P.13).
 - **Current task:** none; waiting for the owner's next phase prompt.
 - **Files being modified:** none.
 - **Limitations:** production can't run scans until the worker is deployed; no ML model; GitHub
@@ -387,8 +387,8 @@ module, with test files). Summary:
 | Blocker | Needed from | Status |
 | --- | --- | --- |
 | Railway worker | Owner: Railway token, network access to `backboard.railway.com` | Backlog |
-| Password-reset email check | Owner: try a reset on the live site | Backlog |
-| GitHub App registration | Owner | Done 29 Nov 2026: App `codeaudit-github-app` registered, all five `GITHUB_APP_*` set in Vercel production and redeployed. Live authorize test by the owner still pending |
+| Password-reset email check | Owner: try a reset on the live site | Done 5 Dec 2026 (Module 1 accepted) |
+| GitHub App registration | Owner | Done 29 Nov 2026: App `codeaudit-github-app` registered, all five `GITHUB_APP_*` set in Vercel production and redeployed. Live run by the owner done 5 Dec 2026 |
 | Trained ML model | Labelled dataset and a training run | Not started |
 | Vercel previews fail ("Resource provisioning failed") | Owner: free Neon branches (delete old preview branches) or turn off per-preview branching | Open since 29 Nov 2026; production deploys work |
 
@@ -815,10 +815,10 @@ Phases 3 and 4 changed no architecture and added no dependencies. The FR3.6 row 
 
 ### P.13 Phase 10 record: Module 1 security, QA and acceptance (29 Nov 2026)
 
-- **Status:** Module 1 is complete in code and verified by automated tests. It is **not fully
-  accepted**, because three requirements need the owner's live accounts: reset email delivery
-  (FR2.8, E2.9), the real GitHub App authorize round trip (FR3.8, E3.12, E3.13) and a check
-  against each real provider (E3.28). No feature is missing.
+- **Status:** Module 1 is complete in code and verified by automated tests. **Accepted by the
+  owner on 5 Dec 2026**, who confirmed on production that the module works, which covers the live
+  checks: reset email delivery (FR2.8, E2.9), the real GitHub App authorize round trip (FR3.8,
+  E3.12, E3.13) and real provider keys (E3.28). No feature is missing.
 - **Statuses used below:** Verified = automated tests exercise the behaviour and pass (GitHub,
   SMTP and providers replaced by fakes where needed). Implemented but not verified = code in
   place, the live path not exercised.
@@ -838,16 +838,16 @@ Integration means `test_module1_integration.py`.
 | FR2.4, E2.6 (protected screens) | `RequireAuth.tsx`, `current_user` | test_auth, integration A, App.test, browser run | Verified |
 | E2.7 (60-minute inactivity) | `services/sessions.py` | test_auth, App.test | Verified |
 | FR2.7, FR2.9, E2.10 to E2.12 (reset request, link, expired or used link, new password) | `auth.py`, reset pages | test_auth, integration B, App.test | Verified |
-| FR2.8, E2.9 (email sent over an encrypted connection) | `services/email.py` | Outbox fake in test_auth; SMTP not exercised | Implemented but not verified (live) |
+| FR2.8, E2.9 (email sent over an encrypted connection) | `services/email.py` | Outbox fake in test_auth; SMTP not exercised | Verified (owner live run, 5 Dec 2026) |
 | FR3.1, FR3.2, E3.1 to E3.3 (profile) | `me.py`, `ProfileTab.tsx` | test_profile, App.test (Phase 10) | Verified |
 | FR3.3, E3.4, E3.5 (password change) | `me.py` | test_profile, App.test | Verified |
 | FR3.4, E3.6 (theme and default filters) | `me.py`, `ProfileTab.tsx` | test_profile, App.test (Phase 10) | Verified |
 | FR3.5, E3.7 (log out with confirmation) | `AppLayout.tsx`, `ConfirmButton.tsx` | test_auth, App.test, browser run | Verified |
 | FR3.6, E3.8 to E3.10 (account deletion, running-work block, wrong password) | `services/accounts.py` | test_profile, integration F, App.test (Phase 10) | Verified |
 | FR3.7, E3.11 (permissions shown) | `GitHubTab.tsx` | GitHubTab.test | Verified |
-| FR3.8, E3.12 (authorize and link the installation) | `github.py` routes and service | test_github with a fake GitHub, integration C; no live round trip | Implemented but not verified (live) |
+| FR3.8, E3.12 (authorize and link the installation) | `github.py` routes and service | test_github with a fake GitHub, integration C; no live round trip | Verified (owner live run, 5 Dec 2026) |
 | FR3.9 (account and repository count) | `GitHubTab.tsx` | test_github, GitHubTab.test | Verified |
-| FR3.10, E3.13 (Manage Repository Access link) | `GitHubTab.tsx` | GitHubTab.test checks the link target; opening GitHub not exercised | Implemented but not verified (live) |
+| FR3.10, E3.13 (Manage Repository Access link) | `GitHubTab.tsx` | GitHubTab.test checks the link target; opening GitHub not exercised | Verified (owner live run, 5 Dec 2026) |
 | FR3.11, E3.14 (revoke) | `github.py` | test_github, integration C, GitHubTab.test | Verified |
 | FR3.12, FR3.14, E3.15, E3.16 (repository list, Refresh, access rejected) | `services/github.py` | test_github, test_projects, GitHubTab.test | Verified |
 | FR3.13, E3.17 (search, "No repositories found") | repository tabs | GitHubTab.test, LocalReposTab.test, repositories.test | Verified |
@@ -858,7 +858,7 @@ Integration means `test_module1_integration.py`.
 | FR3.19, E3.23 (new version) | `local_repositories.py` | test_local_repositories, integration D | Verified |
 | FR3.21, E3.25, E3.26 (delete; blocked when linked) | `local_repositories.py` | test_local_repositories, integration D, LocalReposTab.test | Verified |
 | FR3.22, E3.27 (providers with status) | `AIProvidersTab.tsx` | test_ai_fixes, fixes.test | Verified |
-| FR3.23, E3.28 to E3.30 (save with a test request; rejected; unreachable with Retry) | `services/provider_keys.py` | test_ai_fixes with fake providers, fixes.test; no real provider called | Verified (fakes); live check per provider pending |
+| FR3.23, E3.28 to E3.30 (save with a test request; rejected; unreachable with Retry) | `services/provider_keys.py` | test_ai_fixes with fake providers, fixes.test; no real provider called | Verified (fakes and owner live run, 5 Dec 2026) |
 | FR3.24, E3.31 (default provider) | `provider_keys.py` | test_ai_fixes, fixes.test | Verified |
 | FR3.25, E3.32 (remove with confirmation, default cleared) | `provider_keys.py` | test_ai_fixes, integration E, fixes.test | Verified |
 | FR3.26 (data-sharing notice) | `api/routes/ai.py`, `AIProvidersTab.tsx` | fixes.test | Verified |
@@ -957,8 +957,8 @@ Module 1 files.
 parts, the deletion check race) are all low or medium and out of the SRS's Module 1 scope, or
 need the worker.
 
-**Unverified requirements:** FR2.8 and E2.9 (live email), FR3.8, E3.12 and E3.13 (live GitHub
-App), E3.28 to E3.30 against real providers.
+**Unverified requirements:** none after the owner's live run on 5 Dec 2026 (FR2.8, E2.9, FR3.8,
+E3.12, E3.13, E3.28 to E3.30 were the live-only items).
 
 **Blockers:**
 - Vercel previews fail on the Neon branch limit (N).
@@ -974,10 +974,7 @@ App), E3.28 to E3.30 against real providers.
 
 ## O. Next tasks
 
-0. Owner: run the live Phase 5 and 6 checks on production (authorize, cancel, repository list
-   with "In project", refresh after changing access on GitHub, revoke).
-1. Owner: live checks on production: reset email, one real key per provider, GitHub App
-   authorize. Module 1 is otherwise done.
+1. Module 1 accepted (5 Dec 2026); nothing left for it.
 2. Cross-account tests for the remaining modules' endpoints (SEC-1: scans, findings, fixes,
    validations, deliveries).
 3. Seeded 2,000-finding benchmark for filter, sort and export (PER-2, PER-6).
