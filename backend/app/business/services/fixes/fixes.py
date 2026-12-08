@@ -5,7 +5,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.business.exceptions.errors import ApiError
+from app.business.exceptions import BusinessError, ErrorKind
 from app.business.rules.catalogue import RULES_BY_ID
 from app.business.services.findings.findings import resolve_scan
 from app.business.services.profile import provider_keys
@@ -55,7 +55,11 @@ def is_current(db: Session, project: Project, scan: Scan) -> bool:
 def _fixable_scan(db: Session, project: Project) -> Scan:
     scan = resolve_scan(db, project, None)
     if not is_current(db, project, scan):
-        raise ApiError(409, "scan_outdated", "Scan the current version before requesting AI fixes.")
+        raise BusinessError(
+            ErrorKind.CONFLICT,
+            "scan_outdated",
+            "Scan the current version before requesting AI fixes.",
+        )
     return scan
 
 
@@ -63,14 +67,16 @@ def _choose_provider(db: Session, project: Project, provider: str | None) -> str
     if provider:
         provider = provider.upper()
         if provider not in PROVIDERS:
-            raise ApiError(422, "validation_error", "Unknown provider.")
+            raise BusinessError(ErrorKind.INVALID, "validation_error", "Unknown provider.")
         if provider_keys.usable_key(db, project.user_id, provider) is None:
             label = get_provider(provider).label
-            raise ApiError(409, "no_provider", f"{label} has no verified key. {NO_PROVIDER}")
+            raise BusinessError(
+                ErrorKind.CONFLICT, "no_provider", f"{label} has no verified key. {NO_PROVIDER}"
+            )
         return provider
     default = provider_keys.default_provider(db, project.user_id)
     if default is None:
-        raise ApiError(409, "no_provider", NO_PROVIDER)
+        raise BusinessError(ErrorKind.CONFLICT, "no_provider", NO_PROVIDER)
     return default
 
 
@@ -89,10 +95,12 @@ def request_fixes(
 ) -> list[FixSuggestion]:
     ids = list(dict.fromkeys(finding_ids))
     if not ids:
-        raise ApiError(422, "validation_error", "Select at least one finding.")
+        raise BusinessError(ErrorKind.INVALID, "validation_error", "Select at least one finding.")
     if len(ids) > MAX_PER_REQUEST:
-        raise ApiError(
-            422, "validation_error", f"Select at most {MAX_PER_REQUEST} findings per request."
+        raise BusinessError(
+            ErrorKind.INVALID,
+            "validation_error",
+            f"Select at most {MAX_PER_REQUEST} findings per request.",
         )
     chosen = _choose_provider(db, project, provider)
     scan = _fixable_scan(db, project)
@@ -107,8 +115,8 @@ def request_fixes(
     ).all()
     found = {f.id: f for f in findings}
     if len(found) != len(ids) or any(f.status != "OPEN" for f in findings):
-        raise ApiError(
-            422,
+        raise BusinessError(
+            ErrorKind.INVALID,
             "validation_error",
             "Only Open findings from the latest completed scan can be fixed.",
         )
@@ -143,24 +151,32 @@ def request_fixes(
 def owned_suggestion(db: Session, project: Project, suggestion_id: int) -> FixSuggestion:
     s = db.get(FixSuggestion, suggestion_id)
     if s is None or s.project_id != project.id:
-        raise ApiError(404, "not_found", "Fix suggestion not found.")
+        raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Fix suggestion not found.")
     return s
 
 
 def regenerate(db: Session, project: Project, s: FixSuggestion) -> FixSuggestion:
     """E9.5: Retry (Failed) or Request New Fix (Ready or Rejected)."""
     if s.status == "GENERATING":
-        raise ApiError(409, "invalid_status", "This fix is already being generated.")
+        raise BusinessError(
+            ErrorKind.CONFLICT, "invalid_status", "This fix is already being generated."
+        )
     if s.delivery_id is not None:
-        raise ApiError(409, "invalid_status", "This fix has already been delivered.")
+        raise BusinessError(
+            ErrorKind.CONFLICT, "invalid_status", "This fix has already been delivered."
+        )
     scan = _fixable_scan(db, project)
     if s.scan_id != scan.id:
-        raise ApiError(
-            409, "scan_outdated", "A newer scan exists. Request fixes from the latest findings."
+        raise BusinessError(
+            ErrorKind.CONFLICT,
+            "scan_outdated",
+            "A newer scan exists. Request fixes from the latest findings.",
         )
     finding = db.get(Finding, s.finding_id)
     if finding is None or finding.status != "OPEN":
-        raise ApiError(409, "invalid_status", "Only Open findings can be fixed.")
+        raise BusinessError(
+            ErrorKind.CONFLICT, "invalid_status", "Only Open findings can be fixed."
+        )
     provider = s.provider
     if provider_keys.usable_key(db, project.user_id, provider) is None:
         provider = _choose_provider(db, project, None)
@@ -173,7 +189,9 @@ def regenerate(db: Session, project: Project, s: FixSuggestion) -> FixSuggestion
 def reject(db: Session, s: FixSuggestion) -> FixSuggestion:
     """E9.6. A rejected suggestion cannot be validated."""
     if s.status != "READY" or s.delivery_id is not None:
-        raise ApiError(409, "invalid_status", "Only a ready, undelivered fix can be rejected.")
+        raise BusinessError(
+            ErrorKind.CONFLICT, "invalid_status", "Only a ready, undelivered fix can be rejected."
+        )
     s.status = "REJECTED"
     s.approved = False
     db.commit()

@@ -8,7 +8,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.business.exceptions.errors import ApiError
+from app.business.exceptions import BusinessError, ErrorKind
 from app.business.services.fixes import deliveries as delivery_service
 from app.business.services.fixes import fixes as fix_service
 from app.business.services.fixes import validations as validation_service
@@ -113,7 +113,7 @@ def latest_validation(
     d = delivery_service.latest_delivery(db, project)
     try:
         ready = delivery_service.summary(db, project)
-    except ApiError:
+    except BusinessError:
         ready = None
     return {
         "validation": validation_service.validation_out(db, v) if v else None,
@@ -178,7 +178,7 @@ def download_patch(
     project = owned_project(db, user, project_id)
     d = delivery_service.owned_delivery(db, project, delivery_id)
     if d.type != "PATCH" or d.patch is None:
-        raise ApiError(404, "not_found", "This delivery has no patch.")
+        raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "This delivery has no patch.")
     name = delivery_service.patch_file_name(db, project, d)
     return Response(
         content=d.patch,

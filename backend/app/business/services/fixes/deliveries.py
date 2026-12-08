@@ -9,7 +9,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.business.exceptions.errors import ApiError
+from app.business.exceptions import BusinessError, ErrorKind
 from app.business.rules.catalogue import RULES_BY_ID
 from app.business.services.findings.findings import resolve_scan
 from app.business.services.fixes.apply import ApplyError, FileChange, apply_to_file
@@ -52,9 +52,13 @@ def approved_fixes(db: Session, project: Project) -> tuple[Scan, list[FixSuggest
 def _require(db: Session, project: Project) -> tuple[Scan, list[FixSuggestion]]:
     scan, fixes = approved_fixes(db, project)
     if not fixes:
-        raise ApiError(422, "validation_error", "Approve at least one passed fix first.")
+        raise BusinessError(
+            ErrorKind.INVALID, "validation_error", "Approve at least one passed fix first."
+        )
     if not is_current(db, project, scan):
-        raise ApiError(409, "scan_outdated", "A new version was uploaded. Scan it again.")
+        raise BusinessError(
+            ErrorKind.CONFLICT, "scan_outdated", "A new version was uploaded. Scan it again."
+        )
     return scan, fixes
 
 
@@ -67,7 +71,7 @@ def _changes(fixes: list[FixSuggestion], read) -> list[FileChange]:
         try:
             out.append(apply_to_file(path, read(path), by_file[path]))
         except ApplyError as exc:
-            raise ApiError(409, "apply_failed", f"{path}: {exc}") from exc
+            raise BusinessError(ErrorKind.CONFLICT, "apply_failed", f"{path}: {exc}") from exc
     return out
 
 
@@ -124,24 +128,28 @@ def _patch_name(project: Project, scan: Scan) -> str:
 def _connection(db: Session, project: Project) -> GitHubConnection:
     conn = github_connections.for_user(db, project.user_id)
     if conn is None or conn.status != "CONNECTED":
-        raise ApiError(409, "github_not_connected", "Reconnect GitHub to create Pull Requests.")
+        raise BusinessError(
+            ErrorKind.CONFLICT, "github_not_connected", "Reconnect GitHub to create Pull Requests."
+        )
     return conn
 
 
-def _github_error(db: Session, conn: GitHubConnection, exc: github.GitHubError) -> ApiError:
+def _github_error(db: Session, conn: GitHubConnection, exc: github.GitHubError) -> BusinessError:
     if exc.auth_failed:
         conn.status = "INVALID"
         db.commit()
     if isinstance(exc, github.RepositoryNotAccessible):
         return github.api_error(exc)
-    return ApiError(502, "github_error", str(exc))
+    return BusinessError(ErrorKind.UPSTREAM_ERROR, "github_error", str(exc))
 
 
 def check_branch(db: Session, project: Project, name: str) -> bool:
     if project.source_type != "GITHUB":
-        raise ApiError(422, "validation_error", "Only GitHub projects create Pull Requests.")
+        raise BusinessError(
+            ErrorKind.INVALID, "validation_error", "Only GitHub projects create Pull Requests."
+        )
     if not _BRANCH.match(name):
-        raise ApiError(422, "validation_error", "Enter a valid branch name.")
+        raise BusinessError(ErrorKind.INVALID, "validation_error", "Enter a valid branch name.")
     conn = _connection(db, project)
     try:
         repo = github.ensure_repository(
@@ -156,17 +164,19 @@ def create_pull_request(db: Session, project: Project, branch: str, title: str) 
     """FR9.16: a new branch from the scanned commit. E9.16: on error the fixes stay approved."""
     branch, title = branch.strip(), title.strip()
     if project.source_type != "GITHUB":
-        raise ApiError(422, "validation_error", "Only GitHub projects create Pull Requests.")
+        raise BusinessError(
+            ErrorKind.INVALID, "validation_error", "Only GitHub projects create Pull Requests."
+        )
     if not _BRANCH.match(branch):
-        raise ApiError(
-            422,
+        raise BusinessError(
+            ErrorKind.INVALID,
             "validation_error",
             "Enter a valid branch name.",
             fields={"branch_name": "Enter a valid branch name."},
         )
     if not title or len(title) > 255:
-        raise ApiError(
-            422,
+        raise BusinessError(
+            ErrorKind.INVALID,
             "validation_error",
             "Enter a title.",
             fields={"pr_title": "Enter a title (at most 255 characters)."},
@@ -174,7 +184,7 @@ def create_pull_request(db: Session, project: Project, branch: str, title: str) 
     # FR3.6: account deletion waits for this; if it won the race, the project is gone.
     hold_account_work_lock(db, project.user_id)
     if db.scalar(select(Project.id).where(Project.id == project.id)) is None:
-        raise ApiError(404, "not_found", "Project not found.")
+        raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Project not found.")
     scan, fixes = _require(db, project)
     conn = _connection(db, project)
     sha = scan.head_revision or ""
@@ -183,8 +193,8 @@ def create_pull_request(db: Session, project: Project, branch: str, title: str) 
             conn.installation_id, project.github_repo_full_name or "", project.github_repo_id
         ).full_name
         if github.branch_exists(conn.installation_id, repo, branch):
-            raise ApiError(
-                409,
+            raise BusinessError(
+                ErrorKind.CONFLICT,
                 "branch_exists",
                 "Branch already exists.",
                 fields={"branch_name": "Branch already exists."},
@@ -217,8 +227,8 @@ def create_pull_request(db: Session, project: Project, branch: str, title: str) 
         )
     except github.GitHubError as exc:
         if exc.status == 422 and str(exc) == "Branch already exists.":
-            raise ApiError(
-                409,
+            raise BusinessError(
+                ErrorKind.CONFLICT,
                 "branch_exists",
                 "Branch already exists.",
                 fields={"branch_name": "Branch already exists."},
@@ -243,7 +253,9 @@ def create_pull_request(db: Session, project: Project, branch: str, title: str) 
 def _local_reader(db: Session, project: Project, workdir: Path):
     repo = db.get(LocalRepository, project.local_repository_id)
     if repo is None or not repo.archive_path:
-        raise ApiError(409, "archive_missing", "The local repository archive is missing.")
+        raise BusinessError(
+            ErrorKind.CONFLICT, "archive_missing", "The local repository archive is missing."
+        )
     archive = workdir / "source.zip"
     get_store(db).get_to(repo.archive_path, archive)
     zf = zipfile.ZipFile(archive)
@@ -252,7 +264,9 @@ def _local_reader(db: Session, project: Project, workdir: Path):
     def read(path: str) -> str:
         name = names.get(path)
         if name is None:
-            raise ApiError(409, "apply_failed", f"{path} is not in the scanned version.")
+            raise BusinessError(
+                ErrorKind.CONFLICT, "apply_failed", f"{path} is not in the scanned version."
+            )
         return zf.read(name).decode("utf-8-sig")
 
     return read
@@ -261,7 +275,9 @@ def _local_reader(db: Session, project: Project, workdir: Path):
 def create_patch(db: Session, project: Project) -> Delivery:
     """FR9.18: a unified diff against the scanned version, applied with `git apply`."""
     if project.source_type != "LOCAL":
-        raise ApiError(422, "validation_error", "Only local projects download patches.")
+        raise BusinessError(
+            ErrorKind.INVALID, "validation_error", "Only local projects download patches."
+        )
     scan, fixes = _require(db, project)
     with tempfile.TemporaryDirectory(prefix="codeaudit-patch-") as tmp:
         changes = _changes(fixes, _local_reader(db, project, Path(tmp)))
@@ -278,7 +294,7 @@ def create_patch(db: Session, project: Project) -> Delivery:
 def owned_delivery(db: Session, project: Project, delivery_id: int) -> Delivery:
     d = db.get(Delivery, delivery_id)
     if d is None or d.project_id != project.id:
-        raise ApiError(404, "not_found", "Delivery not found.")
+        raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Delivery not found.")
     return d
 
 

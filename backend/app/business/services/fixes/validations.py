@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.business.exceptions.errors import ApiError
+from app.business.exceptions import BusinessError, ErrorKind
 from app.business.rules.catalogue import RULES_BY_ID
 from app.business.services.fixes.apply import OVERLAP_MESSAGE, overlaps
 from app.business.services.fixes.fixes import _fixable_scan
@@ -61,10 +61,14 @@ def active_validation(db: Session, project_id: int) -> Validation | None:
 def start(db: Session, project: Project, fix_ids: list[int]) -> Validation:
     ids = list(dict.fromkeys(fix_ids))
     if not ids:
-        raise ApiError(422, "validation_error", "Select at least one fix to validate.")
+        raise BusinessError(
+            ErrorKind.INVALID, "validation_error", "Select at least one fix to validate."
+        )
     db.execute(select(Project.id).where(Project.id == project.id).with_for_update())
     if active_validation(db, project.id):
-        raise ApiError(409, "validation_running", "A validation is already running.")
+        raise BusinessError(
+            ErrorKind.CONFLICT, "validation_running", "A validation is already running."
+        )
     scan = _fixable_scan(db, project)
     fixes = db.scalars(
         select(FixSuggestion).where(
@@ -72,20 +76,26 @@ def start(db: Session, project: Project, fix_ids: list[int]) -> Validation:
         )
     ).all()
     if len(fixes) != len(ids):
-        raise ApiError(404, "not_found", "Fix suggestion not found.")
+        raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Fix suggestion not found.")
     for s in fixes:
         if s.status != "READY" or not s.edit:
-            raise ApiError(
-                422, "validation_error", "Only ready fixes can be validated (not rejected ones)."
+            raise BusinessError(
+                ErrorKind.INVALID,
+                "validation_error",
+                "Only ready fixes can be validated (not rejected ones).",
             )
         if s.scan_id != scan.id:
-            raise ApiError(409, "scan_outdated", "A newer scan exists. Request fixes again.")
+            raise BusinessError(
+                ErrorKind.CONFLICT, "scan_outdated", "A newer scan exists. Request fixes again."
+            )
         if s.delivery_id is not None:
-            raise ApiError(409, "invalid_status", "This fix has already been delivered.")
+            raise BusinessError(
+                ErrorKind.CONFLICT, "invalid_status", "This fix has already been delivered."
+            )
     for i, a in enumerate(fixes):
         for b in fixes[i + 1 :]:
             if overlaps(a.edit, b.edit):
-                raise ApiError(422, "fixes_overlap", OVERLAP_MESSAGE)
+                raise BusinessError(ErrorKind.INVALID, "fixes_overlap", OVERLAP_MESSAGE)
     v = Validation(project_id=project.id, scan_id=scan.id, status="QUEUED")
     v.fixes = [ValidationFix(fix_suggestion_id=s.id, new_findings=[]) for s in fixes]
     for s in fixes:
@@ -105,7 +115,7 @@ def latest(db: Session, project: Project) -> Validation | None:
 def owned_validation(db: Session, project: Project, validation_id: int) -> Validation:
     v = db.get(Validation, validation_id)
     if v is None or v.project_id != project.id:
-        raise ApiError(404, "not_found", "Validation not found.")
+        raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Validation not found.")
     return v
 
 
@@ -146,21 +156,29 @@ def validation_out(db: Session, v: Validation) -> dict:
 def approve(db: Session, project: Project, v: Validation, fix_ids: list[int]) -> Validation:
     """FR9.13: only fixes this validation passed can be approved."""
     if v.status != "COMPLETED":
-        raise ApiError(409, "invalid_status", "This validation has not completed.")
+        raise BusinessError(
+            ErrorKind.CONFLICT, "invalid_status", "This validation has not completed."
+        )
     newest = latest(db, project)
     if newest is None or newest.id != v.id:
-        raise ApiError(409, "invalid_status", "A newer validation exists.")
+        raise BusinessError(ErrorKind.CONFLICT, "invalid_status", "A newer validation exists.")
     ids = set(fix_ids)
     if not ids:
-        raise ApiError(422, "validation_error", "Select at least one passed fix.")
+        raise BusinessError(
+            ErrorKind.INVALID, "validation_error", "Select at least one passed fix."
+        )
     by_id = {vf.fix_suggestion_id: vf for vf in v.fixes}
     for fid in ids:
         vf = by_id.get(fid)
         s = db.get(FixSuggestion, fid)
         if vf is None or vf.verdict != "PASSED" or s is None or s.status != "READY":
-            raise ApiError(422, "validation_error", "Only passed fixes can be approved.")
+            raise BusinessError(
+                ErrorKind.INVALID, "validation_error", "Only passed fixes can be approved."
+            )
         if s.delivery_id is not None:
-            raise ApiError(409, "invalid_status", "This fix has already been delivered.")
+            raise BusinessError(
+                ErrorKind.CONFLICT, "invalid_status", "This fix has already been delivered."
+            )
     for fid in by_id:
         s = db.get(FixSuggestion, fid)
         if s is not None and s.delivery_id is None:

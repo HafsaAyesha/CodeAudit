@@ -5,7 +5,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.business.exceptions.errors import ApiError
+from app.business.exceptions import BusinessError, ErrorKind
 from app.business.rules.catalogue import (
     ANALYSER_NAMES,
     ANALYSERS,
@@ -84,8 +84,8 @@ def _name_taken(db: Session, user: User, name: str, exclude_id: int | None = Non
     return db.scalar(stmt) is not None
 
 
-NAME_TAKEN = ApiError(
-    409,
+NAME_TAKEN = BusinessError(
+    ErrorKind.CONFLICT,
     "name_taken",
     "You already have a project with this name.",
     fields={"name": "You already have a project with this name."},
@@ -133,11 +133,11 @@ def _last_scan(db: Session, project: Project) -> dict | None:
 def _github_connection(db: Session, user: User) -> GitHubConnection:
     conn = github_connections.connection(db, user)
     if conn is None or conn.status != "CONNECTED":
-        raise ApiError(409, "github_not_connected", "Connect GitHub first.")
+        raise BusinessError(ErrorKind.CONFLICT, "github_not_connected", "Connect GitHub first.")
     return conn
 
 
-def _github_failure(db: Session, conn: GitHubConnection, exc: GitHubError) -> ApiError:
+def _github_failure(db: Session, conn: GitHubConnection, exc: GitHubError) -> BusinessError:
     return github_connections.failure(db, conn, exc)  # E3.16
 
 
@@ -165,8 +165,8 @@ def create_project(
         except GitHubError as exc:
             raise _github_failure(db, conn, exc) from exc
         if body.branch not in branches:
-            raise ApiError(
-                422,
+            raise BusinessError(
+                ErrorKind.INVALID,
                 "validation_error",
                 "Choose a branch.",
                 fields={"branch": "This branch doesn't exist."},
@@ -177,10 +177,10 @@ def create_project(
     else:
         local = db.get(LocalRepository, body.local_repository_id)
         if local is None or local.user_id != user.id:
-            raise ApiError(404, "not_found", "Local repository not found.")
+            raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Local repository not found.")
         if db.scalar(select(Project.id).where(Project.local_repository_id == local.id)):
-            raise ApiError(
-                409,
+            raise BusinessError(
+                ErrorKind.CONFLICT,
                 "repository_linked",
                 "This local repository is already linked to a project.",
                 fields={"local_repository_id": "Already linked to another project."},
@@ -223,8 +223,8 @@ def update_project(
         except GitHubError as exc:
             raise _github_failure(db, conn, exc) from exc
         if body.branch not in branches:
-            raise ApiError(
-                422,
+            raise BusinessError(
+                ErrorKind.INVALID,
                 "validation_error",
                 "Choose a branch.",
                 fields={"branch": "This branch doesn't exist."},
@@ -241,8 +241,8 @@ def delete_project(
     """FR4.6 / E4.10."""
     project = owned_project(db, user, project_id)
     if project_has_active_work(db, project):
-        raise ApiError(
-            409,
+        raise BusinessError(
+            ErrorKind.CONFLICT,
             "work_running",
             "Wait for the running scan, fix generation or validation to finish.",
         )
@@ -332,8 +332,8 @@ def save_architecture(
     lowered = [n.lower() for n in names]
     dup = next((n for i, n in enumerate(names) if lowered.index(n.lower()) != i), None)
     if dup:
-        raise ApiError(
-            422,
+        raise BusinessError(
+            ErrorKind.INVALID,
             "validation_error",
             "Layer name already exists.",
             fields={"layers": f"Layer name already exists: {dup}"},
@@ -341,16 +341,16 @@ def save_architecture(
     owner: dict[str, str] = {}
     for layer in body.layers:
         if not layer.paths:
-            raise ApiError(
-                422,
+            raise BusinessError(
+                ErrorKind.INVALID,
                 "validation_error",
                 "Map at least one path to each layer.",
                 fields={"layers": f"Map at least one path to {layer.name}."},
             )
         for path in layer.paths:
             if path in owner and owner[path] != layer.name:
-                raise ApiError(
-                    422,
+                raise BusinessError(
+                    ErrorKind.INVALID,
                     "validation_error",
                     f"{path} already belongs to {owner[path]}.",
                     fields={"layers": f"{path} already belongs to {owner[path]}."},
@@ -358,8 +358,10 @@ def save_architecture(
             owner[path] = layer.name
     for src, dst in body.allowed:
         if src not in names or dst not in names or src == dst:
-            raise ApiError(
-                422, "validation_error", "Dependency rules must name two different layers."
+            raise BusinessError(
+                ErrorKind.INVALID,
+                "validation_error",
+                "Dependency rules must name two different layers.",
             )
 
     # Replace the architecture as a whole; ids of layers are not stable across saves.
@@ -424,7 +426,9 @@ def save_exclusions(
     """FR5.19 to FR5.22. PR comments are for GitHub projects only (E5.10)."""
     project = owned_project(db, user, project_id)
     if body.pr_comments_enabled and project.source_type != "GITHUB":
-        raise ApiError(422, "validation_error", "Available for GitHub projects only.")
+        raise BusinessError(
+            ErrorKind.INVALID, "validation_error", "Available for GitHub projects only."
+        )
     project.configuration.exclusions = body.exclusions
     project.configuration.pr_comments_enabled = body.pr_comments_enabled
     return _saved(db, project)

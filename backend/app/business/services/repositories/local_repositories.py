@@ -14,7 +14,7 @@ from typing import BinaryIO
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.business.exceptions.errors import ApiError
+from app.business.exceptions import BusinessError, ErrorKind
 from app.business.services.repositories.uploads import TOO_LARGE, assemble
 from app.core.config import get_settings
 from app.persistence.database.models import LocalRepository, RepositoryVersion, User
@@ -26,8 +26,10 @@ NAME_TAKEN_MESSAGE = "You already have a repository with this name."
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,99}$")
 
 
-def _name_taken() -> ApiError:
-    return ApiError(409, "name_taken", NAME_TAKEN_MESSAGE, fields={"name": NAME_TAKEN_MESSAGE})
+def _name_taken() -> BusinessError:
+    return BusinessError(
+        ErrorKind.CONFLICT, "name_taken", NAME_TAKEN_MESSAGE, fields={"name": NAME_TAKEN_MESSAGE}
+    )
 
 
 @dataclass
@@ -66,7 +68,7 @@ def detail(db: Session, repo: LocalRepository) -> RepositoryDetail:
 def owned(db: Session, user: User, repo_id: int) -> LocalRepository:
     repo = repos.owned(db, user.id, repo_id)
     if repo is None:  # also covers other users' repositories (SEC-1)
-        raise ApiError(404, "not_found", "Repository not found.")
+        raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Repository not found.")
     return repo
 
 
@@ -78,8 +80,8 @@ def list_for_user(db: Session, user: User) -> list[RepositoryDetail]:
 def check_name(name: str) -> str:
     name = name.strip()
     if not NAME_RE.match(name):
-        raise ApiError(
-            422,
+        raise BusinessError(
+            ErrorKind.INVALID,
             "validation_error",
             "Please correct the highlighted fields.",
             fields={"name": "Use 1 to 100 letters, numbers, spaces, dots, dashes or underscores."},
@@ -111,7 +113,9 @@ def _receive_parts(db: Session, user_id: int, upload_id: str, workdir: Path) -> 
     except ValueError as exc:
         raise ArchiveRejected(TOO_LARGE) from exc
     except LookupError as exc:
-        raise ApiError(422, "validation_error", "The upload is incomplete. Try again.") from exc
+        raise BusinessError(
+            ErrorKind.INVALID, "validation_error", "The upload is incomplete. Try again."
+        ) from exc
 
 
 def _discard_parts(db: Session, exc: UploadRejected) -> None:
@@ -119,7 +123,7 @@ def _discard_parts(db: Session, exc: UploadRejected) -> None:
     db.rollback()
     get_store(db).delete_prefix(exc.parts_prefix)
     db.commit()
-    raise ApiError(422, "archive_rejected", str(exc)) from exc
+    raise BusinessError(ErrorKind.INVALID, "archive_rejected", str(exc)) from exc
 
 
 def _store_version(
@@ -133,8 +137,8 @@ def _store_version(
     which the caller deletes only after the new version is committed (FR3.19: the current
     version stays intact until the new one is accepted)."""
     if incoming is None and not upload_id:
-        raise ApiError(
-            422, "validation_error", "Please correct the highlighted fields.",
+        raise BusinessError(
+            ErrorKind.INVALID, "validation_error", "Please correct the highlighted fields.",
             fields={"file": "Choose a .zip file."},
         )  # fmt: skip
     with tempfile.TemporaryDirectory(prefix="codeaudit-upload-") as tmp:
@@ -151,7 +155,7 @@ def _store_version(
             if assembled:  # a complete but rejected upload: its parts are of no further use
                 assert upload_id is not None
                 raise UploadRejected(upload_prefix(repo.user_id, upload_id), str(exc)) from exc
-            raise ApiError(422, "archive_rejected", str(exc)) from exc
+            raise BusinessError(ErrorKind.INVALID, "archive_rejected", str(exc)) from exc
         if upload_id:
             get_store(db).delete_prefix(upload_prefix(repo.user_id, upload_id))
         # The key is built from ids only, never from the uploaded file name.
@@ -201,7 +205,7 @@ def create(
         raise _name_taken() from exc
     except UploadRejected as exc:
         _discard_parts(db, exc)
-    except ApiError:
+    except BusinessError:
         db.rollback()
         raise
     return detail(db, owned(db, user, repo.id))
@@ -240,7 +244,9 @@ def delete(db: Session, user: User, repo_id: int) -> None:
     """FR3.21: blocked while linked to a project (E3.26)."""
     repo = owned(db, user, repo_id)
     if repos.linked_project_name(db, repo.id):
-        raise ApiError(409, "linked_to_project", "Delete the linked project first.")
+        raise BusinessError(
+            ErrorKind.CONFLICT, "linked_to_project", "Delete the linked project first."
+        )
     get_store(db).delete_prefix(local_repo_prefix(user.id, repo.id))
     repos.delete(db, repo)
     db.commit()

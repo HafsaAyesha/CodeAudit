@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
-from app.business.exceptions.errors import ApiError
+from app.business.exceptions import BusinessError, ErrorKind
 from app.persistence.database.models import GitHubConnection, User
 from app.persistence.github import client as github
 from app.persistence.github.client import GitHubError
@@ -33,9 +33,9 @@ def connection(db: Session, user: User) -> GitHubConnection | None:
 def require_connection(db: Session, user: User) -> GitHubConnection:
     conn = connection(db, user)
     if conn is None:
-        raise ApiError(409, "github_not_connected", "Connect GitHub first.")
+        raise BusinessError(ErrorKind.CONFLICT, "github_not_connected", "Connect GitHub first.")
     if conn.status == "INVALID":
-        raise ApiError(409, "github_invalid", "GitHub authorization required.")
+        raise BusinessError(ErrorKind.CONFLICT, "github_invalid", "GitHub authorization required.")
     return conn
 
 
@@ -46,7 +46,7 @@ def mark_invalid_on_auth_failure(db: Session, conn: GitHubConnection, exc: GitHu
         db.commit()
 
 
-def failure(db: Session, conn: GitHubConnection, exc: GitHubError) -> ApiError:
+def failure(db: Session, conn: GitHubConnection, exc: GitHubError) -> BusinessError:
     """The API error for a failed GitHub call, after recording an auth failure."""
     mark_invalid_on_auth_failure(db, conn, exc)
     return github.api_error(exc)

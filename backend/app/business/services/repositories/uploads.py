@@ -12,7 +12,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from app.business.exceptions.errors import ApiError
+from app.business.exceptions import BusinessError, ErrorKind
 from app.core.config import get_settings
 from app.persistence.database.models import User
 from app.persistence.storage.file_store import get_store, upload_prefix, user_uploads_prefix
@@ -25,16 +25,16 @@ TOO_LARGE = "This archive is larger than 50 MB."
 
 def check_upload_id(upload_id: str) -> str:
     if not upload_id or len(upload_id) > 64 or not set(upload_id) <= _ID_CHARS:
-        raise ApiError(404, "not_found", "Upload not found.")
+        raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Upload not found.")
     return upload_id
 
 
 def start_upload(db: Session, user: User, filename: str, size_bytes: int) -> str:
     """E3.19 checks up front; returns the new upload id."""
     if not filename.lower().endswith(".zip"):
-        raise ApiError(422, "archive_rejected", "Only .zip files are accepted.")
+        raise BusinessError(ErrorKind.INVALID, "archive_rejected", "Only .zip files are accepted.")
     if size_bytes > get_settings().upload_max_bytes:
-        raise ApiError(422, "archive_rejected", TOO_LARGE)
+        raise BusinessError(ErrorKind.INVALID, "archive_rejected", TOO_LARGE)
     get_store(db).delete_prefix(user_uploads_prefix(user.id))
     db.commit()
     return secrets.token_urlsafe(16)
@@ -43,9 +43,11 @@ def start_upload(db: Session, user: User, filename: str, size_bytes: int) -> str
 def put_part(db: Session, user: User, upload_id: str, number: int, data: bytes) -> None:
     check_upload_id(upload_id)
     if not 0 <= number < MAX_PARTS:
-        raise ApiError(422, "validation_error", "Too many parts.")
+        raise BusinessError(ErrorKind.INVALID, "validation_error", "Too many parts.")
     if len(data) > PART_BYTES:
-        raise ApiError(422, "validation_error", "Each part must be at most 4 MB.")
+        raise BusinessError(
+            ErrorKind.INVALID, "validation_error", "Each part must be at most 4 MB."
+        )
     store = get_store(db)
     key = f"{upload_prefix(user.id, upload_id)}part-{number:05d}"
     # Stop storing as soon as the parts together pass the limit (a re-sent part replaces
@@ -56,7 +58,7 @@ def put_part(db: Session, user: User, upload_id: str, number: int, data: bytes) 
     if store.total_size(pending) - existing + len(data) > get_settings().upload_max_bytes:
         store.delete_prefix(pending)
         db.commit()
-        raise ApiError(422, "archive_rejected", TOO_LARGE)
+        raise BusinessError(ErrorKind.INVALID, "archive_rejected", TOO_LARGE)
     with tempfile.TemporaryDirectory(prefix="codeaudit-part-") as tmp:
         path = Path(tmp) / "part"
         path.write_bytes(data)

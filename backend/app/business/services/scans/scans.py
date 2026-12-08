@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.business.exceptions.errors import ApiError
+from app.business.exceptions import BusinessError, ErrorKind
 from app.business.rules.catalogue import SEVERITIES
 from app.business.rules.registry import availability, get_analyser
 from app.business.workflows.scan import architecture_of
@@ -85,7 +85,7 @@ def require_github_repository(db: Session, project: Project) -> tuple[GitHubConn
     still grants its repository. Returns the connection and the repository's current name."""
     conn = github_connections.for_user(db, project.user_id)
     if conn is None or conn.status != "CONNECTED":
-        raise ApiError(409, "github_invalid", "GitHub authorization required.")
+        raise BusinessError(ErrorKind.CONFLICT, "github_invalid", "GitHub authorization required.")
     try:
         repo = github.ensure_repository(
             conn.installation_id, project.github_repo_full_name or "", project.github_repo_id
@@ -108,20 +108,24 @@ def resolve_diff(
 ) -> DiffTarget:
     """Check a diff-aware request against GitHub (FR6.11 to FR6.13, E6.7)."""
     if project.source_type != "GITHUB":
-        raise ApiError(
-            422, "validation_error", "Diff-aware scans are available for GitHub projects only."
+        raise BusinessError(
+            ErrorKind.INVALID,
+            "validation_error",
+            "Diff-aware scans are available for GitHub projects only.",
         )
     conn, repo = require_github_repository(db, project)
     try:
         if mode == "PULL_REQUEST":
             if not pr_number:
-                raise ApiError(422, "validation_error", "Select a Pull Request.")
+                raise BusinessError(ErrorKind.INVALID, "validation_error", "Select a Pull Request.")
             pr = github.get_pull_request(conn.installation_id, repo, pr_number)
             if pr.state != "open":
-                raise ApiError(422, "validation_error", f"Pull Request #{pr_number} is not open.")
+                raise BusinessError(
+                    ErrorKind.INVALID, "validation_error", f"Pull Request #{pr_number} is not open."
+                )
             if pr.base_ref != project.branch:
-                raise ApiError(
-                    422,
+                raise BusinessError(
+                    ErrorKind.INVALID,
                     "validation_error",
                     f"Pull Request #{pr_number} does not target {project.branch}.",
                 )
@@ -137,9 +141,13 @@ def resolve_diff(
         if mode == "REVISIONS":
             base, head = (base or "").strip(), (head or "").strip()
             if not base or not head:
-                raise ApiError(422, "validation_error", "Choose a base and a head.")
+                raise BusinessError(
+                    ErrorKind.INVALID, "validation_error", "Choose a base and a head."
+                )
             if base == head:
-                raise ApiError(422, "validation_error", "Base and head must be different.")
+                raise BusinessError(
+                    ErrorKind.INVALID, "validation_error", "Base and head must be different."
+                )
             base_sha = github.resolve_ref(conn.installation_id, repo, base)
             head_sha = github.resolve_ref(conn.installation_id, repo, head)
             return DiffTarget("REVISIONS", base, head, base_sha, head_sha)
@@ -147,9 +155,15 @@ def resolve_diff(
         if exc.auth_failed:
             conn.status = "INVALID"
             db.commit()
-            raise ApiError(409, "github_invalid", "GitHub authorization required.") from exc
-        raise ApiError(422 if exc.status == 404 else 502, "github_error", str(exc)) from exc
-    raise ApiError(422, "validation_error", "Choose Pull Request or Revisions.")
+            raise BusinessError(
+                ErrorKind.CONFLICT, "github_invalid", "GitHub authorization required."
+            ) from exc
+        raise BusinessError(
+            ErrorKind.INVALID if exc.status == 404 else ErrorKind.UPSTREAM_ERROR,
+            "github_error",
+            str(exc),
+        ) from exc
+    raise BusinessError(ErrorKind.INVALID, "validation_error", "Choose Pull Request or Revisions.")
 
 
 def create_scan(
@@ -158,16 +172,24 @@ def create_scan(
     # Lock the project row so two requests cannot both start a scan (one active scan).
     db.execute(select(Project.id).where(Project.id == project.id).with_for_update())
     if active_scan(db, project.id):
-        raise ApiError(409, "scan_running", "A scan is already running for this project.")
+        raise BusinessError(
+            ErrorKind.CONFLICT, "scan_running", "A scan is already running for this project."
+        )
     config = project.configuration
     available = availability()
     if not analysers:
-        raise ApiError(422, "validation_error", "Select at least one analysis module.")
+        raise BusinessError(
+            ErrorKind.INVALID, "validation_error", "Select at least one analysis module."
+        )
     for a in analysers:
         if a not in config.enabled_analysers:
-            raise ApiError(422, "validation_error", f"{a} is not enabled for this project.")
+            raise BusinessError(
+                ErrorKind.INVALID, "validation_error", f"{a} is not enabled for this project."
+            )
         if not available.get(a, (False, None))[0]:
-            raise ApiError(422, "validation_error", f"{a} is not available on this server.")
+            raise BusinessError(
+                ErrorKind.INVALID, "validation_error", f"{a} is not available on this server."
+            )
     number = (
         db.scalar(select(func.max(Scan.scan_number)).where(Scan.project_id == project.id)) or 0
     ) + 1

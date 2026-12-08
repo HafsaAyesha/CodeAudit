@@ -295,7 +295,7 @@ def test_pull_request_after_a_finished_deletion_stops(user_client, analysers):
     import pytest
     from sqlalchemy.orm.attributes import set_committed_value
 
-    from app.business.exceptions.errors import ApiError
+    from app.business.exceptions import BusinessError, ErrorKind
     from app.business.services.fixes import deliveries
 
     project_id, _ = upload_project(user_client, {"app/a.py": TWO})
@@ -304,9 +304,9 @@ def test_pull_request_after_a_finished_deletion_stops(user_client, analysers):
         project = session.get(Project, project_id)
         set_committed_value(project, "source_type", "GITHUB")  # only GitHub projects get PRs
         assert _delete(user_client).status_code == 204
-        with pytest.raises(ApiError) as caught:
+        with pytest.raises(BusinessError) as caught:
             deliveries.create_pull_request(session, project, "fix-branch", "Fixes")
-        assert caught.value.status_code == 404
+        assert caught.value.kind == ErrorKind.NOT_FOUND
     finally:
         session.rollback()
         session.close()

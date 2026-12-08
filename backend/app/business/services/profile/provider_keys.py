@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
-from app.business.exceptions.errors import ApiError
+from app.business.exceptions import BusinessError, ErrorKind
 from app.persistence.database.models import ProviderKey, User
 from app.persistence.database.models.ai import PROVIDERS
 from app.persistence.llm import all_providers, get_provider
@@ -36,25 +36,41 @@ INVALID_REASON = "Replace this key to use it again."
 KEY_RE = re.compile(r"^[\x21-\x7e]{8,500}$")
 
 
-def _verify_failed(label: str, exc: ProviderError) -> ApiError:
+def _verify_failed(label: str, exc: ProviderError) -> BusinessError:
     """E3.29 / E3.30: a safe message per failure kind. The provider's own text is never shown,
     so nothing it echoes back (such as part of the key) reaches the browser."""
     if exc.kind == AUTH_ERROR:
         message = "The provider rejected this key."
-        return ApiError(422, "key_rejected", message, fields={"api_key": message})
+        return BusinessError(
+            ErrorKind.INVALID, "key_rejected", message, fields={"api_key": message}
+        )
     if exc.kind == QUOTA_EXCEEDED:
         message = f"This key works, but its {label} quota or credit is used up."
-        return ApiError(422, "quota_exceeded", message, fields={"api_key": message})
+        return BusinessError(
+            ErrorKind.INVALID, "quota_exceeded", message, fields={"api_key": message}
+        )
     if exc.kind == MODEL_UNAVAILABLE:
         message = f"This key can't use the model CodeAudit uses for {label}."
-        return ApiError(422, "model_unavailable", message, fields={"api_key": message})
+        return BusinessError(
+            ErrorKind.INVALID, "model_unavailable", message, fields={"api_key": message}
+        )
     # Temporary: the user can Retry; nothing is saved.
     if exc.kind == RATE_LIMITED:
-        return ApiError(503, "rate_limited", f"{label} is limiting requests. Try again shortly.")
+        return BusinessError(
+            ErrorKind.UNAVAILABLE,
+            "rate_limited",
+            f"{label} is limiting requests. Try again shortly.",
+        )
     if exc.kind == TIMEOUT:
-        return ApiError(504, "provider_timeout", f"{label} did not respond in time. Try again.")
-    return ApiError(
-        502, "provider_unreachable", f"Couldn't reach {label} to check the key. Try again."
+        return BusinessError(
+            ErrorKind.UPSTREAM_TIMEOUT,
+            "provider_timeout",
+            f"{label} did not respond in time. Try again.",
+        )
+    return BusinessError(
+        ErrorKind.UPSTREAM_ERROR,
+        "provider_unreachable",
+        f"Couldn't reach {label} to check the key. Try again.",
     )
 
 
@@ -66,7 +82,7 @@ def _lock_user(db: Session, user: User) -> None:
 def _check_provider(provider: str) -> str:
     provider = provider.upper()
     if provider not in PROVIDERS:
-        raise ApiError(404, "not_found", "Unknown provider.")
+        raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Unknown provider.")
     return provider
 
 
@@ -101,8 +117,8 @@ def save_key(db: Session, user: User, provider: str, api_key: str) -> None:
     provider = _check_provider(provider)
     api_key = api_key.strip()
     if not KEY_RE.match(api_key):
-        raise ApiError(
-            422,
+        raise BusinessError(
+            ErrorKind.INVALID,
             "validation_error",
             "Enter a valid API key.",
             fields={"api_key": "Enter a valid API key."},
@@ -146,7 +162,7 @@ def remove_key(db: Session, user: User, provider: str) -> None:
     _lock_user(db, user)
     key = keys_of(db, user).get(provider)
     if key is None:
-        raise ApiError(404, "not_found", "No key is saved for this provider.")
+        raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "No key is saved for this provider.")
     was_default = key.is_default
     keys_repo.delete(db, key)
     db.flush()
@@ -161,8 +177,10 @@ def set_default(db: Session, user: User, provider: str) -> None:
     keys = keys_of(db, user)
     key = keys.get(provider)
     if key is None or key.status != "VERIFIED":
-        raise ApiError(
-            422, "validation_error", "Only a provider with a verified key can be the default."
+        raise BusinessError(
+            ErrorKind.INVALID,
+            "validation_error",
+            "Only a provider with a verified key can be the default.",
         )
     for k in keys.values():
         k.is_default = False

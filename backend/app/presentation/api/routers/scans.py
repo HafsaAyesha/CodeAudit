@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.business.exceptions.errors import ApiError
+from app.business.exceptions import BusinessError, ErrorKind
 from app.business.rules.catalogue import ANALYSER_NAMES, ANALYSERS
 from app.business.rules.registry import availability
 from app.business.services.projects.projects import owned_project
@@ -175,7 +175,7 @@ def get_scan(
         select(Scan).where(Scan.project_id == project.id, Scan.scan_number == scan_number)
     )
     if scan is None:
-        raise ApiError(404, "not_found", "Scan not found.")
+        raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Scan not found.")
     return scan_out(scan)
 
 
@@ -195,10 +195,12 @@ def pull_requests(
     """FR6.11: open Pull Requests whose base is the project's branch (E6.6)."""
     project = owned_project(db, user, project_id)
     if project.source_type != "GITHUB":
-        raise ApiError(422, "validation_error", "Available for GitHub projects only.")
+        raise BusinessError(
+            ErrorKind.INVALID, "validation_error", "Available for GitHub projects only."
+        )
     conn = github_connections.connection(db, user)
     if conn is None or conn.status != "CONNECTED":
-        raise ApiError(409, "github_invalid", "GitHub authorization required.")
+        raise BusinessError(ErrorKind.CONFLICT, "github_invalid", "GitHub authorization required.")
     try:
         repo = github.ensure_repository(
             conn.installation_id, project.github_repo_full_name or "", project.github_repo_id

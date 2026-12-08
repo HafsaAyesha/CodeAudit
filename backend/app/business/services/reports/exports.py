@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
-from app.business.exceptions.errors import ApiError
+from app.business.exceptions import BusinessError, ErrorKind
 from app.business.rules.catalogue import ANALYSER_NAMES, RULES_BY_ID, SEVERITIES
 from app.business.services.findings import findings as finding_service
 from app.persistence.database.models import Project, Scan
@@ -94,10 +94,12 @@ def build(
 ) -> tuple[str, str, str]:
     """Returns (filename, media type, body)."""
     if content not in CONTENTS or fmt not in FORMATS:
-        raise ApiError(422, "validation_error", "Choose what to export and CSV or JSON.")
+        raise BusinessError(
+            ErrorKind.INVALID, "validation_error", "Choose what to export and CSV or JSON."
+        )
     if content == "architecture" and not architecture_ran(scan):
-        raise ApiError(
-            409,
+        raise BusinessError(
+            ErrorKind.CONFLICT,
             "architecture_not_run",
             "The architecture check did not run in this scan.",
         )

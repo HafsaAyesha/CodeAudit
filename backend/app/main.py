@@ -2,13 +2,12 @@
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
-from fastapi.exceptions import RequestValidationError
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
+from app.presentation import exception_handlers
 from app.presentation.api.routers import (
     ai,
     auth,
@@ -22,34 +21,6 @@ from app.presentation.api.routers import (
     scans,
     uploads,
 )
-
-
-def _field_name(loc: tuple) -> str:
-    parts = [str(p) for p in loc if p not in ("body", "query", "path")]
-    return parts[0] if parts else ""
-
-
-async def validation_error_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
-    """Return field-level messages the forms can show inline (E1.2, E2.2)."""
-    fields: dict[str, str] = {}
-    for err in exc.errors():
-        msg = str(err.get("msg", "Invalid value")).removeprefix("Value error, ")
-        name = _field_name(tuple(err.get("loc", ())))
-        if not name and "match" in msg:
-            name = "confirm_password"
-        if err.get("type") == "value_error" and "email" in name:
-            msg = "Please enter a valid email address."
-        fields.setdefault(name or "form", msg)
-    return JSONResponse(
-        status_code=422,
-        content={
-            "detail": {
-                "code": "validation_error",
-                "message": "Please correct the highlighted fields.",
-                "fields": fields,
-            }
-        },
-    )
 
 
 @asynccontextmanager
@@ -78,7 +49,7 @@ def create_app() -> FastAPI:
             allow_methods=["*"],
             allow_headers=["*"],
         )
-    app.add_exception_handler(RequestValidationError, validation_error_handler)
+    exception_handlers.register(app)
     for router in (
         health.router,
         auth.router,

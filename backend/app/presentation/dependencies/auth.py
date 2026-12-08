@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
-from app.business.exceptions.errors import ApiError
+from app.business.exceptions import BusinessError, ErrorKind
 from app.business.services.authentication import sessions
 from app.core.config import get_settings
 from app.persistence.database.models import User, UserSession
@@ -22,12 +22,14 @@ def get_auth(request: Request, db: Session = Depends(get_db)) -> AuthContext:
     """Require a valid, unexpired session (FR2.4). Every protected route depends on this."""
     token = request.cookies.get(get_settings().session_cookie_name)
     if not token:
-        raise ApiError(401, "not_authenticated", "Please log in.")
+        raise BusinessError(ErrorKind.UNAUTHENTICATED, "not_authenticated", "Please log in.")
     session = sessions.find_session(db, token)
     if session is None or session.ended_at is not None:
-        raise ApiError(401, "not_authenticated", "Please log in.")
+        raise BusinessError(ErrorKind.UNAUTHENTICATED, "not_authenticated", "Please log in.")
     if not sessions.is_active(session):
-        raise ApiError(401, "session_expired", "Your session has expired.")
+        raise BusinessError(
+            ErrorKind.UNAUTHENTICATED, "session_expired", "Your session has expired."
+        )
     sessions.touch(session)
     db.commit()
     return AuthContext(user=session.user, session=session)

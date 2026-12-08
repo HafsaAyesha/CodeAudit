@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.business.exceptions.errors import ApiError
+from app.business.exceptions import BusinessError, ErrorKind
 from app.business.rules.catalogue import ANALYSERS, DEFAULT_EXCLUSIONS, DEFAULT_THRESHOLDS
 from app.persistence.database.models import LocalRepository, Project, ProjectConfiguration, User
 from app.persistence.storage.file_store import get_store
@@ -21,7 +21,7 @@ def owned_project(db: Session, user: User, project_id: int) -> Project:
         .options(selectinload(Project.configuration), selectinload(Project.layers))
     )
     if project is None:
-        raise ApiError(404, "not_found", "Project not found.")
+        raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Project not found.")
     return project
 
 

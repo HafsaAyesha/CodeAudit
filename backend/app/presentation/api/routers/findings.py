@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.business.exceptions.errors import ApiError
+from app.business.exceptions import BusinessError, ErrorKind
 from app.business.rules.catalogue import ANALYSERS, RULES_BY_ID
 from app.business.services.findings import findings as finding_service
 from app.business.services.projects.projects import owned_project
@@ -32,7 +32,7 @@ def filters_from(
     order: Literal["asc", "desc"] = "asc",
 ) -> finding_service.Filters:
     if sort not in finding_service.SORT_KEYS:
-        raise ApiError(422, "validation_error", f"Cannot sort by {sort}.")
+        raise BusinessError(ErrorKind.INVALID, "validation_error", f"Cannot sort by {sort}.")
     return finding_service.Filters(severity, category, file, analyser, status, sort, order)
 
 

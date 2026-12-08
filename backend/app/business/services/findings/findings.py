@@ -8,7 +8,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.business.exceptions.errors import ApiError
+from app.business.exceptions import BusinessError, ErrorKind
 from app.business.rules.catalogue import ANALYSERS, RULES_BY_ID, SEVERITIES
 from app.business.services.scans import scans as scan_service
 from app.persistence.database.models import Finding, Project, Scan, ScanFinding
@@ -58,8 +58,8 @@ def resolve_scan(db: Session, project: Project, scan_number: int | None) -> Scan
     scan = db.scalar(stmt.order_by(Scan.scan_number.desc()))
     if scan is None:
         if scan_number is None:
-            raise ApiError(404, "no_completed_scan", "No completed scan yet.")
-        raise ApiError(404, "not_found", "Scan not found or not completed.")
+            raise BusinessError(ErrorKind.NOT_FOUND, "no_completed_scan", "No completed scan yet.")
+        raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Scan not found or not completed.")
     return scan
 
 
@@ -105,7 +105,9 @@ def apply_filters(rows: list[Row], filters: Filters) -> list[Row]:
         ),
     }.get(filters.sort)
     if key is None:
-        raise ApiError(422, "validation_error", f"Cannot sort by {filters.sort}.")
+        raise BusinessError(
+            ErrorKind.INVALID, "validation_error", f"Cannot sort by {filters.sort}."
+        )
     out.sort(key=key, reverse=filters.order == "desc")
     return out
 
@@ -150,25 +152,25 @@ def owned_finding(db: Session, project: Project, finding_id: UUID) -> Finding:
         select(Finding).where(Finding.id == finding_id, Finding.project_id == project.id)
     )
     if finding is None:
-        raise ApiError(404, "not_found", "Finding not found.")
+        raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Finding not found.")
     return finding
 
 
 def set_status(db: Session, project: Project, ids: list[UUID], status: str) -> list[Finding]:
     """FR8.6 / FR8.7: Open -> Ignored and Ignored -> Open. Only the system sets Fixed."""
     if not ids:
-        raise ApiError(422, "validation_error", "Select at least one finding.")
+        raise BusinessError(ErrorKind.INVALID, "validation_error", "Select at least one finding.")
     findings = db.scalars(
         select(Finding).where(Finding.project_id == project.id, Finding.id.in_(ids))
     ).all()
     if len(findings) != len(set(ids)):
-        raise ApiError(404, "not_found", "Finding not found.")
+        raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Finding not found.")
     needed = "OPEN" if status == "IGNORED" else "IGNORED"
     wrong = [f for f in findings if f.status != needed]
     if wrong:
         verb = "ignored" if status == "IGNORED" else "reopened"
-        raise ApiError(
-            409,
+        raise BusinessError(
+            ErrorKind.CONFLICT,
             "invalid_status",
             f"Only {needed.title()} findings can be {verb}.",
         )

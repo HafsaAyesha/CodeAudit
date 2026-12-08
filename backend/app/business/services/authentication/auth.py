@@ -8,7 +8,7 @@ from datetime import timedelta
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.business.exceptions.errors import ApiError
+from app.business.exceptions import BusinessError, ErrorKind
 from app.business.services.authentication import sessions
 from app.core.config import get_settings
 from app.persistence.database.models import PasswordResetToken, User, UserSession
@@ -31,8 +31,10 @@ RESET_SENT = (
 )
 
 
-def _email_taken() -> ApiError:
-    return ApiError(409, "email_taken", EMAIL_TAKEN, fields={"email": EMAIL_TAKEN})
+def _email_taken() -> BusinessError:
+    return BusinessError(
+        ErrorKind.CONFLICT, "email_taken", EMAIL_TAKEN, fields={"email": EMAIL_TAKEN}
+    )
 
 
 def register(db: Session, full_name: str, email: str, password: str) -> User:
@@ -50,9 +52,11 @@ def register(db: Session, full_name: str, email: str, password: str) -> User:
     return user
 
 
-def _locked(user: User) -> ApiError:
+def _locked(user: User) -> BusinessError:
     assert user.locked_until is not None
-    return ApiError(423, "locked", LOCKED, locked_until=user.locked_until.isoformat())
+    return BusinessError(
+        ErrorKind.LOCKED, "locked", LOCKED, locked_until=user.locked_until.isoformat()
+    )
 
 
 def login(db: Session, email: str, password: str) -> tuple[User, str]:
@@ -64,7 +68,7 @@ def login(db: Session, email: str, password: str) -> tuple[User, str]:
     user = users.by_email(db, email, for_update=True)
     if user is None:
         verify_password(DUMMY_PASSWORD_HASH, password)  # equalise timing
-        raise ApiError(401, "invalid_credentials", INVALID_CREDENTIALS)
+        raise BusinessError(ErrorKind.UNAUTHENTICATED, "invalid_credentials", INVALID_CREDENTIALS)
 
     now = sessions.now()
     if user.locked_until and user.locked_until > now:
@@ -78,7 +82,7 @@ def login(db: Session, email: str, password: str) -> tuple[User, str]:
             db.commit()
             raise _locked(user)
         db.commit()
-        raise ApiError(401, "invalid_credentials", INVALID_CREDENTIALS)
+        raise BusinessError(ErrorKind.UNAUTHENTICATED, "invalid_credentials", INVALID_CREDENTIALS)
 
     user.failed_login_count = 0
     user.locked_until = None
@@ -131,7 +135,7 @@ def valid_reset_token(db: Session, token: str) -> PasswordResetToken:
     """E2.10, E2.11: an unused, uncancelled, unexpired link."""
     row = users.reset_token_by_hash(db, hash_token(token))
     if row is None or row.used_at or row.cancelled or row.expires_at <= sessions.now():
-        raise ApiError(410, "reset_link_expired", "This reset link has expired.")
+        raise BusinessError(ErrorKind.GONE, "reset_link_expired", "This reset link has expired.")
     return row
 
 

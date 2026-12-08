@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
-from app.business.exceptions.errors import ApiError
+from app.business.exceptions import BusinessError, ErrorKind
 from app.business.services.repositories import github_connections
 from app.core.config import get_settings
 from app.persistence.database.models import User
@@ -30,7 +30,9 @@ def start_connect(user: User = Depends(current_user)):
     """E3.12: returns the GitHub URL to send the browser to, and sets a CSRF state cookie."""
     settings = get_settings()
     if not settings.github_configured:
-        raise ApiError(503, "github_not_configured", "GitHub integration is not configured.")
+        raise BusinessError(
+            ErrorKind.UNAVAILABLE, "github_not_configured", "GitHub integration is not configured."
+        )
     state = secrets.token_urlsafe(24)
     response = JSONResponse({"url": github_connections.install_url(state)})
     _set_state_cookie(response, f"{user.id}:{state}")
@@ -76,7 +78,7 @@ def callback(
     settings = get_settings()
     try:
         user = get_auth(request, db).user
-    except ApiError:
+    except BusinessError:
         return RedirectResponse(f"{settings.frontend_url.rstrip('/')}/login", status_code=303)
 
     # Cookie: "<user id>:<state>", plus ":<installation id>" once GitHub has named one.
