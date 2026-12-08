@@ -9,15 +9,15 @@ from app.main import create_app
 from app.persistence.database.models import FixSuggestion, Project, User, UserSession, Validation
 from app.persistence.repositories import projects as projects_repo
 from tests.conftest import PASSWORD, login, register
-from tests.test_ai_fixes import add_key, fake, fix_queued  # noqa: F401  (fixtures)
-from tests.test_scans import (  # noqa: F401  (fixtures)
+from tests.integration.test_ai_fixes import add_key, fake, fix_queued  # noqa: F401  (fixtures)
+from tests.integration.test_scans import (  # noqa: F401  (fixtures)
     analysers,
     inline,
     queued,
     scan,
     upload_project,
 )
-from tests.test_validation import TWO, validate_queued  # noqa: F401  (fixtures)
+from tests.integration.test_validation import TWO, validate_queued  # noqa: F401  (fixtures)
 
 
 def test_update_name_without_password(user_client):

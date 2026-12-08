@@ -237,7 +237,7 @@ def _mypy_module(root: Path, rel: str) -> str:
     path = root / rel
     names = [] if path.name == "__init__.py" else [path.stem]
     directory = path.parent
-    while directory != root and (directory / "__init__.py").exists():
+    while directory != root and fs.exists(directory / "__init__.py"):
         names.insert(0, directory.name)
         directory = directory.parent
     return ".".join(names)

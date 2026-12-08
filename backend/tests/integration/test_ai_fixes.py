@@ -31,7 +31,7 @@ from app.persistence.llm.base import (
 from app.persistence.repositories import provider_keys as keys_repo
 from app.persistence.security import encryption as crypto
 from tests.conftest import login, register
-from tests.test_scans import (  # noqa: F401  (fixtures)
+from tests.integration.test_scans import (  # noqa: F401  (fixtures)
     analysers,
     inline,
     new_version,

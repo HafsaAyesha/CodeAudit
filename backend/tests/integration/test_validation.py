@@ -17,13 +17,13 @@ from app.persistence.database.models import (
     Validation,
 )
 from app.persistence.github import client as github
-from tests.test_ai_fixes import (  # noqa: F401  (fixtures)
+from tests.integration.test_ai_fixes import (  # noqa: F401  (fixtures)
     add_key,
     fake,
     fix_inline,
     fix_queued,
 )
-from tests.test_scans import (  # noqa: F401  (fixtures)
+from tests.integration.test_scans import (  # noqa: F401  (fixtures)
     analysers,
     inline,
     new_version,

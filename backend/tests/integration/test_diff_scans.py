@@ -10,10 +10,10 @@ from sqlalchemy import select
 
 from app.persistence.database.models import Finding, PrComment
 from app.persistence.github import client as github
-from tests.test_github import connect
-from tests.test_github import gh as gh  # noqa: F401  (fixture)
-from tests.test_projects import TreeGitHub
-from tests.test_scans import BAD, GOOD, analysers, inline, scan  # noqa: F401
+from tests.integration.test_github import connect
+from tests.integration.test_github import gh as gh  # noqa: F401  (fixture)
+from tests.integration.test_projects import TreeGitHub
+from tests.integration.test_scans import BAD, GOOD, analysers, inline, scan  # noqa: F401
 
 REPO = "acme-labs/payments-service"
 SHAS = {"main": "a" * 40, "feature/refunds": "b" * 40}
@@ -265,7 +265,7 @@ def test_diff_validation(user_client, repo_gh, analysers, body, status, message)
 
 
 def test_local_projects_have_no_diff_aware(user_client, analysers):
-    from tests.test_scans import upload_project
+    from tests.integration.test_scans import upload_project
 
     project_id, _ = upload_project(user_client, {"app/a.py": BAD})
     response = start(user_client, project_id, diff_mode="REVISIONS", base="a", head="b")

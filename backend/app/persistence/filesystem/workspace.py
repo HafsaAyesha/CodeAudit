@@ -49,6 +49,14 @@ def read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
 
 
+def read_bytes(path: Path) -> bytes:
+    return path.read_bytes()
+
+
+def exists(path: Path) -> bool:
+    return path.exists()
+
+
 def read_source(path: Path) -> str:
     """A source file's text, strictly UTF-8 (a leading byte-order mark is dropped)."""
     return path.read_text(encoding="utf-8-sig")

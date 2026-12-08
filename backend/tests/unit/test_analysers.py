@@ -10,7 +10,7 @@ from app.business.rules.registry import availability, get_analyser
 from app.business.services.analysis.base import AnalysisContext
 from app.business.services.analysis.index import build_index
 
-SAMPLE = Path(__file__).parent / "fixtures" / "sample_repo"
+SAMPLE = Path(__file__).parents[1] / "fixtures" / "sample_repo"
 LAYERS = {
     "layers": [{"name": "API", "paths": ["app/api"]}, {"name": "DB", "paths": ["app/db"]}],
     "allowed": [["API", "DB"]],

@@ -10,7 +10,7 @@ from sqlalchemy import select
 from app.core.config import get_settings
 from app.persistence.database.models import GitHubConnection
 from app.persistence.github import client as github
-from tests.test_scans import analysers  # noqa: F401  (fixture)
+from tests.integration.test_scans import analysers  # noqa: F401  (fixture)
 
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 PEM = KEY.private_bytes(

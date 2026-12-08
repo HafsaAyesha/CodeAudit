@@ -11,10 +11,10 @@ from app.persistence.database.models import (
 )
 from app.persistence.github import client as github
 from tests.conftest import login, register
-from tests.test_github import FakeGitHub, connect
-from tests.test_github import gh as gh  # noqa: F401  (fixture)
-from tests.test_local_repositories import zip_bytes
-from tests.test_scans import analysers, inline  # noqa: F401  (fixtures)
+from tests.integration.test_github import FakeGitHub, connect
+from tests.integration.test_github import gh as gh  # noqa: F401  (fixture)
+from tests.integration.test_local_repositories import zip_bytes
+from tests.integration.test_scans import analysers, inline  # noqa: F401  (fixtures)
 
 
 def make_local_repo(client, name="legacy-billing") -> int:
@@ -364,7 +364,7 @@ def _versions(client):
 
 
 def test_version_history_lists_the_scans_that_used_each_version(user_client, inline):
-    from tests.test_scans import new_version, scan, upload_project
+    from tests.integration.test_scans import new_version, scan, upload_project
 
     project_id, repo_id = upload_project(user_client, {"app/a.py": b"x = 1\n"})
     assert _versions(user_client)[0]["scan_numbers"] == []

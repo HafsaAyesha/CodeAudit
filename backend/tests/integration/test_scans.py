@@ -21,7 +21,7 @@ from app.business.workflows.scan import run_scan
 from app.persistence.database.models import Finding, Scan
 from app.persistence.database.models.scan import ScanAnalyserCoverage
 from tests.conftest import login, register
-from tests.test_local_repositories import zip_bytes
+from tests.integration.test_local_repositories import zip_bytes
 
 # ------------------------------------------------------------------ fake analysers
 
@@ -507,7 +507,7 @@ def inline_real(monkeypatch):
 
 
 def test_full_scan_with_real_analysers(user_client, inline_real, db):
-    sample = Path(__file__).parent / "fixtures" / "sample_repo"
+    sample = Path(__file__).parents[1] / "fixtures" / "sample_repo"
     files = {str(p.relative_to(sample)): p.read_bytes() for p in sample.rglob("*.py")}
     project_id, _ = upload_project(user_client, files)
     options = user_client.get(f"/api/projects/{project_id}/scan-options").json()

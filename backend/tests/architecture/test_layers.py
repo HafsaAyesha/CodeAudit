@@ -1,0 +1,338 @@
+"""Strict four-layer architecture: Presentation -> Business -> Persistence -> Database.
+
+Every module under app/ is parsed (never imported) and each import is checked against the
+layer rules in docs/architecture/LAYERED_ARCHITECTURE.md. Imports inside functions, classes
+or conditional blocks count too, so a rule cannot be bypassed with a lazy import.
+"""
+
+import ast
+import sys
+from pathlib import Path
+
+import pytest
+
+APP = Path(__file__).resolve().parents[2] / "app"
+
+# The layer a module belongs to, by its dotted name prefix (longest prefix wins).
+LAYERS = {
+    "app.presentation": "presentation",
+    "app.business": "business",
+    "app.persistence": "persistence",
+    "app.workers": "workers",
+    "app.core": "core",
+    "app.main": "main",
+}
+
+# Which app layers each layer may import.
+ALLOWED_APP_IMPORTS = {
+    "presentation": {"presentation", "business", "core"},
+    "business": {"business", "persistence", "core"},
+    "persistence": {"persistence", "core"},
+    "workers": {"workers", "business", "core"},
+    "core": {"core"},
+    "main": {"presentation", "persistence", "core"},
+}
+
+# Data-mapper exception: persistence builds business entities and raises business errors,
+# so it may import exactly these business packages and nothing else from business.
+PERSISTENCE_MAY_IMPORT_FROM_BUSINESS = (
+    "app.business.entities",
+    "app.business.enums",
+    "app.business.exceptions",
+)
+
+# Workers may use the job dispatcher's Celery application and task names.
+WORKERS_MAY_IMPORT_FROM_PERSISTENCE = ("app.persistence.redis",)
+
+# The one business module that names the persistence unit of work type for services.
+BUSINESS_TRANSACTIONS = "app.business.transactions"
+
+# Third-party packages that belong to one layer only.
+FORBIDDEN_LIBRARIES = {
+    "presentation": {
+        "sqlalchemy",
+        "psycopg",
+        "alembic",
+        "redis",
+        "celery",
+        "httpx",
+        "requests",
+        "openai",
+        "anthropic",
+        "google",
+        "jwt",
+        "cryptography",
+        "smtplib",
+        "subprocess",
+        "torch",
+        "transformers",
+        "bandit",
+        "pylint",
+        "mypy",
+        "radon",
+        "vulture",
+        "pycodestyle",
+        "argon2",
+        "passlib",
+        "bcrypt",
+        "tempfile",
+        "shutil",
+        "zipfile",
+    },
+    "business": {
+        "fastapi",
+        "starlette",
+        "sqlalchemy",
+        "psycopg",
+        "alembic",
+        "redis",
+        "celery",
+        "httpx",
+        "requests",
+        "openai",
+        "anthropic",
+        "google",
+        "jwt",
+        "cryptography",
+        "smtplib",
+        "subprocess",
+        "torch",
+        "transformers",
+        "radon",
+        "vulture",
+        "pycodestyle",
+        "argon2",
+        "passlib",
+        "bcrypt",
+        "tempfile",
+        "shutil",
+        "zipfile",
+        "os",
+        "importlib",
+    },
+    "persistence": {"fastapi", "starlette"},
+    "workers": {"fastapi", "starlette", "sqlalchemy", "psycopg", "httpx", "openai", "anthropic"},
+    "core": {"fastapi", "sqlalchemy", "celery", "redis"},
+}
+
+# ORM models and sessions: only persistence may touch them.
+ORM_MODULES = ("app.persistence.database.models", "app.persistence.database.session")
+
+
+def _module_name(path: Path) -> str:
+    rel = path.relative_to(APP.parent).with_suffix("")
+    parts = list(rel.parts)
+    if parts[-1] == "__init__":
+        parts.pop()
+    return ".".join(parts)
+
+
+def _layer(module: str) -> str | None:
+    best = None
+    for prefix, layer in LAYERS.items():
+        if (module == prefix or module.startswith(prefix + ".")) and (
+            best is None or len(prefix) > len(best[0])
+        ):
+            best = (prefix, layer)
+    return best[1] if best else None
+
+
+def _sources() -> list[Path]:
+    return sorted(
+        p
+        for p in APP.rglob("*.py")
+        if "migrations" not in p.relative_to(APP).parts  # Alembic revision scripts
+    )
+
+
+def _imports(path: Path) -> list[tuple[int, str, bool]]:
+    """(line, imported module, at module top level) for every import in the file."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    module = _module_name(path)
+    package = module if path.name == "__init__.py" else module.rpartition(".")[0]
+    top_level = {id(node) for node in tree.body}
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                found.append((node.lineno, alias.name, id(node) in top_level))
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = package.split(".")
+                base = base[: len(base) - (node.level - 1)]
+                name = ".".join(base + ([node.module] if node.module else []))
+            else:
+                name = node.module or ""
+            # `from pkg import mod` depends on pkg.mod; `from mod import Symbol` on mod.
+            names = {
+                f"{name}.{a.name}" if _is_module(f"{name}.{a.name}") else name for a in node.names
+            }
+            for n in sorted(names):
+                found.append((node.lineno, n, id(node) in top_level))
+    return found
+
+
+def _within(name: str, prefixes: tuple[str, ...]) -> bool:
+    return any(name == p or name.startswith(p + ".") for p in prefixes)
+
+
+def _is_module(name: str) -> bool:
+    """True when the dotted name is a module or package under app/ (not a symbol in one)."""
+    rel = Path(*name.split("."))
+    return (APP.parent / rel).with_suffix(".py").exists() or (APP.parent / rel).is_dir()
+
+
+def _violations() -> list[str]:
+    out = []
+    for path in _sources():
+        module = _module_name(path)
+        if module == "app":
+            continue  # the empty root package
+        layer = _layer(module)
+        rel = path.relative_to(APP.parent)
+        if layer is None:
+            out.append(f"{rel}: module is in no approved layer")
+            continue
+        for line, name, top in _imports(path):
+            where = f"{rel}:{line} imports {name}"
+            root = name.split(".")[0]
+            if root in FORBIDDEN_LIBRARIES.get(layer, set()):
+                out.append(f"{where}: {layer} may not use {root}")
+                continue
+            if root != "app" or name == "app":
+                continue
+            if not _is_module(name):
+                continue  # `from app.x import Symbol`: the module itself is checked
+            if not top:
+                out.append(f"{where}: imports of app modules must be at module top level")
+            target = _layer(name)
+            if target is None:
+                out.append(f"{where}: target is in no approved layer")
+                continue
+            if target not in ALLOWED_APP_IMPORTS[layer]:
+                if not (
+                    (layer == "persistence" and _within(name, PERSISTENCE_MAY_IMPORT_FROM_BUSINESS))
+                    or (layer == "workers" and _within(name, WORKERS_MAY_IMPORT_FROM_PERSISTENCE))
+                ):
+                    out.append(f"{where}: {layer} may not depend on {target}")
+                continue
+            if (
+                layer == "business"
+                and target == "persistence"
+                and _within(name, ("app.persistence.database",))
+                and module != BUSINESS_TRANSACTIONS
+            ):
+                out.append(
+                    f"{where}: business reaches the database only through repositories and "
+                    f"{BUSINESS_TRANSACTIONS}"
+                )
+            if layer != "persistence" and layer != "main" and _within(name, ORM_MODULES):
+                out.append(f"{where}: only persistence may use ORM models and sessions")
+    return out
+
+
+def test_every_module_follows_the_layer_rules():
+    violations = _violations()
+    assert not violations, "Layer violations:\n" + "\n".join(violations)
+
+
+def test_persistence_takes_only_entities_enums_and_errors_from_business():
+    bad = []
+    for path in _sources():
+        module = _module_name(path)
+        if _layer(module) != "persistence":
+            continue
+        for line, name, _top in _imports(path):
+            if (
+                _within(name, ("app.business",))
+                and _is_module(name)
+                and not _within(name, PERSISTENCE_MAY_IMPORT_FROM_BUSINESS)
+            ):
+                bad.append(f"{path.relative_to(APP.parent)}:{line} imports {name}")
+    assert not bad, "\n".join(bad)
+
+
+def test_no_dynamic_imports_outside_persistence():
+    """importlib and __import__ could hide a dependency from the checks above."""
+    bad = []
+    for path in _sources():
+        layer = _layer(_module_name(path))
+        if layer == "persistence":
+            continue  # optional ML runtime is probed there (persistence/ml/model.py)
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and node.id == "__import__":
+                bad.append(f"{path.relative_to(APP.parent)}:{node.lineno} uses __import__")
+            if isinstance(node, ast.Attribute) and node.attr == "import_module":
+                bad.append(f"{path.relative_to(APP.parent)}:{node.lineno} uses import_module")
+    assert not bad, "\n".join(bad)
+
+
+@pytest.mark.parametrize(
+    "folder",
+    [
+        "presentation/api/routers",
+        "presentation/api/schemas",
+        "presentation/dependencies",
+        "presentation/exception_handlers",
+        "business/entities",
+        "business/enums",
+        "business/exceptions",
+        "business/rules",
+        "business/services",
+        "business/workflows",
+        "persistence/database/models",
+        "persistence/database/migrations",
+        "persistence/repositories",
+        "persistence/mappings",
+        "persistence/github",
+        "persistence/llm",
+        "persistence/email",
+        "persistence/redis",
+        "persistence/filesystem",
+        "persistence/static_tools",
+        "persistence/ml",
+        "persistence/storage",
+        "workers/tasks",
+        "core",
+    ],
+)
+def test_approved_folders_exist(folder):
+    assert (APP / folder).is_dir()
+
+
+def test_routers_contain_no_request_models():
+    """Request and response bodies live in presentation/api/schemas."""
+    bad = []
+    for path in (APP / "presentation/api/routers").glob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef) and any(
+                isinstance(b, ast.Name) and b.id == "BaseModel" for b in node.bases
+            ):
+                bad.append(f"{path.name}: {node.name}")
+    assert not bad, "\n".join(bad)
+
+
+def test_the_checker_catches_violations(tmp_path, monkeypatch):
+    """A planted bad import in each layer is reported (guards against a silent checker)."""
+    fake_app = tmp_path / "app"
+    for folder in ("presentation", "business", "persistence", "core"):
+        (fake_app / folder).mkdir(parents=True)
+        (fake_app / folder / "__init__.py").write_text("")
+    (fake_app / "__init__.py").write_text("")
+    (fake_app / "persistence" / "db.py").write_text("X = 1\n")
+    (fake_app / "presentation" / "bad.py").write_text(
+        "import sqlalchemy\nfrom app.persistence import db\n"
+    )
+    (fake_app / "business" / "bad.py").write_text(
+        "def f():\n    from app.presentation import bad\n"
+    )
+    (fake_app / "persistence" / "bad.py").write_text("from app.business import bad\n")
+    monkeypatch.setattr(sys.modules[__name__], "APP", fake_app)
+    found = "\n".join(_violations())
+    assert "presentation may not use sqlalchemy" in found
+    assert "presentation may not depend on persistence" in found
+    assert "must be at module top level" in found
+    assert "business may not depend on presentation" in found
+    assert "persistence may not depend on business" in found

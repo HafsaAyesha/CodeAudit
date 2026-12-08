@@ -19,11 +19,11 @@ from app.persistence.database.models import (
 )
 from app.persistence.storage.file_store import get_store
 from tests.conftest import PASSWORD, login, register
-from tests.test_ai_fixes import add_key, fake  # noqa: F401  (fixture)
-from tests.test_auth import _reset_token
-from tests.test_github import _github_project, connect, gh  # noqa: F401  (fixture)
-from tests.test_local_repositories import upload
-from tests.test_scans import analysers, zip_bytes  # noqa: F401  (fixture)
+from tests.integration.test_ai_fixes import add_key, fake  # noqa: F401  (fixture)
+from tests.integration.test_auth import _reset_token
+from tests.integration.test_github import _github_project, connect, gh  # noqa: F401  (fixture)
+from tests.integration.test_local_repositories import upload
+from tests.integration.test_scans import analysers, zip_bytes  # noqa: F401  (fixture)
 
 GOOD = zip_bytes({"app/a.py": b"def run(x):\n    return int(x)\n"})
 

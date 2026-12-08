@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
+from app.persistence.database.migrate import upgrade_to_head
 from app.persistence.database.unit_of_work import open_unit_of_work
 from app.presentation import exception_handlers
 from app.presentation.api.routers import (
@@ -28,8 +29,6 @@ from app.presentation.dependencies import database as request_database
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     if get_settings().migrate_on_startup:
-        from app.persistence.database.migrate import upgrade_to_head
-
         await run_in_threadpool(upgrade_to_head)
     yield
 

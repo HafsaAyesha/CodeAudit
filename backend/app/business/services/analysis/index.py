@@ -12,6 +12,8 @@ from pathlib import Path
 
 import networkx as nx
 
+from app.persistence.filesystem import workspace as fs
+
 
 @dataclass
 class FunctionInfo:
@@ -220,7 +222,7 @@ class _Collector(ast.NodeVisitor):
 def parse_file(root: Path, rel_path: str) -> tuple[ModuleInfo, ast.Module, str] | ParseFailure:
     full = root / rel_path
     try:
-        raw = full.read_bytes()
+        raw = fs.read_bytes(full)
         source = raw.decode("utf-8-sig")
         tree = ast.parse(source, filename=rel_path, type_comments=False)
     except SyntaxError as exc:

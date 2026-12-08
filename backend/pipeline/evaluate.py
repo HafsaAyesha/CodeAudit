@@ -32,7 +32,7 @@ def baseline_report(path: str, test, keys) -> dict:
 
 
 def main(argv: list[str] | None = None) -> None:
-    from app.persistence.ml.model import GraphCodeBERTPredictor
+    from app.business.services.analysis.ml_model import open_predictor
     from pipeline.train import to_prepared
 
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -42,7 +42,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--out", help="write the report here as JSON")
     args = p.parse_args(argv)
 
-    predictor = GraphCodeBERTPredictor(args.model)
+    predictor = open_predictor(args.model)
     manifest = predictor.manifest
     keys = label_names([{"rule_id": lab.rule_id} for lab in manifest.labels])
     test = read_samples(args.test)

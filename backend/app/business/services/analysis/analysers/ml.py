@@ -13,10 +13,16 @@ from app.business.services.analysis.base import (
     AnalysisContext,
     RawFinding,
 )
+from app.business.services.analysis.ml_model import (
+    Manifest,
+    ManifestError,
+    Predictor,
+    load_manifest,
+    load_predictor,
+)
 from app.business.services.analysis.ml_preprocess import Prepared, extract_functions, prepare
 from app.core.config import get_settings
-from app.persistence.ml.manifest import Manifest, ManifestError, load_manifest
-from app.persistence.ml.model import Predictor, load_predictor, runtime_installed
+from app.persistence.ml.model import runtime_installed
 
 NOT_INSTALLED = "No trained model is installed on this server."
 NO_RUNTIME = "The ML runtime (PyTorch and Transformers) is not installed on this server."

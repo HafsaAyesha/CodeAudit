@@ -4,7 +4,7 @@ import csv
 import io
 
 from tests.conftest import login, register
-from tests.test_scans import (  # noqa: F401  (fixtures)
+from tests.integration.test_scans import (  # noqa: F401  (fixtures)
     BAD,
     GOOD,
     analysers,

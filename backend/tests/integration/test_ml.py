@@ -14,6 +14,7 @@ import pytest
 from app.business.rules.registry import availability, get_analyser
 from app.business.services.analysis.aggregator import normalise
 from app.business.services.analysis.analysers import ml as ml_analyser
+from app.business.services.analysis.ml_model import ManifestError, parse_manifest
 from app.business.services.analysis.ml_preprocess import (
     PREPROCESSING_VERSION,
     encode,
@@ -21,11 +22,10 @@ from app.business.services.analysis.ml_preprocess import (
     prepare,
 )
 from app.core.config import get_settings
-from app.persistence.ml.manifest import ManifestError, parse_manifest
 from pipeline.common import NO_DEFECT, Sample, read_labels
 from pipeline.dataset import build, cohen_kappa, deduplicate, split_by_task
 from pipeline.metrics import calibrate_threshold, decide, report
-from tests.test_analysers import context
+from tests.unit.test_analysers import context
 
 LABELS = read_labels()
 KEYS = [item["rule_id"] or NO_DEFECT for item in LABELS]
@@ -327,7 +327,8 @@ def test_metrics_and_threshold_calibration():
 def test_graphcodebert_forward_pass_on_a_tiny_model(tmp_path, monkeypatch):
     torch = pytest.importorskip("torch")
     transformers = pytest.importorskip("transformers")
-    from app.persistence.ml.model import GraphCodeBERTPredictor, forward
+    from app.business.services.analysis.ml_model import open_predictor
+    from app.persistence.ml.model import forward
 
     pytest.importorskip("tokenizers")
     from tokenizers import ByteLevelBPETokenizer
@@ -351,7 +352,7 @@ def test_graphcodebert_forward_pass_on_a_tiny_model(tmp_path, monkeypatch):
     model.save_pretrained(out)
     (out / "manifest.json").write_text(json.dumps(manifest_data()))
 
-    predictor = GraphCodeBERTPredictor(out)
+    predictor = open_predictor(str(out))
     sample_ = prepare(CODE, "Sum.")
     [probs] = predictor.predict([sample_])
     assert len(probs) == len(KEYS) and sum(probs) == pytest.approx(1.0, abs=1e-4)
@@ -359,17 +360,17 @@ def test_graphcodebert_forward_pass_on_a_tiny_model(tmp_path, monkeypatch):
     # Padding must not change the result, and the graph mask must be used.
     enc = predictor.encode(sample_)
     hidden = {}
-    hook = predictor.model.classifier.register_forward_hook(
+    hook = predictor.classifier.model.classifier.register_forward_hook(
         lambda m, i, o: hidden.__setitem__("x", i[0][:, 0].clone())
     )
     with torch.inference_mode():
-        forward(predictor.model, [enc])
+        forward(predictor.classifier.model, [enc])
         a = hidden["x"]
         enc.input_ids[-1] = enc.input_ids[1]  # a real token where padding was
-        forward(predictor.model, [enc])
+        forward(predictor.classifier.model, [enc])
         b = hidden["x"]
         enc.attention = [[True] * len(enc.attention)] * len(enc.attention)
-        forward(predictor.model, [enc])
+        forward(predictor.classifier.model, [enc])
         c = hidden["x"]
     hook.remove()
     assert torch.allclose(a, b, atol=1e-5)
