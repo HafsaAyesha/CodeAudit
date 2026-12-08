@@ -5,12 +5,18 @@ import subprocess
 import pytest
 from sqlalchemy import select
 
-from app.core.db import get_sessionmaker
-from app.fixes.apply import ApplyError, apply_to_file
-from app.fixes.validator import run_validation
-from app.integrations import github
-from app.models import Delivery, FixSuggestion, GitHubConnection, Project, Validation
-from app.services import validations as validation_service
+from app.business.services.fixes import validations as validation_service
+from app.business.services.fixes.apply import ApplyError, apply_to_file
+from app.business.workflows.fix_validation import run_validation
+from app.persistence.database.models import (
+    Delivery,
+    FixSuggestion,
+    GitHubConnection,
+    Project,
+    Validation,
+)
+from app.persistence.database.session import get_sessionmaker
+from app.persistence.github import client as github
 from tests.test_ai_fixes import (  # noqa: F401  (fixtures)
     add_key,
     fake,

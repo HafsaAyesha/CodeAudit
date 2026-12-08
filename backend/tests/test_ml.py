@@ -11,12 +11,17 @@ from pathlib import Path
 
 import pytest
 
-from app.analysis.aggregator import normalise
-from app.analysis.analysers import ml as ml_analyser
-from app.analysis.registry import availability, get_analyser
+from app.business.rules.registry import availability, get_analyser
+from app.business.services.analysis.aggregator import normalise
+from app.business.services.analysis.analysers import ml as ml_analyser
+from app.business.services.analysis.ml_preprocess import (
+    PREPROCESSING_VERSION,
+    encode,
+    extract_functions,
+    prepare,
+)
 from app.core.config import get_settings
-from app.ml.manifest import ManifestError, parse_manifest
-from app.ml.preprocess import PREPROCESSING_VERSION, encode, extract_functions, prepare
+from app.persistence.ml.manifest import ManifestError, parse_manifest
 from pipeline.common import NO_DEFECT, Sample, read_labels
 from pipeline.dataset import build, cohen_kappa, deduplicate, split_by_task
 from pipeline.metrics import calibrate_threshold, decide, report
@@ -322,7 +327,7 @@ def test_metrics_and_threshold_calibration():
 def test_graphcodebert_forward_pass_on_a_tiny_model(tmp_path, monkeypatch):
     torch = pytest.importorskip("torch")
     transformers = pytest.importorskip("transformers")
-    from app.ml.model import GraphCodeBERTPredictor, forward
+    from app.persistence.ml.model import GraphCodeBERTPredictor, forward
 
     pytest.importorskip("tokenizers")
     from tokenizers import ByteLevelBPETokenizer

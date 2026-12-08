@@ -8,15 +8,17 @@ import httpx2
 import pytest
 from sqlalchemy import select
 
-from app import llm
-from app.core import crypto
-from app.core.db import get_sessionmaker
-from app.fixes import context as fix_context
-from app.fixes.generator import generate
-from app.fixes.prompt import UnusableResponse, parse_response
-from app.llm import anthropic as anthropic_adapter
-from app.llm import http as llm_http
-from app.llm.base import (
+from app.business.services.fixes import context as fix_context
+from app.business.services.fixes import fixes as fix_service
+from app.business.services.fixes.prompt import UnusableResponse, parse_response
+from app.business.services.profile import provider_keys
+from app.business.workflows.fix_generation import generate
+from app.persistence import llm
+from app.persistence.database.models import FixSuggestion, LLMRequest, ProviderKey
+from app.persistence.database.session import get_sessionmaker
+from app.persistence.llm import anthropic as anthropic_adapter
+from app.persistence.llm import http as llm_http
+from app.persistence.llm.base import (
     AUTH_ERROR,
     MODEL_UNAVAILABLE,
     QUOTA_EXCEEDED,
@@ -26,9 +28,7 @@ from app.llm.base import (
     LLMResponse,
     ProviderError,
 )
-from app.models import FixSuggestion, LLMRequest, ProviderKey
-from app.services import fixes as fix_service
-from app.services import provider_keys
+from app.persistence.security import encryption as crypto
 from tests.conftest import login, register
 from tests.test_scans import (  # noqa: F401  (fixtures)
     analysers,
@@ -452,7 +452,7 @@ def test_fixes_are_private(client, fake, inline, fix_queued):
 
 
 def _index(tmp_path, files: dict[str, str]):
-    from app.analysis.index import build_index
+    from app.business.services.analysis.index import build_index
 
     for path, text in files.items():
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
@@ -498,7 +498,7 @@ def test_secret_literals_are_never_sent(tmp_path):
     source = 'import os\n\nAPI_KEY = "sk_live_51Nabcdefk9Pq"\nNAME = "x"\n'
     index = _index(tmp_path, {"s.py": source})
     ctx = fix_context.build(index, _F("s.py", 3, rule="CA-SEC-004"), {})
-    from app.fixes.prompt import build_prompt
+    from app.business.services.fixes.prompt import build_prompt
 
     prompt = build_prompt(ctx)
     assert "sk_live" not in prompt and "__CODEAUDIT_SECRET_1__" in prompt
@@ -558,7 +558,7 @@ def transport():
 
 
 def test_gemini_adapter(transport):
-    from app.llm.gemini import GeminiProvider
+    from app.persistence.llm.gemini import GeminiProvider
 
     calls, responses = transport
     g = GeminiProvider()
@@ -615,7 +615,7 @@ def test_gemini_adapter(transport):
 
 
 def test_openai_adapter(transport):
-    from app.llm.openai import OpenAIProvider
+    from app.persistence.llm.openai import OpenAIProvider
 
     calls, responses = transport
     o = OpenAIProvider()
@@ -663,7 +663,7 @@ def test_openai_adapter(transport):
 
 
 def test_anthropic_adapter():
-    from app.llm.anthropic import AnthropicProvider
+    from app.persistence.llm.anthropic import AnthropicProvider
 
     calls: list = []
     responses: list = []

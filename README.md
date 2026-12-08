@@ -26,7 +26,7 @@ frontend, so the session cookie stays first-party. Vite's dev server does the sa
 Scans, AI fixes and validations run in the worker; the API only queues them.
 
 ```
-backend/    FastAPI app (app/), Celery worker (app/worker), Alembic migrations, ML pipeline, tests
+backend/    FastAPI app (app/), Celery worker (app/workers), Alembic migrations, ML pipeline, tests
 frontend/   React app
 docs/       Project documents and design references (screen mockups)
 ```
@@ -64,7 +64,7 @@ cp .env.example .env
 uv sync
 uv run alembic upgrade head
 uv run uvicorn app.main:app --reload          # API on :8000, docs at /api/docs
-uv run celery -A app.worker.celery_app worker  # worker, in a second terminal
+uv run celery -A app.workers.celery_app worker  # worker, in a second terminal
 
 # frontend
 cd frontend

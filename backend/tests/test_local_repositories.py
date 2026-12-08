@@ -3,7 +3,7 @@ import zipfile
 
 from sqlalchemy import func, select
 
-from app.models import LocalRepository, RepositoryVersion
+from app.persistence.database.models import LocalRepository, RepositoryVersion
 from tests.conftest import login, register
 
 
@@ -124,7 +124,7 @@ def test_delete_removes_repository_and_archive(user_client, db, tmp_path):
 
 def test_database_storage_backend(user_client, db, monkeypatch):
     from app.core.config import get_settings
-    from app.models import StoredFile
+    from app.persistence.database.models import StoredFile
 
     monkeypatch.setattr(get_settings(), "storage_backend", "database")
     repo_id = upload(user_client).json()["id"]
@@ -161,7 +161,7 @@ def upload_in_parts(client, data: bytes, part: int, filename="repo.zip") -> str:
 import pytest  # noqa: E402
 
 from app.core.config import get_settings  # noqa: E402
-from app.models import StoredFile  # noqa: E402
+from app.persistence.database.models import StoredFile  # noqa: E402
 
 
 @pytest.fixture(params=["local", "database"])
@@ -240,7 +240,7 @@ def test_parts_are_private_to_their_user(client, store_backend):
 
 
 def test_rejected_upload_in_parts_leaves_no_parts(user_client, db, store_backend):
-    from app.repositories.storage import get_store
+    from app.persistence.storage.file_store import get_store
 
     upload_id = upload_in_parts(user_client, zip_bytes({"README.md": b"hi"}), part=50)
     r = user_client.post("/api/local-repositories", data={"name": "x", "upload_id": upload_id})
@@ -251,7 +251,7 @@ def test_rejected_upload_in_parts_leaves_no_parts(user_client, db, store_backend
 
 
 def test_new_version_keeps_the_current_archive_until_accepted(user_client, db, store_backend):
-    from app.repositories.storage import get_store
+    from app.persistence.storage.file_store import get_store
 
     repo_id = upload(user_client).json()["id"]
     bad = user_client.post(
@@ -276,7 +276,7 @@ def test_new_version_keeps_the_current_archive_until_accepted(user_client, db, s
 
 def test_archive_stored_under_the_old_name_is_replaced(user_client, db, store_backend, tmp_path):
     """Repositories uploaded before per-version keys used ".../archive.zip"."""
-    from app.repositories.storage import get_store
+    from app.persistence.storage.file_store import get_store
 
     repo_id = upload(user_client).json()["id"]
     old = f"local/1/{repo_id}/archive.zip"

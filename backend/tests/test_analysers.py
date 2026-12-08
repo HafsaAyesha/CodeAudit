@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from app.analysis.base import AnalysisContext
-from app.analysis.index import build_index
-from app.analysis.registry import availability, get_analyser
-from app.analysis.rules import DEFAULT_THRESHOLDS
+from app.business.rules.catalogue import DEFAULT_THRESHOLDS
+from app.business.rules.registry import availability, get_analyser
+from app.business.services.analysis.base import AnalysisContext
+from app.business.services.analysis.index import build_index
 
 SAMPLE = Path(__file__).parent / "fixtures" / "sample_repo"
 LAYERS = {

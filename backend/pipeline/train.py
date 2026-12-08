@@ -12,8 +12,13 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from app.ml.manifest import FORMAT_VERSION, MANIFEST_NAME, parse_manifest
-from app.ml.preprocess import PREPROCESSING_VERSION, Prepared, extract_functions, prepare
+from app.business.services.analysis.ml_preprocess import (
+    PREPROCESSING_VERSION,
+    Prepared,
+    extract_functions,
+    prepare,
+)
+from app.persistence.ml.manifest import FORMAT_VERSION, MANIFEST_NAME, parse_manifest
 from pipeline.common import DEFAULT_LABELS, Sample, label_names, read_labels, read_samples
 from pipeline.metrics import calibrate_threshold
 
@@ -32,8 +37,8 @@ def to_prepared(sample: Sample) -> Prepared:
 def predict_probabilities(model, tokenizer, prepared, limits, batch_size=16):
     import torch
 
-    from app.ml.model import forward
-    from app.ml.preprocess import encode
+    from app.business.services.analysis.ml_preprocess import encode
+    from app.persistence.ml.model import forward
 
     model.eval()
     out = []
@@ -48,8 +53,8 @@ def train(args) -> dict:
     import torch
     from transformers import AutoTokenizer, RobertaForSequenceClassification
 
-    from app.ml.model import forward
-    from app.ml.preprocess import encode
+    from app.business.services.analysis.ml_preprocess import encode
+    from app.persistence.ml.model import forward
 
     random.seed(args.seed)
     torch.manual_seed(args.seed)

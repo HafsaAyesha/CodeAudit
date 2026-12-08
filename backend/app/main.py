@@ -8,7 +8,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from app.api.routes import (
+from app.core.config import get_settings
+from app.presentation.api.routers import (
     ai,
     auth,
     findings,
@@ -21,7 +22,6 @@ from app.api.routes import (
     scans,
     uploads,
 )
-from app.core.config import get_settings
 
 
 def _field_name(loc: tuple) -> str:
@@ -55,7 +55,7 @@ async def validation_error_handler(_: Request, exc: RequestValidationError) -> J
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     if get_settings().migrate_on_startup:
-        from app.core.migrations import upgrade_to_head
+        from app.persistence.database.migrate import upgrade_to_head
 
         await run_in_threadpool(upgrade_to_head)
     yield

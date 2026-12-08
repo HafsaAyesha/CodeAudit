@@ -2,9 +2,14 @@ import httpx
 import pytest
 from sqlalchemy import func, select
 
-from app.analysis.rules import DEFAULT_EXCLUSIONS, DEFAULT_THRESHOLDS, RULES
-from app.integrations import github
-from app.models import ArchitectureLayer, LayerDependency, Project, ProjectConfiguration
+from app.business.rules.catalogue import DEFAULT_EXCLUSIONS, DEFAULT_THRESHOLDS, RULES
+from app.persistence.database.models import (
+    ArchitectureLayer,
+    LayerDependency,
+    Project,
+    ProjectConfiguration,
+)
+from app.persistence.github import client as github
 from tests.conftest import login, register
 from tests.test_github import FakeGitHub, connect
 from tests.test_github import gh as gh  # noqa: F401  (fixture)

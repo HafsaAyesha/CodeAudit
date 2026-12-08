@@ -3,8 +3,8 @@ from datetime import timedelta
 
 from sqlalchemy import select
 
-from app.models import PasswordResetToken, User, UserSession
-from app.services.sessions import now
+from app.business.services.authentication.sessions import now
+from app.persistence.database.models import PasswordResetToken, User, UserSession
 from tests.conftest import PASSWORD, login, register
 
 
@@ -222,7 +222,7 @@ PUBLIC_ROUTES = {
 def _all_routes():
     from fastapi.routing import APIRoute
 
-    from app.api.routes import (
+    from app.presentation.api.routers import (
         ai,
         auth,
         findings,
@@ -274,8 +274,8 @@ def test_session_cookie_flags(client):
 def test_session_cookie_is_secure_in_production(monkeypatch):
     from fastapi import Response
 
-    from app.api.cookies import set_session_cookie
     from app.core.config import get_settings
+    from app.presentation.dependencies.cookies import set_session_cookie
 
     monkeypatch.setattr(type(get_settings()), "is_production", property(lambda self: True))
     response = Response()

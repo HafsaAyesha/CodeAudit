@@ -5,15 +5,21 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from app.analysis import registry
-from app.analysis.base import Analyser, AnalyserResult, AnalysisContext, RawFinding, anchor_for
-from app.analysis.exclusions import is_excluded
-from app.analysis.index import build_index, module_name_for
-from app.analysis.orchestrator import run_scan
-from app.core.db import get_sessionmaker
-from app.models import Finding, Scan
-from app.models.scan import ScanAnalyserCoverage
-from app.services import scans as scan_service
+from app.business.rules import registry
+from app.business.services.analysis.base import (
+    Analyser,
+    AnalyserResult,
+    AnalysisContext,
+    RawFinding,
+    anchor_for,
+)
+from app.business.services.analysis.exclusions import is_excluded
+from app.business.services.analysis.index import build_index, module_name_for
+from app.business.services.scans import scans as scan_service
+from app.business.workflows.scan import run_scan
+from app.persistence.database.models import Finding, Scan
+from app.persistence.database.models.scan import ScanAnalyserCoverage
+from app.persistence.database.session import get_sessionmaker
 from tests.conftest import login, register
 from tests.test_local_repositories import zip_bytes
 

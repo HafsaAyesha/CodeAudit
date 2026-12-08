@@ -16,8 +16,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.migrations import _BACKEND
-from app.models import (
+from app.persistence.database.migrate import _BACKEND
+from app.persistence.database.models import (
     GitHubConnection,
     LocalRepository,
     PasswordResetToken,
@@ -26,14 +26,14 @@ from app.models import (
     User,
     UserSession,
 )
-from app.models.base import Base
+from app.persistence.database.models.base import Base
 
 MIGRATIONS_DB = "codeaudit_migrations_test"
 
 
 def _alembic(conn: Connection) -> Config:
     cfg = Config(str(_BACKEND / "alembic.ini"))
-    cfg.set_main_option("script_location", str(_BACKEND / "alembic"))
+    cfg.set_main_option("script_location", str(_BACKEND / "app/persistence/database/migrations"))
     cfg.attributes["connection"] = conn
     return cfg
 

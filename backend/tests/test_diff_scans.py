@@ -8,8 +8,8 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from app.integrations import github
-from app.models import Finding, PrComment
+from app.persistence.database.models import Finding, PrComment
+from app.persistence.github import client as github
 from tests.test_github import connect
 from tests.test_github import gh as gh  # noqa: F401  (fixture)
 from tests.test_projects import TreeGitHub

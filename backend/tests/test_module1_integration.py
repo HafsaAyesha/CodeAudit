@@ -4,8 +4,9 @@ Module 1 endpoint that takes an ID or acts on a user's resources (SEC-1)."""
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
+from app.business.services.profile import provider_keys
 from app.main import create_app
-from app.models import (
+from app.persistence.database.models import (
     GitHubConnection,
     LocalRepository,
     PasswordResetToken,
@@ -15,8 +16,7 @@ from app.models import (
     User,
     UserSession,
 )
-from app.repositories.storage import get_store
-from app.services import provider_keys
+from app.persistence.storage.file_store import get_store
 from tests.conftest import PASSWORD, login, register
 from tests.test_ai_fixes import add_key, fake  # noqa: F401  (fixture)
 from tests.test_auth import _reset_token

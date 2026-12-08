@@ -32,7 +32,7 @@ def baseline_report(path: str, test, keys) -> dict:
 
 
 def main(argv: list[str] | None = None) -> None:
-    from app.ml.model import GraphCodeBERTPredictor
+    from app.persistence.ml.model import GraphCodeBERTPredictor
     from pipeline.train import to_prepared
 
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])

@@ -59,7 +59,7 @@ Redeploy after changing variables.
 ## The worker on Railway
 
 Create a Railway service from `backend/Dockerfile` with the start command
-`celery -A app.worker.celery_app worker --loglevel=info --concurrency=2` and the same
+`celery -A app.workers.celery_app worker --loglevel=info --concurrency=2` and the same
 `DATABASE_URL`, `REDIS_URL`, `STORAGE_BACKEND`, `FERNET_KEY`, `GITHUB_APP_*` and model variables
 as the API. Give it 2 vCPU and 4 GB (OE-6). Vercel Daemons can also run it, but the Hobby
 quota covers only about 9 days a month for a 2 GB instance.

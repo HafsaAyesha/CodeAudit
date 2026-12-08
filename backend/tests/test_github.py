@@ -8,8 +8,8 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import select
 
 from app.core.config import get_settings
-from app.integrations import github
-from app.models import GitHubConnection, Project
+from app.persistence.database.models import GitHubConnection, Project
+from app.persistence.github import client as github
 from tests.test_scans import analysers  # noqa: F401  (fixture)
 
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -380,7 +380,7 @@ def test_uninstalled_app_blocks_scans(user_client, gh, analysers, db):
 
 
 def test_worker_checks_access_again(user_client, gh, analysers, db):
-    from app.analysis.snapshot import SnapshotError, prepare
+    from app.business.services.analysis.snapshot import SnapshotError, prepare
 
     connect(user_client)
     project_id = _github_project(user_client).json()["id"]

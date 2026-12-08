@@ -10,9 +10,9 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
-from app.core.db import get_engine, get_sessionmaker  # noqa: E402
 from app.main import create_app  # noqa: E402
-from app.models import Base  # noqa: E402
+from app.persistence.database.models import Base  # noqa: E402
+from app.persistence.database.session import get_engine, get_sessionmaker  # noqa: E402
 
 PASSWORD = "Secret123"
 
@@ -55,7 +55,7 @@ def outbox(monkeypatch):
     def fake_send(to: str, subject: str, body: str) -> None:
         sent.append({"to": to, "subject": subject, "body": body})
 
-    monkeypatch.setattr("app.services.auth.send_email", fake_send)
+    monkeypatch.setattr("app.business.services.authentication.auth.send_email", fake_send)
     return sent
 
 

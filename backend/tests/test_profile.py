@@ -3,10 +3,10 @@ from datetime import UTC, datetime, timedelta
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
 
-from app.core.db import get_sessionmaker
+from app.business.services.profile.accounts import hold_account_work_lock
 from app.main import create_app
-from app.models import FixSuggestion, Project, User, UserSession, Validation
-from app.services.accounts import hold_account_work_lock
+from app.persistence.database.models import FixSuggestion, Project, User, UserSession, Validation
+from app.persistence.database.session import get_sessionmaker
 from tests.conftest import PASSWORD, login, register
 from tests.test_ai_fixes import add_key, fake, fix_queued  # noqa: F401  (fixtures)
 from tests.test_scans import (  # noqa: F401  (fixtures)
@@ -295,8 +295,8 @@ def test_pull_request_after_a_finished_deletion_stops(user_client, analysers):
     import pytest
     from sqlalchemy.orm.attributes import set_committed_value
 
-    from app.core.errors import ApiError
-    from app.services import deliveries
+    from app.business.exceptions.errors import ApiError
+    from app.business.services.fixes import deliveries
 
     project_id, _ = upload_project(user_client, {"app/a.py": TWO})
     session = get_sessionmaker()()

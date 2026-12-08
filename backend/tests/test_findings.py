@@ -194,7 +194,7 @@ def test_architecture_export_when_it_ran(user_client, inline):
 
 def test_csv_cells_cannot_be_formulas(user_client, inline, db):
     project_id, _ = setup_project(user_client)
-    from app.models import Finding
+    from app.persistence.database.models import Finding
 
     row = db.query(Finding).first()
     row.message = '=HYPERLINK("http://evil")'
