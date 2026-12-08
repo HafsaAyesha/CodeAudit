@@ -3,13 +3,12 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
 from app.persistence.database.migrate import upgrade_to_head
 from app.persistence.database.unit_of_work import open_unit_of_work
-from app.presentation import exception_handlers
+from app.presentation import exception_handlers, middleware
 from app.presentation.api.routers import (
     ai,
     auth,
@@ -34,7 +33,6 @@ async def lifespan(_app: FastAPI):
 
 
 def create_app() -> FastAPI:
-    settings = get_settings()
     app = FastAPI(
         lifespan=lifespan,
         title="CodeAudit API",
@@ -42,14 +40,7 @@ def create_app() -> FastAPI:
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
     )
-    if settings.cors_origin_list:
-        app.add_middleware(
-            CORSMiddleware,
-            allow_origins=settings.cors_origin_list,
-            allow_credentials=True,
-            allow_methods=["*"],
-            allow_headers=["*"],
-        )
+    middleware.register(app)
     exception_handlers.register(app)
     request_database.configure(open_unit_of_work)
     for router in (

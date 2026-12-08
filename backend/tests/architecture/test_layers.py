@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 APP = Path(__file__).resolve().parents[2] / "app"
+PIPELINE = Path(__file__).resolve().parents[2] / "pipeline"  # Module 10 command-line scripts
 
 # The layer a module belongs to, by its dotted name prefix (longest prefix wins).
 LAYERS = {
@@ -21,6 +22,7 @@ LAYERS = {
     "app.workers": "workers",
     "app.core": "core",
     "app.main": "main",
+    "pipeline": "pipeline",
 }
 
 # Which app layers each layer may import.
@@ -31,6 +33,8 @@ ALLOWED_APP_IMPORTS = {
     "workers": {"workers", "business", "core"},
     "core": {"core"},
     "main": {"presentation", "persistence", "core"},
+    # The offline pipeline's scripts are entry points like the worker: they call business.
+    "pipeline": {"pipeline", "business", "core"},
 }
 
 # Data-mapper exception: persistence builds business entities and raises business errors,
@@ -113,6 +117,7 @@ FORBIDDEN_LIBRARIES = {
     "persistence": {"fastapi", "starlette"},
     "workers": {"fastapi", "starlette", "sqlalchemy", "psycopg", "httpx", "openai", "anthropic"},
     "core": {"fastapi", "sqlalchemy", "celery", "redis"},
+    "pipeline": {"fastapi", "sqlalchemy", "torch", "transformers", "celery", "redis"},
 }
 
 # ORM models and sessions: only persistence may touch them.
@@ -138,11 +143,9 @@ def _layer(module: str) -> str | None:
 
 
 def _sources() -> list[Path]:
-    return sorted(
-        p
-        for p in APP.rglob("*.py")
-        if "migrations" not in p.relative_to(APP).parts  # Alembic revision scripts
-    )
+    app = [p for p in APP.rglob("*.py") if "migrations" not in p.relative_to(APP).parts]
+    pipeline = list(PIPELINE.rglob("*.py")) if PIPELINE.is_dir() else []
+    return sorted(app + pipeline)
 
 
 def _imports(path: Path) -> list[tuple[int, str, bool]]:
@@ -199,7 +202,7 @@ def _violations() -> list[str]:
             if root in FORBIDDEN_LIBRARIES.get(layer, set()):
                 out.append(f"{where}: {layer} may not use {root}")
                 continue
-            if root != "app" or name == "app":
+            if root not in ("app", "pipeline") or name == "app":
                 continue
             if not _is_module(name):
                 continue  # `from app.x import Symbol`: the module itself is checked
@@ -268,6 +271,52 @@ def test_no_dynamic_imports_outside_persistence():
     assert not bad, "\n".join(bad)
 
 
+def test_migrations_hold_schema_only():
+    """The database layer: revision scripts use Alembic and SQLAlchemy only, no app code."""
+    versions = APP / "persistence" / "database" / "migrations" / "versions"
+    bad = []
+    for path in sorted(versions.glob("*.py")):
+        for line, name, _top in _imports(path):
+            if name.split(".")[0] not in ("alembic", "sqlalchemy", "collections", "typing"):
+                bad.append(f"{path.name}:{line} imports {name}")
+    assert not bad, "\n".join(bad)
+
+
+def test_worker_tasks_only_hand_over_to_business_workflows():
+    """Each Celery task calls a business workflow; it holds no workflow of its own."""
+    bad = []
+    for path in sorted((APP / "workers" / "tasks").glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        business = {
+            alias.asname or alias.name
+            for node in tree.body
+            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("app.business")
+            for alias in node.names
+        }
+        for node in tree.body:
+            if not isinstance(node, ast.FunctionDef):
+                continue
+            if not any(
+                isinstance(d, ast.Call) and getattr(d.func, "attr", "") == "task"
+                for d in node.decorator_list
+            ):
+                continue
+            if node.name == "ping":
+                continue
+            calls = [
+                n.func.value.id
+                for n in ast.walk(node)
+                if isinstance(n, ast.Call)
+                and isinstance(n.func, ast.Attribute)
+                and isinstance(n.func.value, ast.Name)
+            ]
+            if not any(c in business for c in calls):
+                bad.append(f"{path.name}:{node.name} calls no business workflow")
+            if sum(1 for _ in ast.walk(node)) > 120:
+                bad.append(f"{path.name}:{node.name} is too large to be a hand-over")
+    assert not bad, "\n".join(bad)
+
+
 @pytest.mark.parametrize(
     "folder",
     [
@@ -275,12 +324,14 @@ def test_no_dynamic_imports_outside_persistence():
         "presentation/api/schemas",
         "presentation/dependencies",
         "presentation/exception_handlers",
+        "presentation/middleware",
         "business/entities",
         "business/enums",
         "business/exceptions",
         "business/rules",
         "business/services",
         "business/workflows",
+        "business/services/evaluation",
         "persistence/database/models",
         "persistence/database/migrations",
         "persistence/repositories",
@@ -330,6 +381,7 @@ def test_the_checker_catches_violations(tmp_path, monkeypatch):
     )
     (fake_app / "persistence" / "bad.py").write_text("from app.business import bad\n")
     monkeypatch.setattr(sys.modules[__name__], "APP", fake_app)
+    monkeypatch.setattr(sys.modules[__name__], "PIPELINE", tmp_path / "pipeline")
     found = "\n".join(_violations())
     assert "presentation may not use sqlalchemy" in found
     assert "presentation may not depend on persistence" in found

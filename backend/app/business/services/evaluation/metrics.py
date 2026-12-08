@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 
-from pipeline.common import NO_DEFECT
+from app.business.entities.evaluation import NO_DEFECT
 
 TARGET_MACRO_F1 = 0.60  # BO-1
 TARGET_MACRO_FPR = 0.10  # BO-1

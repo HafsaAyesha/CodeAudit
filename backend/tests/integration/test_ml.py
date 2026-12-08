@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from app.business.entities.evaluation import NO_DEFECT, Sample
 from app.business.rules.registry import availability, get_analyser
 from app.business.services.analysis.aggregator import normalise
 from app.business.services.analysis.analysers import ml as ml_analyser
@@ -21,10 +22,10 @@ from app.business.services.analysis.ml_preprocess import (
     extract_functions,
     prepare,
 )
+from app.business.services.evaluation.dataset import build, cohen_kappa, deduplicate, split_by_task
+from app.business.services.evaluation.metrics import calibrate_threshold, decide, report
 from app.core.config import get_settings
-from pipeline.common import NO_DEFECT, Sample, read_labels
-from pipeline.dataset import build, cohen_kappa, deduplicate, split_by_task
-from pipeline.metrics import calibrate_threshold, decide, report
+from app.persistence.filesystem.datasets import read_labels
 from tests.unit.test_analysers import context
 
 LABELS = read_labels()

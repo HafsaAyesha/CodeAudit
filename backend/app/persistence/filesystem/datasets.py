@@ -1,31 +1,12 @@
-"""Shared helpers: sample files and the label map."""
+"""Dataset, label-map and report files of the offline pipeline (Module 10, FR19)."""
 
 import json
-from dataclasses import dataclass, field
 from pathlib import Path
 
-NO_DEFECT = "NO_DEFECT"
-DEFAULT_LABELS = Path(__file__).with_name("labels.json")
+from app.business.entities.evaluation import NO_DEFECT, Sample
 
-
-@dataclass
-class Sample:
-    id: str
-    task_id: str
-    code: str
-    label: str  # an ML rule id, or NO_DEFECT
-    source: str = ""  # benchmark | llm | mutation
-    annotations: dict[str, str] = field(default_factory=dict)  # annotator -> label
-
-    def as_dict(self) -> dict:
-        return {
-            "id": self.id,
-            "task_id": self.task_id,
-            "code": self.code,
-            "label": self.label,
-            "source": self.source,
-            "annotations": self.annotations,
-        }
+# The label map ships with the pipeline: backend/pipeline/labels.json.
+DEFAULT_LABELS = Path(__file__).resolve().parents[3] / "pipeline" / "labels.json"
 
 
 def read_samples(path: str | Path) -> list[Sample]:
@@ -61,6 +42,15 @@ def read_labels(path: str | Path = DEFAULT_LABELS) -> list[dict]:
     return json.loads(Path(path).read_text())
 
 
-def label_names(labels: list[dict]) -> list[str]:
-    """Class keys in label-map order: the rule id, or NO_DEFECT for the no-defect class."""
-    return [item["rule_id"] or NO_DEFECT for item in labels]
+def read_jsonl(path: str | Path) -> list[dict]:
+    return [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
+
+
+def write_json(path: str | Path, data: object) -> None:
+    Path(path).write_text(json.dumps(data, indent=2))
+
+
+def make_dir(path: str | Path) -> Path:
+    out = Path(path)
+    out.mkdir(parents=True, exist_ok=True)
+    return out

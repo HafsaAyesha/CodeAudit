@@ -6,6 +6,8 @@ Run from ``backend/`` with the ML extra installed (``uv sync --extra ml``):
     uv run python -m pipeline.train --data data/ --out export/
     uv run python -m pipeline.evaluate --model export/ --test data/test.jsonl
 
-The pipeline imports ``app.business.services.analysis.ml_preprocess`` so training and the
-runtime classifier prepare inputs the same way (CON-5). See docs/ml-classifier.md.
+These scripts are command-line entry points only. The dataset, training and evaluation
+workflows live in ``app.business.services.evaluation`` and use the same preprocessing as the
+runtime classifier (CON-5); file access and PyTorch run in ``app.persistence``. See
+docs/ml-classifier.md and docs/architecture/LAYERED_ARCHITECTURE.md.
 """
