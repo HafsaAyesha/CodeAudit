@@ -17,9 +17,10 @@ from app.analysis.base import AnalysisContext, config_hash
 from app.analysis.index import build_index
 from app.analysis.registry import get_analyser
 from app.analysis.snapshot import Snapshot, SnapshotError, prepare
-from app.models import ArchitectureLayer, GitHubConnection, LayerDependency, Project, Scan
+from app.integrations import github
+from app.models import ArchitectureLayer, LayerDependency, Project, Scan
 from app.models.scan import ScanAnalyserCoverage
-from app.services import github
+from app.repositories import github_connections
 
 log = logging.getLogger(__name__)
 
@@ -67,7 +68,7 @@ def architecture_of(db: Session, project: Project) -> dict:
 
 
 def _changed_files(db: Session, project: Project, scan: Scan) -> dict[str, github.ChangedFile]:
-    conn = db.query(GitHubConnection).filter_by(user_id=project.user_id).one_or_none()
+    conn = github_connections.for_user(db, project.user_id)
     if conn is None or conn.status != "CONNECTED":
         raise SnapshotError("GitHub authorization required.")
     try:

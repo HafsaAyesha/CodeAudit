@@ -1,4 +1,4 @@
-"""AI Providers settings (MK3.4) and AI fixes (MK9.1)."""
+"""AI fixes, validation and delivery (MK9.1, MK9.2)."""
 
 from typing import Literal
 from uuid import UUID
@@ -14,52 +14,15 @@ from app.core.errors import ApiError
 from app.models import Finding, User
 from app.services import deliveries as delivery_service
 from app.services import fixes as fix_service
-from app.services import provider_keys
 from app.services import validations as validation_service
 from app.services.projects import owned_project
 
 router = APIRouter(tags=["ai"])
 
 
-class ApiKeyIn(BaseModel):
-    api_key: str = Field(min_length=1, max_length=500)
-
-
-class DefaultIn(BaseModel):
-    provider: str
-
-
 class FixRequestIn(BaseModel):
     finding_ids: list[UUID]
     provider: str | None = None
-
-
-@router.get("/me/llm-providers")
-def list_providers(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return provider_keys.overview(db, user)
-
-
-@router.put("/me/llm-providers/default")
-def set_default(body: DefaultIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    provider_keys.set_default(db, user, body.provider)
-    return provider_keys.overview(db, user)
-
-
-@router.put("/me/llm-providers/{provider}")
-def save_key(
-    provider: str,
-    body: ApiKeyIn,
-    user: User = Depends(current_user),
-    db: Session = Depends(get_db),
-):
-    provider_keys.save_key(db, user, provider, body.api_key)
-    return provider_keys.overview(db, user)
-
-
-@router.delete("/me/llm-providers/{provider}")
-def remove_key(provider: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    provider_keys.remove_key(db, user, provider)
-    return provider_keys.overview(db, user)
 
 
 @router.get("/projects/{project_id}/fixes")

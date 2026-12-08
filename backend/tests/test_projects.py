@@ -3,8 +3,8 @@ import pytest
 from sqlalchemy import func, select
 
 from app.analysis.rules import DEFAULT_EXCLUSIONS, DEFAULT_THRESHOLDS, RULES
+from app.integrations import github
 from app.models import ArchitectureLayer, LayerDependency, Project, ProjectConfiguration
-from app.services import github
 from tests.conftest import login, register
 from tests.test_github import FakeGitHub, connect
 from tests.test_github import gh as gh  # noqa: F401  (fixture)

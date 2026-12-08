@@ -15,8 +15,8 @@ from app.models import (
     User,
     UserSession,
 )
+from app.repositories.storage import get_store
 from app.services import provider_keys
-from app.services.storage import get_store
 from tests.conftest import PASSWORD, login, register
 from tests.test_ai_fixes import add_key, fake  # noqa: F401  (fixture)
 from tests.test_auth import _reset_token

@@ -8,8 +8,8 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import select
 
 from app.core.config import get_settings
+from app.integrations import github
 from app.models import GitHubConnection, Project
-from app.services import github
 from tests.test_scans import analysers  # noqa: F401  (fixture)
 
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)

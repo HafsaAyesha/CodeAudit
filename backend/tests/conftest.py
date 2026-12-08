@@ -55,7 +55,7 @@ def outbox(monkeypatch):
     def fake_send(to: str, subject: str, body: str) -> None:
         sent.append({"to": to, "subject": subject, "body": body})
 
-    monkeypatch.setattr("app.api.routes.auth.send_email", fake_send)
+    monkeypatch.setattr("app.services.auth.send_email", fake_send)
     return sent
 
 

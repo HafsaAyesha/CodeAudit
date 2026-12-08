@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.analysis.rules import RULES_BY_ID
 from app.core.errors import ApiError
 from app.fixes.apply import ApplyError, FileChange, apply_to_file
+from app.integrations import github
 from app.models import (
     Delivery,
     Finding,
@@ -21,11 +22,11 @@ from app.models import (
     Project,
     Scan,
 )
-from app.services import github
+from app.repositories import github_connections
+from app.repositories.storage import get_store
 from app.services.accounts import hold_account_work_lock
 from app.services.findings import resolve_scan
 from app.services.fixes import is_current
-from app.services.storage import get_store
 
 _BRANCH = re.compile(
     r"^(?!/)(?!.*//)(?!.*\.\.)(?!.*@\{)(?!.*\.lock$)[A-Za-z0-9._/-]{1,200}(?<![./])$"
@@ -121,7 +122,7 @@ def _patch_name(project: Project, scan: Scan) -> str:
 
 
 def _connection(db: Session, project: Project) -> GitHubConnection:
-    conn = db.query(GitHubConnection).filter_by(user_id=project.user_id).one_or_none()
+    conn = github_connections.for_user(db, project.user_id)
     if conn is None or conn.status != "CONNECTED":
         raise ApiError(409, "github_not_connected", "Reconnect GitHub to create Pull Requests.")
     return conn
