@@ -30,7 +30,10 @@ def _saved(view: service.SettingsView) -> dict:
 
 @router.get("/analysis/rules", dependencies=[Depends(current_user)])
 def rule_catalogue() -> dict:
-    """FR5.7. Only the Project Settings screen uses it, so it needs a session (FR2.4)."""
+    """FR5.7: rules grouped by analyser with ID, name, description and default severity.
+
+    Only the Project Settings screen uses it, so it needs a session like every screen (FR2.4).
+    """
     return service.rule_catalogue()
 
 
@@ -70,7 +73,7 @@ def update_project(
     user: User = Depends(current_user),
     uow: UnitOfWork = Depends(get_uow),
 ):
-    """FR4.5."""
+    """FR4.5: rename, and for GitHub projects change the branch. The source is fixed."""
     return ProjectOut.from_view(
         service.update_project(uow, user, project_id, body.name, body.branch)
     )
@@ -88,7 +91,7 @@ def delete_project(
 def folders(
     project_id: int, user: User = Depends(current_user), uow: UnitOfWork = Depends(get_uow)
 ):
-    """FR5.3."""
+    """FR5.3: folder structure for the layer path picker."""
     return {"folders": service.folders(uow, user, project_id)}
 
 
@@ -107,7 +110,7 @@ def save_architecture(
     user: User = Depends(current_user),
     uow: UnitOfWork = Depends(get_uow),
 ):
-    """FR5.1 to FR5.6."""
+    """FR5.1 to FR5.6: layers, their paths and the allowed import directions."""
     layers = [LayerInput(layer.name, layer.description, layer.paths) for layer in body.layers]
     return _saved(service.save_architecture(uow, user, project_id, layers, body.allowed))
 
@@ -119,7 +122,7 @@ def save_rules(
     user: User = Depends(current_user),
     uow: UnitOfWork = Depends(get_uow),
 ):
-    """FR5.9 to FR5.12."""
+    """FR5.9 to FR5.12. Only non-default settings are stored."""
     settings = {k: s.model_dump(exclude_defaults=True) for k, s in body.rule_settings.items()}
     return _saved(service.save_rules(uow, user, project_id, body.enabled_analysers, settings))
 
@@ -142,7 +145,7 @@ def save_exclusions(
     user: User = Depends(current_user),
     uow: UnitOfWork = Depends(get_uow),
 ):
-    """FR5.19 to FR5.22."""
+    """FR5.19 to FR5.22. PR comments are for GitHub projects only (E5.10)."""
     return _saved(
         service.save_exclusions(uow, user, project_id, body.exclusions, body.pr_comments_enabled)
     )

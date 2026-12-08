@@ -1,7 +1,7 @@
 # Analysers
 
 CodeAudit runs four analysis modules. Each one reports findings against the rule catalogue
-in `backend/app/analysis/rules.py`. This page lists what each rule is checked with.
+in `backend/app/business/rules/catalogue.py`. This page lists what each rule is checked with.
 
 ## Safety
 

@@ -56,7 +56,7 @@ def list_findings(
     user: User = Depends(current_user),
     uow: UnitOfWork = Depends(get_uow),
 ):
-    """FR8.1 to FR8.4."""
+    """FR8.1 to FR8.4: one completed scan's findings, filtered and sorted."""
     project = owned_project(uow, user, project_id)
     page = finding_service.findings_page(uow, project, scan, filters)
     return {**page, "scan": scan_out(page["scan"])}
@@ -70,7 +70,7 @@ def finding_detail(
     user: User = Depends(current_user),
     uow: UnitOfWork = Depends(get_uow),
 ):
-    """FR8.12 to FR8.14."""
+    """FR8.12 to FR8.14: location, code, evidence per analyser and status history."""
     project = owned_project(uow, user, project_id)
     return finding_service.finding_detail(uow, project, finding_id, scan)
 
