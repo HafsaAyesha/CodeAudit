@@ -92,7 +92,8 @@ responsibility; no circular imports between modules; no generic frameworks or ex
 | File | `api/routes/github.py` | GitHub connection and repositories | API / M1, M6 | Modified (Phase 5: callback keeps the installation through the OAuth step, owner-approval requests, access check on branches) |
 | File | `api/routes/local_repositories.py` | Local repositories and versions | API / M1 | Modified (Phase 6: `VersionOut.scan_numbers`; Phase 7: per-version archive keys, rejected parts removed, name race 409, version row lock) |
 | File | `api/routes/uploads.py` | Uploads in parts | API / M1 | Modified (Phase 9: one size limit over all of a user's pending parts) |
-| File | `backend/tests/test_module1_integration.py` | Module 1 workflows A to F, cross-user checks, Phase 9 regression | Tests / M1 | New (Phase 9) |
+| File | `backend/tests/test_module1_integration.py` | Module 1 workflows A to F, cross-user checks, Phase 9 regression | Tests / M1 | New (Phase 9); Phase 10 added error-leak, reset-link logging and storage-failure tests |
+| File | `backend/tests/test_archives.py` | ZIP validation cases | Tests / M1, M6 | Modified (Phase 10: empty archive, exactly 500 files, unparseable Python, directories only) |
 | File | `api/routes/ai.py` | Provider keys, fixes, validations, deliveries | API / M1, M4 | Existing |
 | File | `api/routes/projects.py`, `scans.py`, `findings.py`, `health.py` | Projects, scans, findings, health | API / M2, M3 | Existing (`projects.py`: rule catalogue needs a session, Phase 3) |
 | File | `services/sessions.py`, `accounts.py`, `email.py` | Sessions, account deletion and its running-work check, SMTP | Service / M1 | Modified (`accounts.py`, Phase 4) |
@@ -101,7 +102,7 @@ responsibility; no circular imports between modules; no generic frameworks or ex
 | File | `services/provider_keys.py` | Key verification, storage, defaults; the only place keys are encrypted or decrypted (`api_key_for` for Module 4) | Service / M1 | Modified (Phase 8: safe error per failure kind, key format check, per-user lock, `api_key_for`) |
 | File | `llm/base.py`, `llm/http.py`, `llm/anthropic.py` | Provider interface and adapters | LLM / M4 | Modified (Phase 8: `MODEL_UNAVAILABLE` kind for 404, auth errors drop the provider's text) |
 | File | `fixes/generator.py` | Fix generation | Fixes / M4 | Modified (Phase 8: gets the key through `provider_keys.api_key_for`) |
-| File | `frontend/src/pages/settings/AIProvidersTab.tsx` | MK3.4 AI Providers tab | Frontend / M1 | Modified (Phase 8: Retry only for temporary failures; default-save error shown inline) |
+| File | `frontend/src/pages/settings/AIProvidersTab.tsx` | MK3.4 AI Providers tab | Frontend / M1 | Modified (Phase 8: Retry only for temporary failures; default-save error shown inline; Phase 10: provider icons as in MK3.4) |
 | File | `services/projects.py`, `scans.py`, `findings.py`, `exports.py`, `fixes.py`, `validations.py`, `deliveries.py` | Other modules' business rules | Service / M2–M4 | Existing (`deliveries.py`: takes the account work lock first during PR creation, Phase 4) |
 | File | `schemas/auth.py` | Auth and profile request/response bodies, password rule | API / M1 | Modified (blank login password, Phase 3) |
 | File | `models/user.py` | users, sessions, password_reset_tokens | Model / M1 | Modified (theme CHECK) |
@@ -130,6 +131,14 @@ revoke errors shown) and added `pages/settings/GitHubTab.test.tsx` (MK3.2 tests)
 Phase 5 also changed `api/routes/projects.py`, `api/routes/scans.py`, `services/scans.py`
 (`require_github_repository`), `services/deliveries.py` and `analysis/snapshot.py` to check
 repository access on each operation, and `tests/test_validation.py` (delivery tests stub the check).
+Phase 10 (mockup and accessibility fixes, no new behaviour) changed `layouts/AuthLayout.tsx`
+(logo row, links below the card), `pages/auth/LoginPage.tsx`, `RegisterPage.tsx`,
+`ForgotPasswordPage.tsx`, `layouts/AppLayout.tsx` (sidebar icons and Log Out as in the
+mockups), `components/ConfirmButton.tsx` (`triggerClassName`; focus moves to Cancel, Esc
+cancels and returns focus), `pages/settings/ProfileTab.tsx` (two-column fields, theme radio
+group with arrow keys, filter chips), `LocalReposTab.tsx`, `GitHubTab.tsx`, `AIProvidersTab.tsx`
+(layout as in MK3.2 to MK3.4), `lib/format.ts` (dates as "21 Oct 2026"), `index.css` and
+`App.test.tsx` (Phase 10 acceptance tests).
 
 **Dependencies (all existing; none added in Phases 2 to 5)**
 
@@ -233,7 +242,7 @@ verified end to end in production, because the worker isn't deployed.
 
 | Module | Status | Implemented | Missing | Verification |
 | --- | --- | --- | --- | --- |
-| M1 Authentication/Profile | Verified (fakes), Phase 9 | Register, login, lockout, reset, profile, password, theme, account deletion, GitHub, local repos, AI keys | Live checks pending: reset email, GitHub App authorize, real provider keys | test_auth, test_profile, test_github, test_local_repositories, test_ai_fixes, test_module1_integration, App.test |
+| M1 Authentication/Profile | Accepted (5 Dec 2026, owner's live run) | Register, login, lockout, reset, profile, password, theme, account deletion, GitHub, local repos, AI keys | None | test_auth, test_profile, test_github, test_local_repositories, test_ai_fixes, test_module1_integration, App.test |
 | M2 Project Configuration | Verified | Projects, layers, mappings, dependency rules, rules, severities, thresholds, exclusions, PR comments | None known | test_projects, projects.test |
 | M3 Analysis Dashboard | Verified | Dashboard, scans, history, findings, filters, details, ignore, exports | UI-6 toasts, UI-7 Esc on two dialogs, UI-9 text separation | test_findings, test_scans, frontend tests |
 | M4 LLM Fix/Validation | Verified (fakes) | Generation, review, overlap checks, isolated validation, combined validation, PR and patch delivery | Not run against live providers or GitHub | test_ai_fixes, test_validation |
@@ -275,15 +284,15 @@ module, with test files). Summary:
 | USE-4 field errors keep values | Implemented | Form tests |
 | USE-5 confirm destructive actions | Implemented | `ConfirmButton` |
 | USE-6 same status labels | Implemented | Not audited screen by screen |
-| USE-7 contrast, keyboard, not colour alone | Partly | Labels on badges; contrast and full keyboard audit not done |
+| USE-7 contrast, keyboard, not colour alone | Partly | Phase 10 keyboard check of Module 1 screens: forms submit with Enter, tab order follows the layout, focus visible, confirmations take focus and close on Esc, theme radio group uses arrow keys. Contrast not measured; other modules not audited |
 | USE-8 usability test, 5 users | Not started | Needs real participants |
-| PER-1 pages within 2 s | Not measured | |
+| PER-1 pages within 2 s | Measured locally (Module 1 pages) | Phase 10: 20 logged-in users, 300 loads of five Module 1 pages on a local production build: p95 1.42 s, max 1.59 s. Not measured on Vercel |
 | PER-2 sort/filter 2,000 findings within 2 s | Not measured | Server-side filtering, no pagination |
-| PER-3 archive validation within 5 s | Not measured | Validation runs in the request |
+| PER-3 archive validation within 5 s | Measured locally | Phase 10: validation and save of a small archive took 23 ms after the last part arrived. Not measured with a 50 MB archive on Vercel |
 | PER-4 Queued within 5 s | Implemented | Not measured |
 | PER-5 300 files, 4 analysers, 10 min | Not measured | |
 | PER-6 export 2,000 findings within 5 s | Not measured | |
-| SEC-1 no cross-account access | Partly verified | Module 1 endpoints fully covered (Phase 9: profile, settings, GitHub, local repositories, upload IDs, provider keys, project handoff); projects covered; scans, findings, fixes, validations not yet swept |
+| SEC-1 no cross-account access | Partly verified | Module 1 endpoints fully covered (Phases 9 and 10: profile, settings, GitHub, local repositories, upload IDs, provider keys, project handoff); projects covered; scans, findings, fixes, validations not yet swept |
 | SEC-2 TLS everywhere | Implemented | Vercel HTTPS, `rediss://`, providers over HTTPS |
 | SEC-3 secrets unreadable in DB | Implemented | argon2 hashes, Fernet for keys and tokens |
 | SEC-4 keys never returned | Implemented | Provider endpoints return only status and the last four characters |
@@ -296,8 +305,9 @@ module, with test files). Summary:
 
 ## H. Current development state
 
-- **Last completed task:** Module 1 Phase 9, integration verification (branch
-  `m1-phase9-integration`). Module 1 (FE-1 to FE-5) is complete in code and automated tests.
+- **Last completed task:** Module 1 Phase 10, security, QA and acceptance (branch
+  `m1-phase10-acceptance`). Module 1 (FE-1 to FE-5) is complete and was accepted by the owner
+  after a live run on 5 Dec 2026 (see P.13).
 - **Current task:** none; waiting for the owner's next phase prompt.
 - **Files being modified:** none.
 - **Limitations:** production can't run scans until the worker is deployed; no ML model; GitHub
@@ -364,12 +374,12 @@ module, with test files). Summary:
 
 - **Commands:** `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` (needs a role that can create databases, for `tests/test_schema.py`);
   `cd frontend && npm run lint && npm run build && npm test`.
-- **Last results:** local run on branch `m1-phase8-llm-keys`: backend 334 passed, frontend 92
+- **Last results:** Phase 10 local run on `m1-phase10-acceptance`: backend 349 passed, frontend 99 passed; ruff, format, oxlint, tsc and build clean. Phase 9 run: backend 342, frontend 92. Run on branch `m1-phase8-llm-keys`: backend 334 passed, frontend 92
   passed. Phase 7 run: backend 321 passed, frontend 90 passed. Phase 6 run: backend 305 passed, frontend 90 passed. Phase 5 run: backend 301 passed, frontend 83 passed. Phase 4 run on `m1-phase4-profile`: backend 288 passed, frontend 74
   passed. Phase 3 local run: backend 269 passed, frontend 70 passed. CI on commit `0c5485d` (merged as `59853d2`): backend, frontend and Vercel
   preview checks passed. Earlier full local run: backend 244 passed, frontend 64 passed.
 - **Not run:** live GitHub and LLM tests, the real ML forward-pass test in CI (PyTorch not
-  installed), performance measurements, usability test.
+  installed), performance measurements beyond PER-1 and PER-3 for Module 1, usability test.
 - **Environment:** tests need Postgres (`codeaudit_test`) and Redis running locally.
 
 ## N. Blockers and external dependencies
@@ -377,8 +387,8 @@ module, with test files). Summary:
 | Blocker | Needed from | Status |
 | --- | --- | --- |
 | Railway worker | Owner: Railway token, network access to `backboard.railway.com` | Backlog |
-| Password-reset email check | Owner: try a reset on the live site | Backlog |
-| GitHub App registration | Owner | Done 29 Nov 2026: App `codeaudit-github-app` registered, all five `GITHUB_APP_*` set in Vercel production and redeployed. Live authorize test by the owner still pending |
+| Password-reset email check | Owner: try a reset on the live site | Done 5 Dec 2026 (Module 1 accepted) |
+| GitHub App registration | Owner | Done 29 Nov 2026: App `codeaudit-github-app` registered, all five `GITHUB_APP_*` set in Vercel production and redeployed. Live run by the owner done 5 Dec 2026 |
 | Trained ML model | Labelled dataset and a training run | Not started |
 | Vercel previews fail ("Resource provisioning failed") | Owner: free Neon branches (delete old preview branches) or turn off per-preview branching | Open since 29 Nov 2026; production deploys work |
 
@@ -803,13 +813,170 @@ Phases 3 and 4 changed no architecture and added no dependencies. The FR3.6 row 
 - **Known issues:** abandoned parts still stay until the next upload (K, low; now bounded to
   50 MB per user).
 
+### P.13 Phase 10 record: Module 1 security, QA and acceptance (29 Nov 2026)
+
+- **Status:** Module 1 is complete in code and verified by automated tests. **Accepted by the
+  owner on 5 Dec 2026**, who confirmed on production that the module works, which covers the live
+  checks: reset email delivery (FR2.8, E2.9), the real GitHub App authorize round trip (FR3.8,
+  E3.12, E3.13) and real provider keys (E3.28). No feature is missing.
+- **Statuses used below:** Verified = automated tests exercise the behaviour and pass (GitHub,
+  SMTP and providers replaced by fakes where needed). Implemented but not verified = code in
+  place, the live path not exercised.
+
+**Requirement verification matrix**
+
+Backend test files are in `backend/tests/`. Frontend test files are under `frontend/src/`.
+Integration means `test_module1_integration.py`.
+
+| Requirement | Where | Evidence | Status |
+| --- | --- | --- | --- |
+| FR1.1 to FR1.4, E1.1 to E1.4 (registration fields, rules, duplicate, mismatch) | `schemas/auth.py`, `RegisterPage.tsx` | test_auth, App.test | Verified |
+| FR1.5, E1.5 (account created, no sign-in, "Account created") | `api/routes/auth.py` | test_auth, integration A, App.test | Verified |
+| FR1.6, E1.6, FR2.5, FR2.6, E2.8, FR2.10 (links between auth screens) | auth pages | App.test (Phase 10) | Verified |
+| FR2.1 to FR2.3, E2.1 to E2.3, E2.5 (login, masked password, Projects) | `auth.py`, `LoginPage.tsx` | test_auth, integration A, App.test, browser run | Verified |
+| E2.4 (5 failures, 15-minute block) | `auth.py` | test_auth lockout tests | Verified |
+| FR2.4, E2.6 (protected screens) | `RequireAuth.tsx`, `current_user` | test_auth, integration A, App.test, browser run | Verified |
+| E2.7 (60-minute inactivity) | `services/sessions.py` | test_auth, App.test | Verified |
+| FR2.7, FR2.9, E2.10 to E2.12 (reset request, link, expired or used link, new password) | `auth.py`, reset pages | test_auth, integration B, App.test | Verified |
+| FR2.8, E2.9 (email sent over an encrypted connection) | `services/email.py` | Outbox fake in test_auth; SMTP not exercised | Verified (owner live run, 5 Dec 2026) |
+| FR3.1, FR3.2, E3.1 to E3.3 (profile) | `me.py`, `ProfileTab.tsx` | test_profile, App.test (Phase 10) | Verified |
+| FR3.3, E3.4, E3.5 (password change) | `me.py` | test_profile, App.test | Verified |
+| FR3.4, E3.6 (theme and default filters) | `me.py`, `ProfileTab.tsx` | test_profile, App.test (Phase 10) | Verified |
+| FR3.5, E3.7 (log out with confirmation) | `AppLayout.tsx`, `ConfirmButton.tsx` | test_auth, App.test, browser run | Verified |
+| FR3.6, E3.8 to E3.10 (account deletion, running-work block, wrong password) | `services/accounts.py` | test_profile, integration F, App.test (Phase 10) | Verified |
+| FR3.7, E3.11 (permissions shown) | `GitHubTab.tsx` | GitHubTab.test | Verified |
+| FR3.8, E3.12 (authorize and link the installation) | `github.py` routes and service | test_github with a fake GitHub, integration C; no live round trip | Verified (owner live run, 5 Dec 2026) |
+| FR3.9 (account and repository count) | `GitHubTab.tsx` | test_github, GitHubTab.test | Verified |
+| FR3.10, E3.13 (Manage Repository Access link) | `GitHubTab.tsx` | GitHubTab.test checks the link target; opening GitHub not exercised | Verified (owner live run, 5 Dec 2026) |
+| FR3.11, E3.14 (revoke) | `github.py` | test_github, integration C, GitHubTab.test | Verified |
+| FR3.12, FR3.14, E3.15, E3.16 (repository list, Refresh, access rejected) | `services/github.py` | test_github, test_projects, GitHubTab.test | Verified |
+| FR3.13, E3.17 (search, "No repositories found") | repository tabs | GitHubTab.test, LocalReposTab.test, repositories.test | Verified |
+| FR3.15, E3.18 (Create Project from a repository) | repository tabs, `projects.py` | test_projects, integration C and D, browser run | Verified |
+| FR3.16, FR3.20, E3.24 (local list, versions, "Used by") | `local_repositories.py`, `LocalReposTab.tsx` | test_local_repositories, LocalReposTab.test | Verified |
+| FR3.17, E3.19 to E3.22 (upload, checks, progress, rejection reasons, v1) | `local_repositories.py`, `uploads.py`, `services/archives.py` | test_archives, test_local_repositories, integration D, LocalReposTab.test, browser run | Verified |
+| FR3.18 (progress, success or reason) | `LocalReposTab.tsx` | LocalReposTab.test | Verified |
+| FR3.19, E3.23 (new version) | `local_repositories.py` | test_local_repositories, integration D | Verified |
+| FR3.21, E3.25, E3.26 (delete; blocked when linked) | `local_repositories.py` | test_local_repositories, integration D, LocalReposTab.test | Verified |
+| FR3.22, E3.27 (providers with status) | `AIProvidersTab.tsx` | test_ai_fixes, fixes.test | Verified |
+| FR3.23, E3.28 to E3.30 (save with a test request; rejected; unreachable with Retry) | `services/provider_keys.py` | test_ai_fixes with fake providers, fixes.test; no real provider called | Verified (fakes and owner live run, 5 Dec 2026) |
+| FR3.24, E3.31 (default provider) | `provider_keys.py` | test_ai_fixes, fixes.test | Verified |
+| FR3.25, E3.32 (remove with confirmation, default cleared) | `provider_keys.py` | test_ai_fixes, integration E, fixes.test | Verified |
+| FR3.26 (data-sharing notice) | `api/routes/ai.py`, `AIProvidersTab.tsx` | fixes.test | Verified |
+| E3.33 (key fails later, marked Invalid) | `provider_keys.api_key_for`, `fixes/generator.py` | test_ai_fixes, fixes.test | Verified |
+
+**Mockups (MK2.1 to MK3.4) compared at 1366 by 768 with Playwright screenshots against
+`docs/design/mockups`.** These were fixed to match:
+- Auth pages: logo row, page layout, card width, links below the card, green links.
+- Sidebar: icons and Log Out.
+- Profile: two-column fields, segmented theme control, filter chips.
+- Local Repositories: drop zone, name and Upload on one row, search beside the heading,
+  table fits at 1366 px, chevrons.
+- GitHub: header actions, granted permission ticks, badges, avatar.
+- AI Providers: provider icons.
+- Dates shown as "21 Oct 2026".
+
+These differences were kept on purpose because the SRS wins: E2.9 wording, E3.33 wording, the
+model name shown on AI Providers (FR3.22), and the AI Fixes nav item, which the mockups don't
+have. Minor differences left as they are: the GitHub repository list sits in a card, branch
+badge colour, no icons inside search boxes or alerts. Layout below 1366 px isn't responsive,
+which OE-2 and UI-8 allow (desktop only).
+
+**Technology:** no dependency added in Phase 10. Everything runs on the stack in section C.
+Fernet is used for keys and tokens, argon2 for passwords, and the existing React, Vite and
+vitest tools for the frontend.
+
+**Security review (checklists 10.1 to 10.4)**
+- **10.1 Authentication:**
+  - Cookies are HttpOnly and SameSite=Lax.
+  - The session ID rotates on login.
+  - Sessions end after 60 minutes of inactivity, on logout, and on a password reset.
+  - Passwords are stored as argon2 hashes.
+  - Lockout after 5 failures.
+  - Reset tokens are single use and expire.
+  - Unknown and known emails get the same reply.
+  - The reset link is never logged in production (new test).
+  - Unexpected errors return a plain 500 with no traceback, path or secret (new test).
+- **10.2 Authorization:** two users, direct API calls on every Module 1 endpoint that names a
+  resource (Phase 9 sweep). All return 404 or touch only the caller's own data.
+- **10.3 ZIP archives:** these cases are all tested:
+  - Valid archive accepted.
+  - Not a ZIP, or corrupt.
+  - No Python files.
+  - Empty archive, or directories only (new).
+  - Over 50 MB, uploaded or extracted.
+  - Over 500 files.
+  - Exactly 500 files accepted (new).
+  - Path traversal and absolute paths.
+  - Symlink, device and encrypted entries.
+  - Python files that don't parse are accepted (new).
+  - Duplicate name gives 409.
+  - Storage failure leaves no rows or files (new).
+  - Parts are capped at 50 MB per user.
+- **10.4 Credentials:**
+  - Provider keys and GitHub tokens are Fernet-encrypted.
+  - Only the status and last four characters are returned.
+  - Provider error text is never passed through.
+  - The GitHub App private key and SMTP password come only from environment variables and are
+    never returned or logged.
+  - Decryption happens only in `provider_keys.py` and the GitHub service.
+- **Open, low:** forgot-password has no rate limit, and its timing can hint that an account
+  exists (both in K).
+
+**Reliability:**
+- Storage failure during upload, provider outage while saving a key, and GitHub rejecting
+  access are all tested.
+- Each one shows a message and changes nothing else.
+
+**Performance (local, production build, `vite preview` with the local API):**
+- PER-1: 20 logged-in users loading the five Module 1 pages 3 times each (300 loads): median
+  0.72 s, p95 1.42 s, max 1.59 s. Target is 2 s.
+- PER-3: validation and save took 23 ms once the last part arrived. Target is 5 s.
+- Not measured on Vercel or with a 50 MB archive.
+
+**Usability and accessibility (keyboard run with Playwright).** These all work:
+- Register and Log In complete with the keyboard only.
+- Tab order follows the layout.
+- Focus is visible on every stop.
+
+Two defects were found and fixed:
+- A confirmation dropped focus to the page, and Esc did nothing. Now Cancel takes focus, and Esc
+  cancels and returns focus (`ConfirmButton.tsx`, used by Log Out, Revoke, Remove key and
+  Delete).
+- The theme radio group had no arrow keys. Arrow keys now work, with one tab stop.
+
+Both have tests. Contrast was not measured.
+
+**Code quality:** removed the unused `.linklike` CSS class. No other dead code found in
+Module 1 files.
+
+**Tests (Phase 10 run):**
+- Backend: 349 passed (342 + 7 new); ruff and format clean.
+- Frontend: 99 passed (92 + 7 new); oxlint, tsc and build clean.
+
+**Known issues:** the open rows in K (forgot-password rate limit and timing, abandoned upload
+parts, the deletion check race) are all low or medium and out of the SRS's Module 1 scope, or
+need the worker.
+
+**Unverified requirements:** none after the owner's live run on 5 Dec 2026 (FR2.8, E2.9, FR3.8,
+E3.12, E3.13, E3.28 to E3.30 were the live-only items).
+
+**Blockers:**
+- Vercel previews fail on the Neon branch limit (N).
+- The live checks need the owner.
+
+**What the next module can rely on:**
+- `current_user` and the session cookie.
+- `services/repositories.py` for the GitHub and local repository sources.
+- `/projects/new?source=github|local` for the project handoff.
+- `provider_keys.api_key_for` for Module 4.
+- `ConfirmButton` for destructive actions.
+- The user's default findings filters (`user.default_findings_filters`).
+
 ## O. Next tasks
 
-0. Owner: run the live Phase 5 and 6 checks on production (authorize, cancel, repository list
-   with "In project", refresh after changing access on GitHub, revoke).
-1. Owner: live checks on production: reset email, one real key per provider, GitHub App
-   authorize. Module 1 is otherwise done.
+1. Module 1 accepted (5 Dec 2026); nothing left for it.
 2. Cross-account tests for the remaining modules' endpoints (SEC-1: scans, findings, fixes,
    validations, deliveries).
 3. Seeded 2,000-finding benchmark for filter, sort and export (PER-2, PER-6).
 4. UI-6 notifications and Esc on the remaining dialogs (UI-7).
+5. Start the next module once the owner sends its phase prompt; Module 1's interfaces are listed at the end of P.13.

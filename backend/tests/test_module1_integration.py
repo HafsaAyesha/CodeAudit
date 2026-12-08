@@ -274,3 +274,47 @@ def test_parts_under_many_upload_ids_count_against_one_limit(user_client, monkey
     # Re-sending the same part still replaces it rather than counting twice.
     assert user_client.put("/api/uploads/third-id/parts/0", content=b"x" * 200).status_code == 204
     assert user_client.put("/api/uploads/third-id/parts/0", content=b"x" * 250).status_code == 204
+
+
+# ------------------------------------------------------- Phase 10 security and reliability
+
+
+def test_unexpected_errors_reveal_nothing(user_client, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("internal detail sk-secret-123 /srv/app/x.py")
+
+    monkeypatch.setattr(provider_keys, "overview", boom)
+    client = TestClient(user_client.app, raise_server_exceptions=False, cookies=user_client.cookies)
+    response = client.get("/api/me/llm-providers")
+    assert response.status_code == 500
+    assert "sk-secret" not in response.text and "Traceback" not in response.text
+    assert "/srv/app" not in response.text
+
+
+def test_reset_link_is_not_logged_in_production(client, monkeypatch, caplog):
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "environment", "production")
+    monkeypatch.setattr(settings, "smtp_host", "")
+    register(client)
+    caplog.set_level("DEBUG")
+    assert (
+        client.post("/api/auth/forgot-password", json={"email": "sara@example.com"}).status_code
+        == 202
+    )
+    assert "token=" not in caplog.text and "reset-password" not in caplog.text
+
+
+def test_storage_failure_during_upload_leaves_nothing_behind(user_client, monkeypatch, db):
+    store_cls = type(get_store(db))
+
+    def fail(self, key, path):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(store_cls, "put", fail)
+    client = TestClient(user_client.app, raise_server_exceptions=False, cookies=user_client.cookies)
+    response = upload(client, data=GOOD)
+    assert response.status_code == 500
+    assert "disk full" not in response.text
+    assert count(db, LocalRepository) == 0 and count(db, RepositoryVersion) == 0

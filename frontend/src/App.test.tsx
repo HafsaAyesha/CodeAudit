@@ -18,7 +18,14 @@ vi.mock('./api/auth', () => ({
     checkResetToken: vi.fn(),
     resetPassword: vi.fn(),
   },
-  meApi: { get: vi.fn(), changePassword: vi.fn(), runningJobs: vi.fn(), deleteAccount: vi.fn() },
+  meApi: {
+    get: vi.fn(),
+    updateProfile: vi.fn(),
+    changePassword: vi.fn(),
+    updateSettings: vi.fn(),
+    runningJobs: vi.fn(),
+    deleteAccount: vi.fn(),
+  },
 }))
 
 const sara: User = {
@@ -293,5 +300,106 @@ describe('profile and account, Phase 4', () => {
     await user.click(confirm)
     expect(await screen.findByText('Your account has been deleted.')).toBeInTheDocument()
     expect(meApi.deleteAccount).toHaveBeenCalledWith('oldpass123')
+  })
+})
+
+describe('Module 1 acceptance, Phase 10', () => {
+  it('links Register, Log In and password recovery to each other (E1.6, FR2.5, E2.8, FR2.10)', async () => {
+    vi.mocked(meApi.get).mockRejectedValue(apiError(401, { code: 'unauthenticated', message: '' }))
+    renderAt('/register')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('link', { name: 'Log in' }))
+    expect(await screen.findByRole('heading', { name: 'Log in to CodeAudit' })).toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: 'Forgot password?' }))
+    expect(await screen.findByRole('heading', { name: 'Reset your password' })).toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: /Back to Log In/ }))
+    await user.click(await screen.findByRole('link', { name: 'Create an account' }))
+    expect(await screen.findByRole('heading', { name: 'Create your CodeAudit account' })).toBeInTheDocument()
+  })
+
+  it('returns to Log In with the reset message after a new password is set (E2.12)', async () => {
+    vi.mocked(meApi.get).mockRejectedValue(apiError(401, { code: 'unauthenticated', message: '' }))
+    vi.mocked(authApi.checkResetToken).mockResolvedValue({ data: { valid: true } } as never)
+    vi.mocked(authApi.resetPassword).mockResolvedValue({ message: 'Password reset. Please log in.' } as never)
+    renderAt('/reset-password?token=abc')
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('New Password'), 'newpass456')
+    await user.type(screen.getByLabelText('Confirm New Password'), 'newpass456')
+    await user.click(screen.getByRole('button', { name: 'Set New Password' }))
+    expect(await screen.findByText('Password reset. Please log in.')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Log in to CodeAudit' })).toBeInTheDocument()
+  })
+
+  it('saves the profile and says so (E3.2)', async () => {
+    vi.mocked(meApi.get).mockResolvedValue(sara)
+    vi.mocked(meApi.updateProfile).mockResolvedValue({ ...sara, full_name: 'Sara A.' })
+    renderAt('/settings')
+    const user = userEvent.setup()
+    const name = await screen.findByLabelText('Full Name')
+    await user.clear(name)
+    await user.type(name, 'Sara A.')
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    expect(await screen.findByText('Profile updated.')).toBeInTheDocument()
+    expect(meApi.updateProfile).toHaveBeenCalledWith(expect.objectContaining({ full_name: 'Sara A.' }))
+  })
+
+  it('saves and applies the theme and default filters (E3.6)', async () => {
+    vi.mocked(meApi.get).mockResolvedValue(sara)
+    vi.mocked(meApi.updateSettings).mockImplementation(async (body) => ({ ...sara, ...body }))
+    renderAt('/settings')
+    const user = userEvent.setup()
+    const dark = await screen.findByRole('radio', { name: 'Dark' })
+    await user.click(dark)
+    expect(dark).toHaveAttribute('aria-checked', 'true')
+    const high = screen.getByRole('button', { name: 'High' })
+    await user.click(high)
+    expect(high).toHaveAttribute('aria-pressed', 'true')
+    await user.click(screen.getByRole('button', { name: 'Save Settings' }))
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument()
+    expect(meApi.updateSettings).toHaveBeenCalledWith({ theme: 'DARK', default_findings_filters: { severity: ['HIGH'], status: [] } })
+    expect(document.documentElement.dataset.theme).toBe('dark')
+  })
+
+  it('keeps the account when the deletion password is wrong (E3.10)', async () => {
+    vi.mocked(meApi.get).mockResolvedValue(sara)
+    vi.mocked(meApi.runningJobs).mockResolvedValue({ running: false })
+    vi.mocked(meApi.deleteAccount).mockRejectedValue(
+      apiError(400, { code: 'wrong_password', message: 'Password is incorrect.', fields: { password: 'Password is incorrect.' } }),
+    )
+    renderAt('/settings')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Delete Account' }))
+    await user.type(await screen.findByLabelText('Password'), 'wrongpass1')
+    await user.type(screen.getByLabelText('Type "DELETE" to confirm'), 'DELETE')
+    await user.click(screen.getByRole('button', { name: 'Permanently Delete Account' }))
+    expect((await screen.findAllByText('Password is incorrect.')).length).toBeGreaterThan(0)
+    expect(screen.getByRole('heading', { name: 'Profile and Settings' })).toBeInTheDocument()
+  })
+
+  it('moves keyboard focus into and out of a confirmation (accessibility)', async () => {
+    vi.mocked(meApi.get).mockResolvedValue(sara)
+    renderAt('/settings')
+    const user = userEvent.setup()
+    const logOut = (await screen.findAllByRole('button', { name: 'Log Out' }))[0]
+    logOut.focus()
+    await user.keyboard('{Enter}')
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Log Out' })[0]).toHaveFocus()
+    expect(authApi.logout).not.toHaveBeenCalled()
+  })
+
+  it('moves between theme options with the arrow keys (accessibility)', async () => {
+    vi.mocked(meApi.get).mockResolvedValue(sara)
+    renderAt('/settings')
+    const user = userEvent.setup()
+    const light = await screen.findByRole('radio', { name: 'Light' })
+    light.focus()
+    await user.keyboard('{ArrowRight}')
+    const dark = screen.getByRole('radio', { name: 'Dark' })
+    expect(dark).toHaveFocus()
+    expect(dark).toHaveAttribute('aria-checked', 'true')
+    expect(light).toHaveAttribute('tabindex', '-1')
   })
 })

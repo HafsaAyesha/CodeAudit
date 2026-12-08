@@ -15,7 +15,8 @@ export function formatBytes(bytes: number) {
 }
 
 export function formatDate(iso: string) {
-  return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+  // Day first, as every mockup shows it ("21 Oct 2026").
+  return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
 /** "2 hours ago", "Yesterday", "3 days ago"… */

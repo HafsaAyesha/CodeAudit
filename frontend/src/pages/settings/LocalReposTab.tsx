@@ -80,8 +80,10 @@ function UploadCard({ onUploaded }: { onUploaded: (r: LocalRepo) => void }) {
     <form className="card" onSubmit={onSubmit}>
       <h3>Upload a repository</h3>
       {done && <Alert kind="success">Repository uploaded.</Alert>}
-      {(error || fileProblem) && <Alert kind="error">{error ?? fileProblem}</Alert>}
       <div className="drop" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
+        <svg className="drop-ico" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 16V4M7 9l5-5 5 5M4 16v4h16v-4" />
+        </svg>
         {file ? (
           <span>
             <b>{file.name}</b> · {formatBytes(file.size)}
@@ -104,11 +106,20 @@ function UploadCard({ onUploaded }: { onUploaded: (r: LocalRepo) => void }) {
         />
         <div className="help">ZIP only, up to 50 MB extracted and 500 Python files, at least one .py file</div>
       </div>
-      <Field label="Repository name" value={name} maxLength={100} onChange={(e) => setName(e.target.value)} error={nameError} />
+      <div className="row" style={{ alignItems: 'flex-start' }}>
+        <div style={{ flex: 1 }}>
+          <Field label="Repository name" value={name} maxLength={100} onChange={(e) => setName(e.target.value)} error={nameError} />
+        </div>
+        <button className="btn p" type="submit" style={{ marginTop: 26 }} disabled={!file || !!fileProblem || !name.trim() || progress !== null}>
+          Upload
+        </button>
+      </div>
       {progress !== null && file && <ProgressBar fraction={progress} total={file.size} />}
-      <button className="btn p" type="submit" disabled={!file || !!fileProblem || !name.trim() || progress !== null}>
-        Upload
-      </button>
+      {(error || fileProblem) && (
+        <div className="err-t" role="alert">
+          {error ?? fileProblem}
+        </div>
+      )}
     </form>
   )
 }
@@ -183,23 +194,26 @@ export default function LocalReposTab() {
     <div className="stack wide">
       <UploadCard onUploaded={upsert} />
       <div className="card">
-        <h3>Local repositories</h3>
+        <div className="row" style={{ marginBottom: 12 }}>
+          <h3 style={{ margin: 0 }}>Local repositories</h3>
+          <span style={{ flex: 1 }} />
+          <input
+            className="in"
+            style={{ width: 280 }}
+            placeholder="Search repositories"
+            aria-label="Search local repositories"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
         {error && <Alert kind="error">{error}</Alert>}
-        <input
-          className="in"
-          style={{ maxWidth: 320, marginBottom: 12 }}
-          placeholder="Search repositories"
-          aria-label="Search local repositories"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
         {repos === null ? (
           <p className="muted">Loading…</p>
         ) : filtered.length === 0 ? (
           <p className="muted">{repos.length ? 'No repositories found' : 'No local repositories yet.'}</p>
         ) : (
-          <div className="tw">
-            <table>
+          <div className="tw scroll">
+            <table className="nowrap">
               <thead>
                 <tr>
                   <th>Name</th>
@@ -222,16 +236,19 @@ export default function LocalReposTab() {
                           aria-expanded={expanded === r.id}
                           onClick={() => setExpanded(expanded === r.id ? null : r.id)}
                         >
-                          {expanded === r.id ? '▾' : '▸'} {r.name}
+                          <svg className={`chev${expanded === r.id ? ' open' : ''}`} viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M9 6l6 6-6 6" />
+                          </svg>
+                          {r.name}
                         </button>
                       </td>
-                      <td>v{r.latest_version}</td>
+                      <td className="mono">v{r.latest_version}</td>
                       <td>{formatDate(r.current.uploaded_at)}</td>
                       <td>{formatBytes(r.current.archive_size_bytes)}</td>
                       <td>{r.current.python_file_count}</td>
                       <td className={r.linked_project ? '' : 'muted'}>{r.linked_project ?? 'Not linked'}</td>
-                      <td>
-                        <div className="row" style={{ gap: 8 }}>
+                      <td className="actions">
+                        <div className="row wrap" style={{ gap: 8 }}>
                           <NewVersionButton repo={r} onUploaded={upsert} />
                           {!r.linked_project && (
                             <Link className="btn sm" to={`/projects/new?source=local&local=${r.id}`}>
@@ -239,9 +256,12 @@ export default function LocalReposTab() {
                             </Link>
                           )}
                           {r.linked_project ? (
-                            <button type="button" className="btn sm" disabled title="Delete the linked project first">
-                              Delete
-                            </button>
+                            // E3.26: blocked, with the reason on hover (a disabled button shows no tooltip itself).
+                            <span title="Delete the linked project first.">
+                              <button type="button" className="btn sm" disabled aria-label="Delete (delete the linked project first)">
+                                Delete
+                              </button>
+                            </span>
                           ) : (
                             <ConfirmButton
                               label="Delete"

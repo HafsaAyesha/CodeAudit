@@ -6,13 +6,25 @@ import { Alert } from '../../components/Alert'
 import { ConfirmButton } from '../../components/ConfirmButton'
 import { formatDate, initials, timeAgo } from '../../lib/format'
 
-function Permissions({ conn }: { conn: GitHubConnection }) {
+/** Requested permissions as a list; granted ones with a check, as in MK3.2. */
+function Permissions({ conn, granted = false }: { conn: GitHubConnection; granted?: boolean }) {
   return (
-    <ul className="perm-list">
+    <ul className={`perm-list${granted ? ' granted' : ''}`}>
       {conn.permissions.map((p) => (
         <li key={p.name}>
-          <b>{p.name}</b> – {p.access}
-          {p.reason ? ` (${p.reason})` : ''}
+          {granted && (
+            <svg className="ok-ico" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M8 12l3 3 5-6" />
+            </svg>
+          )}
+          <span>
+            <b>{p.name}</b>{' '}
+            <span className={granted ? 'muted' : ''}>
+              – {p.access}
+              {p.reason ? ` (${p.reason})` : ''}
+            </span>
+          </span>
         </li>
       ))}
     </ul>
@@ -102,9 +114,27 @@ export default function GitHubTab() {
       <div className="card">
         <div className="row" style={{ marginBottom: 12 }}>
           <h3 style={{ margin: 0 }}>GitHub connection</h3>
-          {connected && <span className="badge st-ok">Connected</span>}
-          {conn.status === 'INVALID' && <span className="badge sev-critical">Authorization required</span>}
-          {!conn.connected && <span className="badge st-off">Not connected</span>}
+          {connected && <span className="badge nb st-ok">Connected</span>}
+          {conn.status === 'INVALID' && <span className="badge nb sev-critical">Authorization required</span>}
+          {!conn.connected && <span className="badge nb st-off">Not connected</span>}
+          {connected && (
+            <>
+              <span style={{ flex: 1 }} />
+              <a className="btn" href={conn.manage_url ?? '#'} target="_blank" rel="noreferrer">
+                Manage repository access on GitHub
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" />
+                </svg>
+              </a>
+              <ConfirmButton
+                label="Revoke Authorization"
+                question="Projects keep their history but can't be scanned until you authorize again."
+                confirmLabel="Revoke"
+                className="btn d"
+                onConfirm={revoke}
+              />
+            </>
+          )}
         </div>
         {!conn.configured && (
           <Alert kind="info">GitHub integration isn't configured on this server yet.</Alert>
@@ -112,28 +142,19 @@ export default function GitHubTab() {
         {connected ? (
           <>
             <div className="row" style={{ marginBottom: 12 }}>
-              <div className="av">{initials(conn.account_login ?? '')}</div>
+              <div className="av org">{initials(conn.account_login ?? '')}</div>
               <div>
-                <div className="b">{conn.account_login}</div>
+                <div className="b mono">{conn.account_login}</div>
                 <div className="help" style={{ margin: 0 }}>
                   {conn.repository_count ?? 0} repositories accessible
                   {conn.connected_at ? ` · Authorized on ${formatDate(conn.connected_at)}` : ''}
                 </div>
               </div>
             </div>
-            <div className="l">Permissions granted</div>
-            <Permissions conn={conn} />
-            <div className="row">
-              <a className="btn sm" href={conn.manage_url ?? '#'} target="_blank" rel="noreferrer">
-                Manage repository access on GitHub
-              </a>
-              <ConfirmButton
-                label="Revoke Authorization"
-                question="Projects keep their history but can't be scanned until you authorize again."
-                confirmLabel="Revoke"
-                onConfirm={revoke}
-              />
+            <div className="b" style={{ margin: '6px 0 8px' }}>
+              Permissions granted
             </div>
+            <Permissions conn={conn} granted />
           </>
         ) : (
           <>
@@ -145,6 +166,9 @@ export default function GitHubTab() {
             <div className="l">CodeAudit requests these repository permissions</div>
             <Permissions conn={conn} />
             <button className="btn p" type="button" onClick={authorize} disabled={!conn.configured || redirecting}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M9 19c-4 1.5-4-2-6-2.5m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 00-1.3-3.2 4.2 4.2 0 00-.1-3.2s-1-.3-3.4 1.3a11.6 11.6 0 00-6.2 0C6.6 2.3 5.6 2.6 5.6 2.6a4.2 4.2 0 00-.1 3.2A4.6 4.6 0 004.2 9c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21" />
+              </svg>
               Authorize GitHub App
             </button>
           </>
@@ -189,7 +213,7 @@ export default function GitHubTab() {
                         {r.name}
                       </td>
                       <td>
-                        <span className="badge nb s-open">{r.private ? 'Private' : 'Public'}</span>
+                        <span className="badge nb st-off">{r.private ? 'Private' : 'Public'}</span>
                       </td>
                       <td>
                         <span className="badge nb br">{r.default_branch}</span>

@@ -36,7 +36,7 @@ export default function ForgotPasswordPage() {
           {busy ? 'Sending…' : 'Send Reset Link'}
         </button>
       </form>
-      <p className="center auth-foot">
+      <p className="center auth-foot divided">
         <Link to="/login">&larr; Back to Log In</Link>
       </p>
     </AuthLayout>
