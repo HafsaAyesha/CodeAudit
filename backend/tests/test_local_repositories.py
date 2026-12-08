@@ -240,17 +240,19 @@ def test_parts_are_private_to_their_user(client, store_backend):
 
 
 def test_rejected_upload_in_parts_leaves_no_parts(user_client, db, store_backend):
+    from app.business.transactions import UnitOfWork
     from app.persistence.storage.file_store import get_store
 
     upload_id = upload_in_parts(user_client, zip_bytes({"README.md": b"hi"}), part=50)
     r = user_client.post("/api/local-repositories", data={"name": "x", "upload_id": upload_id})
     assert r.json()["detail"]["message"] == "This archive contains no Python files."
     db.expire_all()
-    assert get_store(db).keys("uploads/") == []
+    assert get_store(UnitOfWork(db)).keys("uploads/") == []
     assert db.scalar(select(func.count()).select_from(LocalRepository)) == 0
 
 
 def test_new_version_keeps_the_current_archive_until_accepted(user_client, db, store_backend):
+    from app.business.transactions import UnitOfWork
     from app.persistence.storage.file_store import get_store
 
     repo_id = upload(user_client).json()["id"]
@@ -260,7 +262,7 @@ def test_new_version_keeps_the_current_archive_until_accepted(user_client, db, s
     )
     assert bad.status_code == 422
     db.expire_all()
-    assert get_store(db).keys(f"local/1/{repo_id}/") == [f"local/1/{repo_id}/v1.zip"]
+    assert get_store(UnitOfWork(db)).keys(f"local/1/{repo_id}/") == [f"local/1/{repo_id}/v1.zip"]
     good = zip_bytes({"app/main.py": b"print('v2')\n"})
     ok = user_client.post(
         f"/api/local-repositories/{repo_id}/versions",
@@ -269,19 +271,20 @@ def test_new_version_keeps_the_current_archive_until_accepted(user_client, db, s
     assert ok.status_code == 201 and ok.json()["latest_version"] == 2
     db.expire_all()
     # Only the latest archive is kept (FR3.20), and it is the new one.
-    assert get_store(db).keys(f"local/1/{repo_id}/") == [f"local/1/{repo_id}/v2.zip"]
+    assert get_store(UnitOfWork(db)).keys(f"local/1/{repo_id}/") == [f"local/1/{repo_id}/v2.zip"]
     repo = db.get(LocalRepository, repo_id)
     assert repo.archive_path.endswith("/v2.zip")
 
 
 def test_archive_stored_under_the_old_name_is_replaced(user_client, db, store_backend, tmp_path):
     """Repositories uploaded before per-version keys used ".../archive.zip"."""
+    from app.business.transactions import UnitOfWork
     from app.persistence.storage.file_store import get_store
 
     repo_id = upload(user_client).json()["id"]
     old = f"local/1/{repo_id}/archive.zip"
     (tmp_path / "a.zip").write_bytes(GOOD)
-    store = get_store(db)
+    store = get_store(UnitOfWork(db))
     store.put(old, tmp_path / "a.zip")
     store.delete_prefix(f"local/1/{repo_id}/v1.zip")
     db.get(LocalRepository, repo_id).archive_path = old
@@ -291,7 +294,7 @@ def test_archive_stored_under_the_old_name_is_replaced(user_client, db, store_ba
         files={"file": ("r.zip", GOOD, "application/zip")},
     )
     db.expire_all()
-    assert get_store(db).keys(f"local/1/{repo_id}/") == [f"local/1/{repo_id}/v2.zip"]
+    assert get_store(UnitOfWork(db)).keys(f"local/1/{repo_id}/") == [f"local/1/{repo_id}/v2.zip"]
 
 
 def test_uploaded_file_name_never_reaches_storage(user_client, db):

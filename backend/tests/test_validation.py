@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from app.business.services.fixes import validations as validation_service
 from app.business.services.fixes.apply import ApplyError, apply_to_file
+from app.business.transactions import new_unit_of_work
 from app.business.workflows.fix_validation import run_validation
 from app.persistence.database.models import (
     Delivery,
@@ -15,7 +16,6 @@ from app.persistence.database.models import (
     Project,
     Validation,
 )
-from app.persistence.database.session import get_sessionmaker
 from app.persistence.github import client as github
 from tests.test_ai_fixes import (  # noqa: F401  (fixtures)
     add_key,
@@ -42,7 +42,7 @@ def answer(code: str) -> str:
 @pytest.fixture
 def validate_inline(monkeypatch):
     def run(validation_id: int) -> None:
-        session = get_sessionmaker()()
+        session = new_unit_of_work()
         try:
             run_validation(session, validation_id)
         finally:

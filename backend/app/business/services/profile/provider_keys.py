@@ -8,11 +8,10 @@ that encrypts or decrypts keys: fix generation (Module 4) gets a key through `ap
 import re
 from datetime import UTC, datetime
 
-from sqlalchemy.orm import Session
-
+from app.business.entities import ProviderKey, User
+from app.business.enums import PROVIDERS
 from app.business.exceptions import BusinessError, ErrorKind
-from app.persistence.database.models import ProviderKey, User
-from app.persistence.database.models.ai import PROVIDERS
+from app.business.transactions import UnitOfWork
 from app.persistence.llm import all_providers, get_provider
 from app.persistence.llm.base import (
     AUTH_ERROR,
@@ -74,9 +73,9 @@ def _verify_failed(label: str, exc: ProviderError) -> BusinessError:
     )
 
 
-def _lock_user(db: Session, user: User) -> None:
+def _lock_user(uow: UnitOfWork, user: User) -> None:
     """Serialise key changes per user, so two saves can't both insert a row or a default."""
-    users.lock(db, user.id)
+    users.lock(uow, user.id)
 
 
 def _check_provider(provider: str) -> str:
@@ -86,12 +85,12 @@ def _check_provider(provider: str) -> str:
     return provider
 
 
-def keys_of(db: Session, user: User) -> dict[str, ProviderKey]:
-    return keys_repo.for_user(db, user.id)
+def keys_of(uow: UnitOfWork, user: User) -> dict[str, ProviderKey]:
+    return keys_repo.for_user(uow, user.id)
 
 
-def overview(db: Session, user: User) -> dict:
-    keys = keys_of(db, user)
+def overview(uow: UnitOfWork, user: User) -> dict:
+    keys = keys_of(uow, user)
     out = []
     default = None
     for p in all_providers():
@@ -113,7 +112,7 @@ def overview(db: Session, user: User) -> dict:
     return {"providers": out, "default_provider": default, "notice": NOTICE}
 
 
-def save_key(db: Session, user: User, provider: str, api_key: str) -> None:
+def save_key(uow: UnitOfWork, user: User, provider: str, api_key: str) -> None:
     provider = _check_provider(provider)
     api_key = api_key.strip()
     if not KEY_RE.match(api_key):
@@ -128,53 +127,56 @@ def save_key(db: Session, user: User, provider: str, api_key: str) -> None:
         impl.verify_key(api_key)
     except ProviderError as exc:
         raise _verify_failed(impl.label, exc) from None
-    _lock_user(db, user)
-    keys = keys_of(db, user)
+    _lock_user(uow, user)
+    keys = keys_of(uow, user)
     key = keys.get(provider)
+    is_new = key is None
     if key is None:
-        key = keys_repo.add(db, ProviderKey(user_id=user.id, provider=provider))
+        key = ProviderKey(user_id=user.id, provider=provider, is_default=False)
     key.encrypted_key = crypto.encrypt(api_key)
     key.key_last_four = api_key[-4:]
     key.status = "VERIFIED"
     key.status_reason = None
     key.verified_at = datetime.now(UTC)
-    if not any(k.is_default and k.status == "VERIFIED" for k in keys.values()):
-        for k in keys.values():
-            k.is_default = False
-        db.flush()
-        key.is_default = True
-    db.commit()
+    make_default = not any(k.is_default and k.status == "VERIFIED" for k in keys.values())
+    if make_default:
+        keys_repo.clear_default(uow, user.id)
+    key.is_default = make_default or bool(key.is_default)
+    if is_new:
+        keys_repo.add(uow, key)
+    else:
+        keys_repo.save(uow, key)
+    uow.commit()
 
 
-def _promote_another(db: Session, user: User, exclude: str) -> None:
-    for k in keys_of(db, user).values():
-        k.is_default = False
-    db.flush()
+def _promote_another(uow: UnitOfWork, user: User, exclude: str) -> None:
+    keys_repo.clear_default(uow, user.id)
+    keys = keys_of(uow, user)
     for name in (p.name for p in all_providers()):
-        k = keys_of(db, user).get(name)
+        k = keys.get(name)
         if k and name != exclude and k.status == "VERIFIED":
             k.is_default = True
+            keys_repo.save(uow, k)
             return
 
 
-def remove_key(db: Session, user: User, provider: str) -> None:
+def remove_key(uow: UnitOfWork, user: User, provider: str) -> None:
     provider = _check_provider(provider)
-    _lock_user(db, user)
-    key = keys_of(db, user).get(provider)
+    _lock_user(uow, user)
+    key = keys_of(uow, user).get(provider)
     if key is None:
         raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "No key is saved for this provider.")
     was_default = key.is_default
-    keys_repo.delete(db, key)
-    db.flush()
+    keys_repo.delete(uow, key)
     if was_default:
-        _promote_another(db, user, provider)
-    db.commit()
+        _promote_another(uow, user, provider)
+    uow.commit()
 
 
-def set_default(db: Session, user: User, provider: str) -> None:
+def set_default(uow: UnitOfWork, user: User, provider: str) -> None:
     provider = _check_provider(provider)
-    _lock_user(db, user)
-    keys = keys_of(db, user)
+    _lock_user(uow, user)
+    keys = keys_of(uow, user)
     key = keys.get(provider)
     if key is None or key.status != "VERIFIED":
         raise BusinessError(
@@ -182,36 +184,38 @@ def set_default(db: Session, user: User, provider: str) -> None:
             "validation_error",
             "Only a provider with a verified key can be the default.",
         )
-    for k in keys.values():
-        k.is_default = False
-    db.flush()
+    keys_repo.clear_default(uow, user.id)
     key.is_default = True
-    db.commit()
+    keys_repo.save(uow, key)
+    uow.commit()
 
 
-def mark_invalid(db: Session, key: ProviderKey, reason: str = INVALID_REASON) -> None:
+def mark_invalid(uow: UnitOfWork, key: ProviderKey, reason: str = INVALID_REASON) -> None:
     """FR18.9 / E3.33. A rejected default stops being the default."""
     key.status = "INVALID"
     key.status_reason = reason
-    if key.is_default:
-        user = users.get(db, key.user_id)
+    was_default = key.is_default
+    keys_repo.save(uow, key)
+    if was_default:
+        key.is_default = False
+        user = users.get(uow, key.user_id)
         assert user is not None
-        _promote_another(db, user, key.provider)
+        _promote_another(uow, user, key.provider)
 
 
-def api_key_for(db: Session, key: ProviderKey) -> str | None:
+def api_key_for(uow: UnitOfWork, key: ProviderKey) -> str | None:
     """The plaintext key for a provider request, for fix generation only. A key that can no
     longer be decrypted (the server's FERNET_KEY changed) is marked Invalid; returns None."""
     try:
         return crypto.decrypt(key.encrypted_key)
     except crypto.KeyDecryptionError:
-        mark_invalid(db, key)
+        mark_invalid(uow, key)
         return None
 
 
-def usable_key(db: Session, user_id: int, provider: str) -> ProviderKey | None:
-    return keys_repo.verified(db, user_id, provider)
+def usable_key(uow: UnitOfWork, user_id: int, provider: str) -> ProviderKey | None:
+    return keys_repo.verified(uow, user_id, provider)
 
 
-def default_provider(db: Session, user_id: int) -> str | None:
-    return keys_repo.default_provider(db, user_id)
+def default_provider(uow: UnitOfWork, user_id: int) -> str | None:
+    return keys_repo.default_provider(uow, user_id)

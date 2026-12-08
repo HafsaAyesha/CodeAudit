@@ -5,15 +5,13 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
-
+from app.business.entities import AnalyserRun, Finding, Project, Scan
 from app.business.exceptions import BusinessError, ErrorKind
 from app.business.rules.catalogue import ANALYSERS, RULES_BY_ID, SEVERITIES
 from app.business.services.scans import scans as scan_service
-from app.persistence.database.models import Finding, Project, Scan, ScanFinding
+from app.business.transactions import UnitOfWork
+from app.persistence.repositories import findings as findings_repo
 
-COMPLETED = ("COMPLETED", "COMPLETED_WITH_WARNINGS")
 STATUSES = ("OPEN", "IGNORED", "FIXED")
 SEVERITY_RANK = {s: i for i, s in enumerate(SEVERITIES)}  # CRITICAL = 0
 SORT_KEYS = ("severity", "category", "rule", "file", "source", "status", "confidence")
@@ -41,21 +39,16 @@ class Row:
     reported: bool  # reported by the selected scan (False: fixed in it)
 
 
-def completed_scans(db: Session, project_id: int) -> list[Scan]:
-    return list(
-        db.scalars(
-            select(Scan)
-            .where(Scan.project_id == project_id, Scan.status.in_(COMPLETED))
-            .order_by(Scan.scan_number.desc())
-        ).all()
-    )
+def architecture_ran(runs: list[AnalyserRun]) -> bool:
+    return any(r.analyser == "ARCHITECTURE" and r.status == "DONE" for r in runs)
 
 
-def resolve_scan(db: Session, project: Project, scan_number: int | None) -> Scan:
-    stmt = select(Scan).where(Scan.project_id == project.id, Scan.status.in_(COMPLETED))
-    if scan_number is not None:
-        stmt = stmt.where(Scan.scan_number == scan_number)
-    scan = db.scalar(stmt.order_by(Scan.scan_number.desc()))
+def completed_scans(uow: UnitOfWork, project_id: int) -> list[Scan]:
+    return findings_repo.completed_scans(uow, project_id)
+
+
+def resolve_scan(uow: UnitOfWork, project: Project, scan_number: int | None) -> Scan:
+    scan = findings_repo.completed_scan(uow, project.id, scan_number)
     if scan is None:
         if scan_number is None:
             raise BusinessError(ErrorKind.NOT_FOUND, "no_completed_scan", "No completed scan yet.")
@@ -63,15 +56,10 @@ def resolve_scan(db: Session, project: Project, scan_number: int | None) -> Scan
     return scan
 
 
-def scan_rows(db: Session, scan: Scan) -> list[Row]:
+def scan_rows(uow: UnitOfWork, scan: Scan) -> list[Row]:
     """Findings the scan reported, plus those it marked Fixed."""
-    reported = db.execute(
-        select(Finding, ScanFinding.severity, ScanFinding.evidence)
-        .join(ScanFinding, ScanFinding.finding_id == Finding.id)
-        .where(ScanFinding.scan_id == scan.id)
-    ).all()
-    rows = [Row(f, sev, ev, True) for f, sev, ev in reported]
-    fixed = db.scalars(select(Finding).where(Finding.fixed_in_scan_id == scan.id)).all()
+    rows = [Row(f, sev, ev, True) for f, sev, ev in findings_repo.reported_by(uow, scan.id)]
+    fixed = findings_repo.fixed_in(uow, scan.id)
     rows.extend(Row(f, f.severity, f.evidence, False) for f in fixed)
     return rows
 
@@ -112,10 +100,8 @@ def apply_filters(rows: list[Row], filters: Filters) -> list[Row]:
     return out
 
 
-def scan_numbers(db: Session, ids: set[int]) -> dict[int, int]:
-    if not ids:
-        return {}
-    return dict(db.execute(select(Scan.id, Scan.scan_number).where(Scan.id.in_(ids))).all())
+def scan_numbers(uow: UnitOfWork, ids: set[int]) -> dict[int, int]:
+    return findings_repo.scan_numbers(uow, ids)
 
 
 def row_out(r: Row, numbers: dict[int, int]) -> dict:
@@ -139,30 +125,26 @@ def row_out(r: Row, numbers: dict[int, int]) -> dict:
     }
 
 
-def rows_out(db: Session, rows: list[Row]) -> list[dict]:
+def rows_out(uow: UnitOfWork, rows: list[Row]) -> list[dict]:
     ids = {r.finding.first_scan_id for r in rows} | {
         r.finding.fixed_in_scan_id for r in rows if r.finding.fixed_in_scan_id
     }
-    numbers = scan_numbers(db, ids)
+    numbers = scan_numbers(uow, ids)
     return [row_out(r, numbers) for r in rows]
 
 
-def owned_finding(db: Session, project: Project, finding_id: UUID) -> Finding:
-    finding = db.scalar(
-        select(Finding).where(Finding.id == finding_id, Finding.project_id == project.id)
-    )
+def owned_finding(uow: UnitOfWork, project: Project, finding_id: UUID) -> Finding:
+    finding = findings_repo.owned(uow, project.id, finding_id)
     if finding is None:
         raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Finding not found.")
     return finding
 
 
-def set_status(db: Session, project: Project, ids: list[UUID], status: str) -> list[Finding]:
+def set_status(uow: UnitOfWork, project: Project, ids: list[UUID], status: str) -> list[Finding]:
     """FR8.6 / FR8.7: Open -> Ignored and Ignored -> Open. Only the system sets Fixed."""
     if not ids:
         raise BusinessError(ErrorKind.INVALID, "validation_error", "Select at least one finding.")
-    findings = db.scalars(
-        select(Finding).where(Finding.project_id == project.id, Finding.id.in_(ids))
-    ).all()
+    findings = findings_repo.by_ids(uow, project.id, ids)
     if len(findings) != len(set(ids)):
         raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Finding not found.")
     needed = "OPEN" if status == "IGNORED" else "IGNORED"
@@ -176,26 +158,16 @@ def set_status(db: Session, project: Project, ids: list[UUID], status: str) -> l
         )
     for f in findings:
         f.status = status
-    db.commit()
+        findings_repo.save(uow, f)
+    uow.commit()
     return list(findings)
 
 
-def dashboard(db: Session, project: Project) -> dict:
-    latest = scan_service.latest_scan(db, project.id)
+def dashboard(uow: UnitOfWork, project: Project) -> dict:
+    latest = scan_service.latest_scan(uow, project.id)
     context = scan_service.source_context(project)
-    names = (
-        select(func.unnest(Finding.analysers).label("analyser"))
-        .where(
-            Finding.project_id == project.id,
-            Finding.status == "OPEN",
-            Finding.source_context == context,
-        )
-        .subquery()
-    )
-    by_analyser = dict(
-        db.execute(select(names.c.analyser, func.count()).group_by(names.c.analyser)).all()
-    )
-    completed = completed_scans(db, project.id)
+    by_analyser = findings_repo.open_counts_by_analyser(uow, project.id, context)
+    completed = completed_scans(uow, project.id)
     latest_completed = completed[0] if completed else None
     previous = next(
         (
@@ -205,13 +177,12 @@ def dashboard(db: Session, project: Project) -> dict:
         ),
         None,
     )
-    recent = db.scalars(
-        select(Scan).where(Scan.project_id == project.id).order_by(Scan.scan_number.desc()).limit(5)
-    ).all()
+    recent = findings_repo.recent_scans(uow, project.id, 5)
+    active = scan_service.active_scan(uow, project.id)
     return {
-        "latest_scan": latest,
+        "latest_scan": scan_service.scan_view(uow, latest) if latest else None,
         "latest_completed_scan_number": latest_completed.scan_number if latest_completed else None,
-        "open_by_severity": scan_service.open_counts(db, project.id, context),
+        "open_by_severity": scan_service.open_counts(uow, project.id, context),
         "open_by_analyser": {a: by_analyser.get(a, 0) for a in ANALYSERS},
         "changes": (
             {
@@ -227,6 +198,63 @@ def dashboard(db: Session, project: Project) -> dict:
             if latest_completed
             else None
         ),
-        "recent_scans": list(recent),
-        "active_scan": scan_service.active_scan(db, project.id),
+        "recent_scans": [scan_service.scan_view(uow, s) for s in recent],
+        "active_scan": scan_service.scan_view(uow, active) if active else None,
+    }
+
+
+def findings_page(
+    uow: UnitOfWork, project: Project, scan_number: int | None, filters: Filters
+) -> dict:
+    """FR8.1 to FR8.4: one completed scan's findings, filtered and sorted."""
+    selected = resolve_scan(uow, project, scan_number)
+    rows = scan_rows(uow, selected)
+    shown = apply_filters(rows, filters)
+    completed = completed_scans(uow, project.id)
+    view = scan_service.scan_view(uow, selected)
+    return {
+        "scan": view,
+        "is_latest": completed[0].id == selected.id,
+        "scans": [
+            {
+                "scan_number": s.scan_number,
+                "scan_type": s.scan_type,
+                "head_revision": s.head_revision,
+                "finished_at": s.finished_at,
+            }
+            for s in completed
+        ],
+        "total": len(rows),
+        "count": len(shown),
+        "facets": {
+            "categories": sorted({r.finding.category for r in rows}),
+            "files": sorted({r.finding.file_path for r in rows}),
+            "analysers": [a for a in ANALYSERS if any(a in r.finding.analysers for r in rows)],
+        },
+        "architecture_ran": architecture_ran(view.runs),
+        "items": rows_out(uow, shown),
+    }
+
+
+def finding_detail(
+    uow: UnitOfWork, project: Project, finding_id: UUID, scan_number: int | None
+) -> dict:
+    """FR8.12 to FR8.14: location, code, evidence per analyser and status history."""
+    finding = owned_finding(uow, project, finding_id)
+    evidence = finding.evidence
+    severity = finding.severity
+    if scan_number is not None:
+        selected = resolve_scan(uow, project, scan_number)
+        sf = findings_repo.scan_finding(uow, selected.id, finding.id)
+        if sf is not None:
+            evidence, severity = sf.evidence, sf.severity
+    out = rows_out(uow, [Row(finding, severity, evidence, True)])[0]
+    numbers = scan_numbers(uow, {finding.last_scan_id})
+    rule = RULES_BY_ID.get(finding.rule_id)
+    return {
+        **out,
+        "rule_description": rule.description if rule else None,
+        "default_severity": rule.severity if rule else None,
+        "evidence": evidence,
+        "last_scan_number": numbers.get(finding.last_scan_id),
     }

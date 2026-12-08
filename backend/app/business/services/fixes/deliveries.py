@@ -1,31 +1,29 @@
 """Delivering approved fixes as a Pull Request or a patch (FR9.14 to FR9.19, FR18.6, FR18.7)."""
 
 import re
-import tempfile
-import zipfile
 from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
+from app.business.entities import Delivery, FixSuggestion, GitHubConnection, Project, Scan
 from app.business.exceptions import BusinessError, ErrorKind
 from app.business.rules.catalogue import RULES_BY_ID
 from app.business.services.findings.findings import resolve_scan
 from app.business.services.fixes.apply import ApplyError, FileChange, apply_to_file
 from app.business.services.fixes.fixes import is_current
 from app.business.services.profile.accounts import hold_account_work_lock
-from app.persistence.database.models import (
-    Delivery,
-    Finding,
-    FixSuggestion,
-    GitHubConnection,
-    LocalRepository,
-    Project,
-    Scan,
-)
+from app.business.services.repositories import github_connections as github_connections_service
+from app.business.transactions import UnitOfWork
+from app.persistence.filesystem import archives
+from app.persistence.filesystem import workspace as fs
 from app.persistence.github import client as github
+from app.persistence.repositories import deliveries as deliveries_repo
+from app.persistence.repositories import findings as findings_repo
+from app.persistence.repositories import fixes as fixes_repo
 from app.persistence.repositories import github_connections
+from app.persistence.repositories import local_repositories as local_repos
+from app.persistence.repositories import projects as projects_repo
+from app.persistence.repositories import scans as scans_repo
 from app.persistence.storage.file_store import get_store
 
 _BRANCH = re.compile(
@@ -33,36 +31,25 @@ _BRANCH = re.compile(
 )
 
 
-def approved_fixes(db: Session, project: Project) -> tuple[Scan, list[FixSuggestion]]:
-    scan = resolve_scan(db, project, None)
-    fixes = db.scalars(
-        select(FixSuggestion)
-        .where(
-            FixSuggestion.project_id == project.id,
-            FixSuggestion.scan_id == scan.id,
-            FixSuggestion.approved.is_(True),
-            FixSuggestion.delivery_id.is_(None),
-            FixSuggestion.status == "READY",
-        )
-        .order_by(FixSuggestion.id)
-    ).all()
-    return scan, list(fixes)
+def approved_fixes(uow: UnitOfWork, project: Project) -> tuple[Scan, list[FixSuggestion]]:
+    scan = resolve_scan(uow, project, None)
+    return scan, fixes_repo.approved_undelivered(uow, project.id, scan.id)
 
 
-def _require(db: Session, project: Project) -> tuple[Scan, list[FixSuggestion]]:
-    scan, fixes = approved_fixes(db, project)
+def _require(uow: UnitOfWork, project: Project) -> tuple[Scan, list[FixSuggestion]]:
+    scan, fixes = approved_fixes(uow, project)
     if not fixes:
         raise BusinessError(
             ErrorKind.INVALID, "validation_error", "Approve at least one passed fix first."
         )
-    if not is_current(db, project, scan):
+    if not is_current(uow, project, scan):
         raise BusinessError(
             ErrorKind.CONFLICT, "scan_outdated", "A new version was uploaded. Scan it again."
         )
     return scan, fixes
 
 
-def _changes(fixes: list[FixSuggestion], read) -> list[FileChange]:
+def _changes(fixes: list[FixSuggestion], read: Callable[[str], str]) -> list[FileChange]:
     by_file: dict[str, list[tuple[int, dict]]] = defaultdict(list)
     for s in fixes:
         by_file[s.edit["file"]].append((s.id, s.edit))
@@ -85,14 +72,14 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40] or "fixes"
 
 
-def _rule_name(db: Session, s: FixSuggestion) -> str:
-    f = db.get(Finding, s.finding_id)
+def _rule_name(uow: UnitOfWork, s: FixSuggestion) -> str:
+    f = findings_repo.get(uow, s.finding_id)
     return RULES_BY_ID[f.rule_id].name if f and f.rule_id in RULES_BY_ID else "finding"
 
 
-def summary(db: Session, project: Project) -> dict:
+def summary(uow: UnitOfWork, project: Project) -> dict:
     """FR9.14: the approved fixes, the files they change and suggested branch and title."""
-    scan, fixes = approved_fixes(db, project)
+    scan, fixes = approved_fixes(uow, project)
     files: dict[str, dict] = {}
     for s in fixes:
         added, removed = _counts(s.diff or "")
@@ -107,7 +94,7 @@ def summary(db: Session, project: Project) -> dict:
         "files": list(files.values()),
     }
     if fixes and project.source_type == "GITHUB":
-        name = _rule_name(db, fixes[0])
+        name = _rule_name(uow, fixes[0])
         first_file = Path(fixes[0].edit["file"]).name
         out["branch_name"] = f"codeaudit/fix-scan-{scan.scan_number}-{_slug(name)}"
         out["target_branch"] = project.branch
@@ -125,8 +112,8 @@ def _patch_name(project: Project, scan: Scan) -> str:
     return f"{_slug(project.name)}_scan-{scan.scan_number}_fixes.patch"
 
 
-def _connection(db: Session, project: Project) -> GitHubConnection:
-    conn = github_connections.for_user(db, project.user_id)
+def _connection(uow: UnitOfWork, project: Project) -> GitHubConnection:
+    conn = github_connections.for_user(uow, project.user_id)
     if conn is None or conn.status != "CONNECTED":
         raise BusinessError(
             ErrorKind.CONFLICT, "github_not_connected", "Reconnect GitHub to create Pull Requests."
@@ -134,33 +121,33 @@ def _connection(db: Session, project: Project) -> GitHubConnection:
     return conn
 
 
-def _github_error(db: Session, conn: GitHubConnection, exc: github.GitHubError) -> BusinessError:
-    if exc.auth_failed:
-        conn.status = "INVALID"
-        db.commit()
+def _github_error(
+    uow: UnitOfWork, conn: GitHubConnection, exc: github.GitHubError
+) -> BusinessError:
+    github_connections_service.mark_invalid_on_auth_failure(uow, conn, exc)
     if isinstance(exc, github.RepositoryNotAccessible):
-        return github.api_error(exc)
+        return github_connections_service.api_error(exc)
     return BusinessError(ErrorKind.UPSTREAM_ERROR, "github_error", str(exc))
 
 
-def check_branch(db: Session, project: Project, name: str) -> bool:
+def check_branch(uow: UnitOfWork, project: Project, name: str) -> bool:
     if project.source_type != "GITHUB":
         raise BusinessError(
             ErrorKind.INVALID, "validation_error", "Only GitHub projects create Pull Requests."
         )
     if not _BRANCH.match(name):
         raise BusinessError(ErrorKind.INVALID, "validation_error", "Enter a valid branch name.")
-    conn = _connection(db, project)
+    conn = _connection(uow, project)
     try:
         repo = github.ensure_repository(
             conn.installation_id, project.github_repo_full_name or "", project.github_repo_id
         )
         return github.branch_exists(conn.installation_id, repo.full_name, name)
     except github.GitHubError as exc:
-        raise _github_error(db, conn, exc) from exc
+        raise _github_error(uow, conn, exc) from exc
 
 
-def create_pull_request(db: Session, project: Project, branch: str, title: str) -> Delivery:
+def create_pull_request(uow: UnitOfWork, project: Project, branch: str, title: str) -> Delivery:
     """FR9.16: a new branch from the scanned commit. E9.16: on error the fixes stay approved."""
     branch, title = branch.strip(), title.strip()
     if project.source_type != "GITHUB":
@@ -182,11 +169,11 @@ def create_pull_request(db: Session, project: Project, branch: str, title: str) 
             fields={"pr_title": "Enter a title (at most 255 characters)."},
         )
     # FR3.6: account deletion waits for this; if it won the race, the project is gone.
-    hold_account_work_lock(db, project.user_id)
-    if db.scalar(select(Project.id).where(Project.id == project.id)) is None:
+    hold_account_work_lock(uow, project.user_id)
+    if projects_repo.get(uow, project.id) is None:
         raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Project not found.")
-    scan, fixes = _require(db, project)
-    conn = _connection(db, project)
+    scan, fixes = _require(uow, project)
+    conn = _connection(uow, project)
     sha = scan.head_revision or ""
     try:
         repo = github.ensure_repository(
@@ -202,10 +189,11 @@ def create_pull_request(db: Session, project: Project, branch: str, title: str) 
         changes = _changes(fixes, lambda p: github.file_at(conn.installation_id, repo, p, sha))
         lines = []
         for s in fixes:
-            f = db.get(Finding, s.finding_id)
+            f = findings_repo.get(uow, s.finding_id)
             if f:
+                where = f"{f.file_path}:{f.line_start or ''}"
                 lines.append(
-                    f"- `{f.rule_id}` {_rule_name(db, s)} in `{f.file_path}:{f.line_start or ''}`: "
+                    f"- `{f.rule_id}` {_rule_name(uow, s)} in `{where}`: "
                     f"{(s.explanation or '').strip()}"
                 )
         body = (
@@ -233,79 +221,77 @@ def create_pull_request(db: Session, project: Project, branch: str, title: str) 
                 "Branch already exists.",
                 fields={"branch_name": "Branch already exists."},
             ) from exc
-        raise _github_error(db, conn, exc) from exc
-    delivery = Delivery(
-        project_id=project.id,
-        type="PULL_REQUEST",
-        branch_name=branch,
-        pr_title=title,
-        pr_number=created.number,
-        pr_url=created.url,
+        raise _github_error(uow, conn, exc) from exc
+    return _deliver(
+        uow,
+        fixes,
+        Delivery(
+            project_id=project.id,
+            type="PULL_REQUEST",
+            branch_name=branch,
+            pr_title=title,
+            pr_number=created.number,
+            pr_url=created.url,
+        ),
     )
-    db.add(delivery)
-    db.flush()
+
+
+def _deliver(uow: UnitOfWork, fixes: list[FixSuggestion], delivery: Delivery) -> Delivery:
+    deliveries_repo.add(uow, delivery)
     for s in fixes:
         s.delivery_id = delivery.id
-    db.commit()
+        fixes_repo.save(uow, s)
+    uow.commit()
     return delivery
 
 
-def _local_reader(db: Session, project: Project, workdir: Path):
-    repo = db.get(LocalRepository, project.local_repository_id)
+def _local_texts(uow: UnitOfWork, project: Project, paths: set[str]) -> dict[str, str]:
+    repo = local_repos.get(uow, project.local_repository_id)
     if repo is None or not repo.archive_path:
         raise BusinessError(
             ErrorKind.CONFLICT, "archive_missing", "The local repository archive is missing."
         )
-    archive = workdir / "source.zip"
-    get_store(db).get_to(repo.archive_path, archive)
-    zf = zipfile.ZipFile(archive)
-    names = {n.replace("\\", "/").removeprefix("./"): n for n in zf.namelist()}
-
-    def read(path: str) -> str:
-        name = names.get(path)
-        if name is None:
-            raise BusinessError(
-                ErrorKind.CONFLICT, "apply_failed", f"{path} is not in the scanned version."
-            )
-        return zf.read(name).decode("utf-8-sig")
-
-    return read
+    with fs.temporary_directory("codeaudit-patch-") as tmp:
+        archive = tmp / "source.zip"
+        get_store(uow).get_to(repo.archive_path, archive)
+        return archives.read_text_entries(archive, paths)
 
 
-def create_patch(db: Session, project: Project) -> Delivery:
+def create_patch(uow: UnitOfWork, project: Project) -> Delivery:
     """FR9.18: a unified diff against the scanned version, applied with `git apply`."""
     if project.source_type != "LOCAL":
         raise BusinessError(
             ErrorKind.INVALID, "validation_error", "Only local projects download patches."
         )
-    scan, fixes = _require(db, project)
-    with tempfile.TemporaryDirectory(prefix="codeaudit-patch-") as tmp:
-        changes = _changes(fixes, _local_reader(db, project, Path(tmp)))
+    scan, fixes = _require(uow, project)
+    texts = _local_texts(uow, project, {s.edit["file"] for s in fixes})
+
+    def read(path: str) -> str:
+        if path not in texts:
+            raise BusinessError(
+                ErrorKind.CONFLICT, "apply_failed", f"{path} is not in the scanned version."
+            )
+        return texts[path]
+
+    changes = _changes(fixes, read)
     patch = "".join(c.diff for c in changes)
-    delivery = Delivery(project_id=project.id, type="PATCH", patch=patch)
-    db.add(delivery)
-    db.flush()
-    for s in fixes:
-        s.delivery_id = delivery.id
-    db.commit()
-    return delivery
+    return _deliver(uow, fixes, Delivery(project_id=project.id, type="PATCH", patch=patch))
 
 
-def owned_delivery(db: Session, project: Project, delivery_id: int) -> Delivery:
-    d = db.get(Delivery, delivery_id)
+def owned_delivery(uow: UnitOfWork, project: Project, delivery_id: int) -> Delivery:
+    d = deliveries_repo.get(uow, delivery_id)
     if d is None or d.project_id != project.id:
         raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Delivery not found.")
     return d
 
 
-def patch_file_name(db: Session, project: Project, d: Delivery) -> str:
-    s = db.scalar(select(FixSuggestion).where(FixSuggestion.delivery_id == d.id))
-    scan = db.get(Scan, s.scan_id) if s else None
+def patch_file_name(uow: UnitOfWork, project: Project, d: Delivery) -> str:
+    delivered = fixes_repo.delivered_in(uow, d.id)
+    scan = scans_repo.get(uow, delivered[0].scan_id) if delivered else None
     return _patch_name(project, scan) if scan else f"{_slug(project.name)}_fixes.patch"
 
 
-def delivery_out(db: Session, d: Delivery) -> dict:
-    fixes = db.scalars(select(FixSuggestion.id).where(FixSuggestion.delivery_id == d.id)).all()
+def delivery_out(uow: UnitOfWork, d: Delivery) -> dict:
     return {
         "id": d.id,
         "type": d.type,
@@ -314,11 +300,9 @@ def delivery_out(db: Session, d: Delivery) -> dict:
         "pr_number": d.pr_number,
         "pr_url": d.pr_url,
         "created_at": d.created_at,
-        "fix_ids": list(fixes),
+        "fix_ids": [s.id for s in fixes_repo.delivered_in(uow, d.id)],
     }
 
 
-def latest_delivery(db: Session, project: Project) -> Delivery | None:
-    return db.scalar(
-        select(Delivery).where(Delivery.project_id == project.id).order_by(Delivery.id.desc())
-    )
+def latest_delivery(uow: UnitOfWork, project: Project) -> Delivery | None:
+    return deliveries_repo.latest(uow, project.id)

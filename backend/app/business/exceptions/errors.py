@@ -44,3 +44,9 @@ class BusinessError(Exception):
         if self.fields:
             detail["fields"] = self.fields
         return detail
+
+
+class DuplicateRecord(Exception):
+    """A unique constraint rejected the write (for example two sign-ups with one email).
+
+    Raised by the persistence layer and handled by business services."""

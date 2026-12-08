@@ -6,19 +6,18 @@ This service applies Module 1's rules.
 """
 
 import re
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
-
-from app.business.exceptions import BusinessError, ErrorKind
+from app.business.entities import LocalRepository, RepositoryVersion, User
+from app.business.exceptions import BusinessError, DuplicateRecord, ErrorKind
+from app.business.services.fixes.fixes import cancel_for_new_version
 from app.business.services.repositories.uploads import TOO_LARGE, assemble
+from app.business.transactions import UnitOfWork
 from app.core.config import get_settings
-from app.persistence.database.models import LocalRepository, RepositoryVersion, User
 from app.persistence.filesystem.archives import ArchiveRejected, inspect_archive
+from app.persistence.filesystem.workspace import receive_stream, temporary_directory
 from app.persistence.repositories import local_repositories as repos
 from app.persistence.storage.file_store import get_store, local_repo_prefix, upload_prefix
 
@@ -45,6 +44,7 @@ class RepositoryDetail:
     """A repository with what MK3.3 shows beside it."""
 
     repo: LocalRepository
+    versions: list[RepositoryVersion]  # newest first
     linked_project: str | None
     scan_numbers: dict[int, list[int]]  # FR3.20: version number -> scans that used it
 
@@ -57,24 +57,25 @@ class UploadRejected(Exception):
         self.parts_prefix = parts_prefix
 
 
-def detail(db: Session, repo: LocalRepository) -> RepositoryDetail:
+def detail(uow: UnitOfWork, repo: LocalRepository) -> RepositoryDetail:
     return RepositoryDetail(
         repo=repo,
-        linked_project=repos.linked_project_name(db, repo.id),
-        scan_numbers=repos.version_scan_numbers(db, repo.id),
+        versions=repos.versions(uow, repo.id),
+        linked_project=repos.linked_project_name(uow, repo.id),
+        scan_numbers=repos.version_scan_numbers(uow, repo.id),
     )
 
 
-def owned(db: Session, user: User, repo_id: int) -> LocalRepository:
-    repo = repos.owned(db, user.id, repo_id)
+def owned(uow: UnitOfWork, user: User, repo_id: int) -> LocalRepository:
+    repo = repos.owned(uow, user.id, repo_id)
     if repo is None:  # also covers other users' repositories (SEC-1)
         raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Repository not found.")
     return repo
 
 
-def list_for_user(db: Session, user: User) -> list[RepositoryDetail]:
+def list_for_user(uow: UnitOfWork, user: User) -> list[RepositoryDetail]:
     """FR3.16."""
-    return [detail(db, r) for r in repos.list_for_user(db, user.id)]
+    return [detail(uow, r) for r in repos.list_for_user(uow, user.id)]
 
 
 def check_name(name: str) -> str:
@@ -94,21 +95,16 @@ def _receive(incoming: IncomingFile, workdir: Path) -> Path:
     settings = get_settings()
     if not (incoming.filename or "").lower().endswith(".zip"):
         raise ArchiveRejected("Only .zip files are accepted.")
-    dest = workdir / "upload.zip"
-    size = 0
-    with open(dest, "wb") as out:
-        while chunk := incoming.content.read(1024 * 1024):
-            size += len(chunk)
-            if size > settings.upload_max_bytes:
-                raise ArchiveRejected(TOO_LARGE)
-            out.write(chunk)
-    return dest
+    try:
+        return receive_stream(incoming.content, workdir / "upload.zip", settings.upload_max_bytes)
+    except ValueError as exc:
+        raise ArchiveRejected(TOO_LARGE) from exc
 
 
-def _receive_parts(db: Session, user_id: int, upload_id: str, workdir: Path) -> Path:
+def _receive_parts(uow: UnitOfWork, user_id: int, upload_id: str, workdir: Path) -> Path:
     try:
         return assemble(
-            db, user_id, upload_id, workdir / "upload.zip", get_settings().upload_max_bytes
+            uow, user_id, upload_id, workdir / "upload.zip", get_settings().upload_max_bytes
         )
     except ValueError as exc:
         raise ArchiveRejected(TOO_LARGE) from exc
@@ -118,16 +114,16 @@ def _receive_parts(db: Session, user_id: int, upload_id: str, workdir: Path) -> 
         ) from exc
 
 
-def _discard_parts(db: Session, exc: UploadRejected) -> None:
+def _discard_parts(uow: UnitOfWork, exc: UploadRejected) -> None:
     """Roll back, delete the rejected upload's parts, and answer with the reason."""
-    db.rollback()
-    get_store(db).delete_prefix(exc.parts_prefix)
-    db.commit()
+    uow.rollback()
+    get_store(uow).delete_prefix(exc.parts_prefix)
+    uow.commit()
     raise BusinessError(ErrorKind.INVALID, "archive_rejected", str(exc)) from exc
 
 
 def _store_version(
-    db: Session,
+    uow: UnitOfWork,
     repo: LocalRepository,
     incoming: IncomingFile | None,
     number: int,
@@ -141,14 +137,14 @@ def _store_version(
             ErrorKind.INVALID, "validation_error", "Please correct the highlighted fields.",
             fields={"file": "Choose a .zip file."},
         )  # fmt: skip
-    with tempfile.TemporaryDirectory(prefix="codeaudit-upload-") as tmp:
+    with temporary_directory("codeaudit-upload-") as tmp:
         assembled = False
         try:
             if incoming is not None:
-                path = _receive(incoming, Path(tmp))
+                path = _receive(incoming, tmp)
             else:
                 assert upload_id is not None
-                path = _receive_parts(db, repo.user_id, upload_id, Path(tmp))
+                path = _receive_parts(uow, repo.user_id, upload_id, tmp)
                 assembled = True
             info = inspect_archive(path)
         except ArchiveRejected as exc:
@@ -157,15 +153,16 @@ def _store_version(
                 raise UploadRejected(upload_prefix(repo.user_id, upload_id), str(exc)) from exc
             raise BusinessError(ErrorKind.INVALID, "archive_rejected", str(exc)) from exc
         if upload_id:
-            get_store(db).delete_prefix(upload_prefix(repo.user_id, upload_id))
+            get_store(uow).delete_prefix(upload_prefix(repo.user_id, upload_id))
         # The key is built from ids only, never from the uploaded file name.
         key = f"{local_repo_prefix(repo.user_id, repo.id)}v{number}.zip"
-        get_store(db).put(key, path)
+        get_store(uow).put(key, path)
     previous = repo.archive_path
     repo.archive_path = key
     repo.latest_version = number
+    repos.save(uow, repo)
     repos.add_version(
-        db,
+        uow,
         RepositoryVersion(
             local_repository_id=repo.id,
             version_number=number,
@@ -177,15 +174,15 @@ def _store_version(
     return previous if previous != key else None
 
 
-def _drop_previous_archive(db: Session, key: str | None) -> None:
+def _drop_previous_archive(uow: UnitOfWork, key: str | None) -> None:
     """Only the latest archive is kept (FR3.20); removed once the new one is committed."""
     if key:
-        get_store(db).delete_prefix(key)
-        db.commit()
+        get_store(uow).delete_prefix(key)
+        uow.commit()
 
 
 def create(
-    db: Session,
+    uow: UnitOfWork,
     user: User,
     name: str,
     incoming: IncomingFile | None,
@@ -193,60 +190,57 @@ def create(
 ) -> RepositoryDetail:
     """FR3.17, E3.20 to E3.22: validate, store and register as v1."""
     name = check_name(name)
-    if repos.name_taken(db, user.id, name):
+    if repos.name_taken(uow, user.id, name):
         raise _name_taken()
     repo = LocalRepository(user_id=user.id, name=name, latest_version=1)
     try:
-        repos.add(db, repo)
-        _store_version(db, repo, incoming, 1, upload_id)
-        db.commit()
-    except IntegrityError as exc:  # the same name was taken a moment ago
-        db.rollback()
+        repos.add(uow, repo)
+        _store_version(uow, repo, incoming, 1, upload_id)
+        uow.commit()
+    except DuplicateRecord as exc:  # the same name was taken a moment ago
         raise _name_taken() from exc
     except UploadRejected as exc:
-        _discard_parts(db, exc)
+        _discard_parts(uow, exc)
     except BusinessError:
-        db.rollback()
+        uow.rollback()
         raise
-    return detail(db, owned(db, user, repo.id))
+    return detail(uow, owned(uow, user, repo.id))
 
 
-def _cancel_unfinished_fix_work(db: Session, repo: LocalRepository) -> None:
+def _cancel_unfinished_fix_work(uow: UnitOfWork, repo: LocalRepository) -> None:
     """FR3.19: a new version cancels unfinished fix requests and validations for the
     previous version."""
-    from app.business.services.fixes.fixes import cancel_for_new_version
-
-    cancel_for_new_version(db, repo.id)
+    cancel_for_new_version(uow, repo.id)
 
 
 def add_version(
-    db: Session,
+    uow: UnitOfWork,
     user: User,
     repo_id: int,
     incoming: IncomingFile | None,
     upload_id: str | None,
 ) -> RepositoryDetail:
     """FR3.19, E3.23: add the next version and cancel unfinished fix work for the previous."""
-    repo = owned(db, user, repo_id)
-    repos.lock(db, repo)
+    repo = owned(uow, user, repo_id)
+    repo = repos.lock(uow, repo.id)
+    assert repo is not None
     try:
-        previous = _store_version(db, repo, incoming, repo.latest_version + 1, upload_id)
+        previous = _store_version(uow, repo, incoming, repo.latest_version + 1, upload_id)
     except UploadRejected as exc:
-        _discard_parts(db, exc)
-    _cancel_unfinished_fix_work(db, repo)
-    db.commit()
-    _drop_previous_archive(db, previous)
-    db.expire(repo)
-    return detail(db, owned(db, user, repo.id))
+        _discard_parts(uow, exc)
+    _cancel_unfinished_fix_work(uow, repo)
+    uow.commit()
+    _drop_previous_archive(uow, previous)
+    return detail(uow, owned(uow, user, repo.id))
 
 
-def delete(db: Session, user: User, repo_id: int) -> None:
+def delete(uow: UnitOfWork, user: User, repo_id: int) -> None:
     """FR3.21: blocked while linked to a project (E3.26)."""
-    repo = owned(db, user, repo_id)
-    if repos.linked_project_name(db, repo.id):
+    repo = owned(uow, user, repo_id)
+    if repos.linked_project_name(uow, repo.id):
         raise BusinessError(
             ErrorKind.CONFLICT, "linked_to_project", "Delete the linked project first."
         )
-    get_store(db).delete_prefix(local_repo_prefix(user.id, repo.id))
-    repos.delete(db, repo)
-    db.commit()
+    get_store(uow).delete_prefix(local_repo_prefix(user.id, repo.id))
+    repos.delete(uow, repo)
+    uow.commit()

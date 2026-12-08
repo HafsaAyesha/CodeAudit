@@ -10,19 +10,22 @@ import logging
 import time
 from datetime import UTC, datetime
 
-from sqlalchemy.orm import Session
-
+from app.business.entities import Project, Scan, ScanAnalyserCoverage
 from app.business.rules.registry import get_analyser
 from app.business.services.analysis import aggregator, pr_comments
 from app.business.services.analysis.base import AnalysisContext, config_hash
 from app.business.services.analysis.index import build_index
 from app.business.services.analysis.snapshot import Snapshot, SnapshotError, prepare
-from app.persistence.database.models import ArchitectureLayer, LayerDependency, Project, Scan
-from app.persistence.database.models.scan import ScanAnalyserCoverage
+from app.business.transactions import UnitOfWork
 from app.persistence.github import client as github
 from app.persistence.repositories import github_connections
+from app.persistence.repositories import projects as projects_repo
+from app.persistence.repositories import scans as scans_repo
 
 log = logging.getLogger(__name__)
+
+
+TIMED_OUT = "Exceeded the 30-minute limit."
 
 
 class ScanTimeout(Exception):
@@ -33,42 +36,34 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _stage(db: Session, scan: Scan, stage: str) -> None:
+def _stage(uow: UnitOfWork, scan: Scan, stage: str) -> None:
     scan.current_stage = stage
-    db.commit()
+    scans_repo.save(uow, scan)
+    uow.commit()
 
 
-def _fail(db: Session, scan: Scan, reason: str) -> None:
-    db.rollback()
-    scan = db.get(Scan, scan.id)
+def fail(uow: UnitOfWork, scan_id: int, reason: str, warnings: list | None = None) -> None:
+    """End the scan as Failed. Anything not yet committed (such as findings) is discarded."""
+    uow.rollback()
+    scan = scans_repo.get(uow, scan_id)
     if scan is None:
         return
     scan.status = "FAILED"
     scan.failure_reason = reason
     scan.finished_at = _now()
-    for run in scan.analyser_runs:
+    if warnings is not None:
+        scan.warnings = warnings
+    scans_repo.save(uow, scan)
+    for run in scans_repo.runs(uow, scan_id):
         if run.status == "RUNNING":
             run.status = "FAILED"
             run.error_message = reason
-    db.commit()
+            scans_repo.save_run(uow, run)
+    uow.commit()
 
 
-def architecture_of(db: Session, project: Project) -> dict:
-    layers = db.query(ArchitectureLayer).filter_by(project_id=project.id).all()
-    names = {layer.id: layer.name for layer in layers}
-    deps = (
-        db.query(LayerDependency).filter(LayerDependency.from_layer_id.in_(names)).all()
-        if names
-        else []
-    )
-    return {
-        "layers": [{"name": layer.name, "paths": layer.paths} for layer in layers],
-        "allowed": [[names[d.from_layer_id], names[d.to_layer_id]] for d in deps],
-    }
-
-
-def _changed_files(db: Session, project: Project, scan: Scan) -> dict[str, github.ChangedFile]:
-    conn = github_connections.for_user(db, project.user_id)
+def _changed_files(uow: UnitOfWork, project: Project, scan: Scan) -> dict[str, github.ChangedFile]:
+    conn = github_connections.for_user(uow, project.user_id)
     if conn is None or conn.status != "CONNECTED":
         raise SnapshotError("GitHub authorization required.")
     try:
@@ -81,22 +76,24 @@ def _changed_files(db: Session, project: Project, scan: Scan) -> dict[str, githu
     except github.GitHubError as exc:
         if exc.auth_failed:
             conn.status = "INVALID"
-            db.commit()
+            github_connections.save(uow, conn)
+            uow.commit()
         raise SnapshotError(f"GitHub error: {exc}") from exc
     return {f.path: f for f in files if f.status != "removed" and f.path.endswith(".py")}
 
 
-def run_scan(db: Session, scan_id: int, deadline: float | None = None) -> None:
-    scan = db.get(Scan, scan_id)
+def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> None:
+    scan = scans_repo.get(uow, scan_id)
     if scan is None or scan.status != "QUEUED":
         return
-    project = db.get(Project, scan.project_id)
+    project = projects_repo.get(uow, scan.project_id)
     if project is None:
         return
     config = scan.config_snapshot
     scan.status = "RUNNING"
     scan.started_at = _now()
-    db.commit()
+    scans_repo.save(uow, scan)
+    uow.commit()
 
     def check_time() -> None:
         if deadline is not None and time.monotonic() > deadline:
@@ -104,21 +101,22 @@ def run_scan(db: Session, scan_id: int, deadline: float | None = None) -> None:
 
     snapshot: Snapshot | None = None
     try:
-        _stage(db, scan, "PREPARING_SNAPSHOT")
+        _stage(uow, scan, "PREPARING_SNAPSHOT")
         diff = config.get("diff")
         changed: dict[str, github.ChangedFile] | None = None
         try:
             ref = scan.head_revision if diff else None
-            snapshot = prepare(db, project, config["exclusions"], ref=ref)
+            snapshot = prepare(uow, project, config["exclusions"], ref=ref)
             if diff:
-                changed = _changed_files(db, project, scan)
+                changed = _changed_files(uow, project, scan)
         except SnapshotError as exc:
-            _fail(db, scan, str(exc))
+            fail(uow, scan.id, str(exc))
             return
         scan.head_revision = snapshot.revision
+        scans_repo.save(uow, scan)
         check_time()
 
-        _stage(db, scan, "INDEXING")
+        _stage(uow, scan, "INDEXING")
         index = build_index(snapshot.root, snapshot.target_files)
         warnings: list[dict] = [
             {
@@ -129,12 +127,11 @@ def run_scan(db: Session, scan_id: int, deadline: float | None = None) -> None:
             for f in index.parse_failures
         ]
         if not index.by_path:
-            scan.warnings = warnings
-            _fail(db, scan, "No Python file could be parsed.")
+            fail(uow, scan.id, "No Python file could be parsed.", warnings)
             return
         check_time()
 
-        _stage(db, scan, "ANALYSING")
+        _stage(uow, scan, "ANALYSING")
         targets = [p for p in snapshot.target_files if p in index.by_path]
         if changed is not None:
             # FR6.13: only changed Python files are analysed; the index keeps the whole
@@ -156,10 +153,13 @@ def run_scan(db: Session, scan_id: int, deadline: float | None = None) -> None:
         rule_hash = config_hash(config["rule_settings"])
         results = {}
         failed = 0
-        for run in scan.analyser_runs:
+        runs = scans_repo.runs(uow, scan.id)
+        for run in runs:
             analyser = get_analyser(run.analyser)
             run.status = "RUNNING"
-            db.commit()
+            scans_repo.save_run(uow, run)
+            scans_repo.save(uow, scan)
+            uow.commit()
             started = time.monotonic()
             try:
                 if analyser is None:
@@ -181,7 +181,8 @@ def run_scan(db: Session, scan_id: int, deadline: float | None = None) -> None:
                         "Its findings will not be marked Fixed in this scan.",
                     }
                 )
-                db.commit()
+                scans_repo.save_run(uow, run)
+                uow.commit()
                 check_time()
                 continue
             run.status = "DONE"
@@ -191,43 +192,44 @@ def run_scan(db: Session, scan_id: int, deadline: float | None = None) -> None:
                 config["thresholds"] if run.analyser == "SE_STANDARDS" else None
             )
             covered = set(result.covered_files)
-            for path in ctx.target_files:
-                db.add(
-                    ScanAnalyserCoverage(
-                        scan_id=scan.id,
-                        analyser=run.analyser,
-                        file_path=path,
-                        coverage_status="ANALYSED" if path in covered else "SKIPPED",
-                        rule_config_hash=rule_hash,
-                        threshold_config_hash=threshold_hash,
-                    )
+            coverage = [
+                ScanAnalyserCoverage(
+                    scan_id=scan.id,
+                    analyser=run.analyser,
+                    file_path=path,
+                    coverage_status="ANALYSED" if path in covered else "SKIPPED",
+                    rule_config_hash=rule_hash,
+                    threshold_config_hash=threshold_hash,
                 )
-            for failure in index.parse_failures:
-                db.add(
-                    ScanAnalyserCoverage(
-                        scan_id=scan.id,
-                        analyser=run.analyser,
-                        file_path=failure.path,
-                        coverage_status="PARSE_FAILED",
-                    )
+                for path in ctx.target_files
+            ] + [
+                ScanAnalyserCoverage(
+                    scan_id=scan.id,
+                    analyser=run.analyser,
+                    file_path=failure.path,
+                    coverage_status="PARSE_FAILED",
                 )
-            db.commit()
+                for failure in index.parse_failures
+            ]
+            scans_repo.save_run(uow, run)
+            scans_repo.add_coverage(uow, coverage)
+            uow.commit()
             check_time()
 
-        if failed == len(scan.analyser_runs):
-            scan.warnings = warnings
-            _fail(db, scan, "Every selected analyser failed.")
+        if failed == len(runs):
+            fail(uow, scan.id, "Every selected analyser failed.", warnings)
             return
 
-        _stage(db, scan, "AGGREGATING")
+        _stage(uow, scan, "AGGREGATING")
         normalised = aggregator.normalise(results, config["rule_settings"])
-        summary = aggregator.apply(db, scan, normalised, config["rule_settings"])
+        summary = aggregator.apply(uow, scan, normalised, config["rule_settings"])
         summary["parsed_files"] = len(index.by_path)
         summary["unparsable_files"] = len(index.parse_failures)
         scan.summary = summary
-        db.commit()  # findings are saved before anything is posted to GitHub
+        scans_repo.save(uow, scan)
+        uow.commit()  # findings are saved before anything is posted to GitHub
         if diff and diff.get("pr_comments") and changed is not None:
-            posted, failed = pr_comments.post(db, project, scan, changed)
+            posted, failed = pr_comments.post(uow, project, scan, changed)
             scan.summary = {**summary, "pr_comments_posted": posted}
             if failed:
                 warnings.append(
@@ -241,12 +243,13 @@ def run_scan(db: Session, scan_id: int, deadline: float | None = None) -> None:
         scan.status = "COMPLETED_WITH_WARNINGS" if warnings else "COMPLETED"
         scan.current_stage = None
         scan.finished_at = _now()
-        db.commit()
+        scans_repo.save(uow, scan)
+        uow.commit()
     except ScanTimeout:
-        _fail(db, scan, "Exceeded the 30-minute limit.")
+        fail(uow, scan.id, TIMED_OUT)
     except Exception as exc:
         log.exception("Scan %s crashed", scan_id)
-        _fail(db, scan, f"Internal error: {type(exc).__name__}")
+        fail(uow, scan.id, f"Internal error: {type(exc).__name__}")
     finally:
         if snapshot is not None:
             snapshot.cleanup()

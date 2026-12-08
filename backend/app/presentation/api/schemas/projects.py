@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.business.rules.catalogue import ANALYSERS, DOCSTRING_TARGETS, RULES_BY_ID, SEVERITIES
+from app.business.services.projects.projects import ProjectView, SettingsView
 
 Analyser = Literal["STATIC", "ML", "ARCHITECTURE", "SE_STANDARDS"]
 Severity = Literal["CRITICAL", "HIGH", "MEDIUM", "LOW"]
@@ -78,6 +79,33 @@ class ProjectOut(BaseModel):
     last_scan: LastScanOut | None = None
     open_findings: SeverityCounts = SeverityCounts()
     has_active_work: bool = False
+
+    @classmethod
+    def from_view(cls, v: ProjectView) -> "ProjectOut":
+        p, local, scan = v.project, v.local, v.last_scan
+        return cls(
+            id=p.id,
+            name=p.name,
+            source_type=p.source_type,
+            github_repo_full_name=p.github_repo_full_name,
+            branch=p.branch,
+            local_repository_id=p.local_repository_id,
+            local_repository_name=local.name if local else None,
+            local_version=local.latest_version if local else None,
+            local_uploaded_at=v.local_uploaded_at,
+            created_at=p.created_at,
+            updated_at=p.updated_at,
+            has_active_work=v.has_active_work,
+            last_scan=LastScanOut(
+                scan_number=scan.scan_number,
+                status=scan.status,
+                finished_at=scan.finished_at,
+                queued_at=scan.queued_at,
+            )
+            if scan
+            else None,
+            open_findings=SeverityCounts(**v.open_findings),
+        )
 
 
 class LayerIn(BaseModel):
@@ -186,6 +214,30 @@ class SettingsOut(BaseModel):
     exclusions: list[str]
     pr_comments_enabled: bool
     updated_at: datetime
+
+    @classmethod
+    def from_view(cls, v: SettingsView) -> "SettingsOut":
+        config = v.configuration
+        return cls(
+            architecture={
+                "layers": [
+                    {
+                        "id": layer.id,
+                        "name": layer.name,
+                        "description": layer.description,
+                        "paths": layer.paths,
+                    }
+                    for layer in v.layers
+                ],
+                "allowed": v.allowed,
+            },
+            enabled_analysers=config.enabled_analysers,
+            rule_settings=config.rule_settings,
+            thresholds=config.thresholds,
+            exclusions=config.exclusions,
+            pr_comments_enabled=config.pr_comments_enabled,
+            updated_at=config.updated_at,
+        )
 
 
 __all__ = ["SEVERITIES"]

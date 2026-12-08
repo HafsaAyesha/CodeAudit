@@ -19,10 +19,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.business.enums import ACTIVE_SCAN_STATUSES, SCAN_STAGES  # noqa: F401
 from app.persistence.database.models.base import Base
-
-ACTIVE_SCAN_STATUSES = ("QUEUED", "RUNNING")
-SCAN_STAGES = ("PREPARING_SNAPSHOT", "INDEXING", "ANALYSING", "AGGREGATING")
 
 
 class Scan(Base):

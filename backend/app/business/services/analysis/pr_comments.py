@@ -7,12 +7,11 @@ Posting never fails the scan: problems are counted and shown as a warning.
 
 import logging
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
+from app.business.entities import Finding, PrComment, Project, Scan
 from app.business.rules.catalogue import RULES_BY_ID, SEVERITIES
-from app.persistence.database.models import Finding, PrComment, Project, Scan, ScanFinding
+from app.business.transactions import UnitOfWork
 from app.persistence.github import client as github
+from app.persistence.repositories import findings as findings_repo
 from app.persistence.repositories import github_connections
 
 log = logging.getLogger(__name__)
@@ -32,21 +31,11 @@ def _comment(f: Finding, severity: str) -> str:
 
 
 def post(
-    db: Session, project: Project, scan: Scan, changed: dict[str, github.ChangedFile]
+    uow: UnitOfWork, project: Project, scan: Scan, changed: dict[str, github.ChangedFile]
 ) -> tuple[int, int]:
     """Returns (comments posted, comments that could not be posted)."""
-    rows = db.execute(
-        select(Finding, ScanFinding.severity)
-        .join(ScanFinding, ScanFinding.finding_id == Finding.id)
-        .where(ScanFinding.scan_id == scan.id, Finding.status == "OPEN")
-    ).all()
-    already = set(
-        db.scalars(
-            select(PrComment.finding_id).where(
-                PrComment.project_id == project.id, PrComment.pr_number == scan.pr_number
-            )
-        ).all()
-    )
+    rows = [(f, sev) for f, sev, _ in findings_repo.reported_by(uow, scan.id) if f.status == "OPEN"]
+    already = findings_repo.posted_pr_comments(uow, project.id, scan.pr_number or 0)
     rank = {s: i for i, s in enumerate(SEVERITIES)}
     todo = sorted(
         ((f, sev) for f, sev in rows if f.id not in already and f.file_path in changed),
@@ -87,7 +76,7 @@ def post(
         if len(listed) > MAX_LISTED:
             body.append(f"- …and {len(listed) - MAX_LISTED} more. See the scan in CodeAudit.")
 
-    conn = github_connections.for_user(db, project.user_id)
+    conn = github_connections.for_user(uow, project.user_id)
     if conn is None or conn.status != "CONNECTED":
         return 0, len(todo)
     try:
@@ -103,10 +92,11 @@ def post(
         log.exception("Posting PR comments for scan %s failed", scan.id)
         return 0, len(todo)
     for f, _ in todo:
-        db.add(
+        findings_repo.add_pr_comment(
+            uow,
             PrComment(
                 project_id=project.id, pr_number=scan.pr_number, finding_id=f.id, scan_id=scan.id
-            )
+            ),
         )
-    db.commit()
+    uow.commit()
     return len(todo), 0

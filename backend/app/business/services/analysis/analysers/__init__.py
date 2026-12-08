@@ -1,3 +1,1 @@
-"""Analyser implementations. Each module registers itself on import."""
-
-from app.business.services.analysis.analysers import architecture, ml, se_standards, static  # noqa: F401
+"""Analyser implementations; app.business.rules.registry lists them by id."""

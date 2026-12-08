@@ -12,10 +12,10 @@ from app.business.services.fixes import context as fix_context
 from app.business.services.fixes import fixes as fix_service
 from app.business.services.fixes.prompt import UnusableResponse, parse_response
 from app.business.services.profile import provider_keys
+from app.business.transactions import UnitOfWork, new_unit_of_work
 from app.business.workflows.fix_generation import generate
 from app.persistence import llm
 from app.persistence.database.models import FixSuggestion, LLMRequest, ProviderKey
-from app.persistence.database.session import get_sessionmaker
 from app.persistence.llm import anthropic as anthropic_adapter
 from app.persistence.llm import http as llm_http
 from app.persistence.llm.base import (
@@ -28,6 +28,7 @@ from app.persistence.llm.base import (
     LLMResponse,
     ProviderError,
 )
+from app.persistence.repositories import provider_keys as keys_repo
 from app.persistence.security import encryption as crypto
 from tests.conftest import login, register
 from tests.test_scans import (  # noqa: F401  (fixtures)
@@ -87,7 +88,7 @@ def fake(monkeypatch):
 @pytest.fixture
 def fix_inline(monkeypatch):
     def run(jobs):
-        session = get_sessionmaker()()
+        session = new_unit_of_work()
         try:
             generate(session, jobs)
         finally:
@@ -208,11 +209,12 @@ def test_key_is_never_logged(user_client, fake, caplog):
 
 def test_api_key_for_decrypts_and_marks_unreadable_keys_invalid(user_client, fake, db):
     add_key(user_client, "GEMINI", "AIza-test-key-3fQa")
-    row = db.scalar(select(ProviderKey))
-    assert provider_keys.api_key_for(db, row) == "AIza-test-key-3fQa"
-    row.encrypted_key = b"not-a-fernet-token"
-    assert provider_keys.api_key_for(db, row) is None
-    db.commit()
+    uow = UnitOfWork(db)
+    key = keys_repo.get(uow, db.scalar(select(ProviderKey.id)))
+    assert provider_keys.api_key_for(uow, key) == "AIza-test-key-3fQa"
+    key.encrypted_key = b"not-a-fernet-token"
+    assert provider_keys.api_key_for(uow, key) is None
+    uow.commit()
     body = user_client.get("/api/me/llm-providers").json()["providers"][0]
     assert body["status"] == "INVALID" and not body["is_default"]
 

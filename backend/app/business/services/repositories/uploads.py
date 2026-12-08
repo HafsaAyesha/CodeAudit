@@ -7,15 +7,19 @@ at most one unfinished upload: starting another discards the previous one's part
 """
 
 import secrets
-import tempfile
 from pathlib import Path
 
-from sqlalchemy.orm import Session
-
+from app.business.entities import User
 from app.business.exceptions import BusinessError, ErrorKind
+from app.business.transactions import UnitOfWork
 from app.core.config import get_settings
-from app.persistence.database.models import User
-from app.persistence.storage.file_store import get_store, upload_prefix, user_uploads_prefix
+from app.persistence.storage.file_store import (
+    get_store,
+    join_parts,
+    put_bytes,
+    upload_prefix,
+    user_uploads_prefix,
+)
 
 PART_BYTES = 4 * 1024 * 1024
 MAX_PARTS = 100_000
@@ -29,18 +33,18 @@ def check_upload_id(upload_id: str) -> str:
     return upload_id
 
 
-def start_upload(db: Session, user: User, filename: str, size_bytes: int) -> str:
+def start_upload(uow: UnitOfWork, user: User, filename: str, size_bytes: int) -> str:
     """E3.19 checks up front; returns the new upload id."""
     if not filename.lower().endswith(".zip"):
         raise BusinessError(ErrorKind.INVALID, "archive_rejected", "Only .zip files are accepted.")
     if size_bytes > get_settings().upload_max_bytes:
         raise BusinessError(ErrorKind.INVALID, "archive_rejected", TOO_LARGE)
-    get_store(db).delete_prefix(user_uploads_prefix(user.id))
-    db.commit()
+    get_store(uow).delete_prefix(user_uploads_prefix(user.id))
+    uow.commit()
     return secrets.token_urlsafe(16)
 
 
-def put_part(db: Session, user: User, upload_id: str, number: int, data: bytes) -> None:
+def put_part(uow: UnitOfWork, user: User, upload_id: str, number: int, data: bytes) -> None:
     check_upload_id(upload_id)
     if not 0 <= number < MAX_PARTS:
         raise BusinessError(ErrorKind.INVALID, "validation_error", "Too many parts.")
@@ -48,7 +52,7 @@ def put_part(db: Session, user: User, upload_id: str, number: int, data: bytes) 
         raise BusinessError(
             ErrorKind.INVALID, "validation_error", "Each part must be at most 4 MB."
         )
-    store = get_store(db)
+    store = get_store(uow)
     key = f"{upload_prefix(user.id, upload_id)}part-{number:05d}"
     # Stop storing as soon as the parts together pass the limit (a re-sent part replaces
     # the earlier copy, so its old size is not counted twice). The limit covers all of the
@@ -57,19 +61,16 @@ def put_part(db: Session, user: User, upload_id: str, number: int, data: bytes) 
     existing = store.total_size(key)
     if store.total_size(pending) - existing + len(data) > get_settings().upload_max_bytes:
         store.delete_prefix(pending)
-        db.commit()
+        uow.commit()
         raise BusinessError(ErrorKind.INVALID, "archive_rejected", TOO_LARGE)
-    with tempfile.TemporaryDirectory(prefix="codeaudit-part-") as tmp:
-        path = Path(tmp) / "part"
-        path.write_bytes(data)
-        store.put(key, path)
-    db.commit()
+    put_bytes(store, key, data)
+    uow.commit()
 
 
-def assemble(db: Session, user_id: int, upload_id: str, dest: Path, max_bytes: int) -> Path:
+def assemble(uow: UnitOfWork, user_id: int, upload_id: str, dest: Path, max_bytes: int) -> Path:
     """Join an upload's parts into ``dest``; raises ValueError past the size limit and
     LookupError when the upload has no parts."""
-    store = get_store(db)
+    store = get_store(uow)
     prefix = upload_prefix(user_id, check_upload_id(upload_id))
     keys = store.keys(prefix)
     if not keys:
@@ -77,14 +78,4 @@ def assemble(db: Session, user_id: int, upload_id: str, dest: Path, max_bytes: i
     numbers = [int(k.rsplit("-", 1)[1]) for k in keys]
     if numbers != list(range(len(numbers))):
         raise LookupError(upload_id)  # a part is missing
-    size = 0
-    with open(dest, "wb") as out, tempfile.TemporaryDirectory(prefix="codeaudit-part-") as tmp:
-        part = Path(tmp) / "part"
-        for key in keys:
-            store.get_to(key, part)
-            data = part.read_bytes()
-            size += len(data)
-            if size > max_bytes:
-                raise ValueError("too large")
-            out.write(data)
-    return dest
+    return join_parts(store, keys, dest, max_bytes)

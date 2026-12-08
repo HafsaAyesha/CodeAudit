@@ -10,17 +10,13 @@ import hashlib
 import re
 from collections import defaultdict
 
-import pycodestyle
-from radon.complexity import cc_visit
-from vulture import Vulture
-
-from app.business.rules.registry import register
 from app.business.services.analysis.base import (
     Analyser,
     AnalyserResult,
     AnalysisContext,
     RawFinding,
 )
+from app.persistence.static_tools import libraries
 
 NESTING_NODES = (
     ast.If,
@@ -126,9 +122,9 @@ class SEStandardsAnalyser(Analyser):
                         )
 
             # CA-SE-005: cyclomatic complexity (Radon).
-            for block in _complexity_blocks(ctx.index.sources[path]):
+            for block in libraries.complexity_blocks(ctx.index.sources[path]):
                 if block.complexity > t["max_complexity"]:
-                    name = getattr(block, "fullname", block.name)
+                    name = block.name
                     add(
                         "CA-SE-005",
                         path,
@@ -210,7 +206,9 @@ class SEStandardsAnalyser(Analyser):
 
             # CA-SE-011: PEP 8 layout, one finding per file and error code.
             if ctx.rule_enabled("CA-SE-011"):
-                for code, hits in _style(path, ctx.index.sources[path]).items():
+                for code, hits in libraries.style_issues(
+                    path, ctx.index.sources[path], MAX_LINE_LENGTH
+                ).items():
                     first_line, text = hits[0]
                     more = f" ({len(hits)} places)" if len(hits) > 1 else ""
                     add(
@@ -257,46 +255,6 @@ def _max_depth(body: list[ast.stmt], depth: int) -> tuple[int, ast.AST | None]:
             if d > best:
                 best, where = d, w
     return best, where
-
-
-def _complexity_blocks(source: str):
-    try:
-        blocks = cc_visit(source)
-    except (SyntaxError, ValueError, RecursionError):
-        return []
-    out = []
-    for block in blocks:
-        out.append(block)
-        out.extend(getattr(block, "methods", []))  # radon nests methods inside classes
-    return [b for b in out if getattr(b, "letter", "") in ("F", "M")]
-
-
-class _Collect(pycodestyle.BaseReport):
-    def __init__(self, options):
-        super().__init__(options)
-        self.hits: dict[str, list[tuple[int, str]]] = defaultdict(list)
-
-    def error(self, line_number, offset, text, check):
-        code = text[:4]
-        if self._ignore_code(code):
-            return None
-        self.hits[code].append((line_number, text[5:].strip()))
-        return code
-
-
-_STYLE = pycodestyle.StyleGuide(
-    quiet=True, max_line_length=MAX_LINE_LENGTH, config_file=False, parse_argv=False
-)
-
-
-def _style(path: str, source: str) -> dict[str, list[tuple[int, str]]]:
-    report = _Collect(_STYLE.options)
-    lines = source.splitlines(keepends=True)
-    try:
-        pycodestyle.Checker(path, lines=lines, options=_STYLE.options, report=report).check_all()
-    except (SyntaxError, ValueError, IndexError):
-        return {}
-    return dict(report.hits)
 
 
 def _meaningful_lines(source: str, tree: ast.Module) -> list[tuple[int, str]]:
@@ -370,12 +328,10 @@ def _duplicates(ctx: AnalysisContext, k: int):
 
 
 def _unused(ctx: AnalysisContext):
-    v = Vulture()
-    for path in ctx.index.parsed_paths:
-        v.scan(ctx.index.sources[path], filename=path)
+    sources = {path: ctx.index.sources[path] for path in ctx.index.parsed_paths}
     targets = set(ctx.target_files)
-    for item in v.get_unused_code(min_confidence=60):
-        path = str(item.filename)
+    for item in libraries.unused_code(sources, min_confidence=60):
+        path = item.filename
         rule = VULTURE_TYPES.get(item.typ)
         if not rule or path not in targets:
             continue
@@ -391,6 +347,3 @@ def _unused(ctx: AnalysisContext):
             f"{item.message} ({item.confidence}% confidence).",
             f"{item.typ}|{item.name}",
         )
-
-
-register(SEStandardsAnalyser())

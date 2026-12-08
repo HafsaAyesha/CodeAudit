@@ -16,10 +16,10 @@ from app.business.services.analysis.base import (
 from app.business.services.analysis.exclusions import is_excluded
 from app.business.services.analysis.index import build_index, module_name_for
 from app.business.services.scans import scans as scan_service
+from app.business.transactions import new_unit_of_work
 from app.business.workflows.scan import run_scan
 from app.persistence.database.models import Finding, Scan
 from app.persistence.database.models.scan import ScanAnalyserCoverage
-from app.persistence.database.session import get_sessionmaker
 from tests.conftest import login, register
 from tests.test_local_repositories import zip_bytes
 
@@ -82,7 +82,6 @@ class Broken(Analyser):
 @pytest.fixture
 def analysers(monkeypatch):
     saved = dict(registry._ANALYSERS)
-    monkeypatch.setattr(registry, "_loaded", True)
     registry._ANALYSERS.clear()
     for a in (FakeStatic(), FakeSE(), Broken()):
         registry.register(a)
@@ -96,7 +95,7 @@ def inline(monkeypatch, analysers):
     """Run queued scans straight away in a separate session, like the worker would."""
 
     def run(scan_id: int) -> None:
-        session = get_sessionmaker()()
+        session = new_unit_of_work()
         try:
             run_scan(session, scan_id)
         finally:
@@ -388,7 +387,7 @@ def test_timeout_fails_without_changing_findings(user_client, inline, db, monkey
     monkeypatch.setattr(scan_service, "_enqueue", lambda scan_id: None)
     response = user_client.post(f"/api/projects/{project_id}/scans", json={"analysers": ["STATIC"]})
     assert response.status_code == 201
-    session = get_sessionmaker()()
+    session = new_unit_of_work()
     try:
         run_scan(session, response.json()["id"], deadline=0)
     finally:
@@ -498,7 +497,7 @@ def test_scans_are_private(user_client, client, inline):
 @pytest.fixture
 def inline_real(monkeypatch):
     def run(scan_id: int) -> None:
-        session = get_sessionmaker()()
+        session = new_unit_of_work()
         try:
             run_scan(session, scan_id)
         finally:

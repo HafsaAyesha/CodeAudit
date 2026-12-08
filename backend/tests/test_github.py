@@ -8,7 +8,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import select
 
 from app.core.config import get_settings
-from app.persistence.database.models import GitHubConnection, Project
+from app.persistence.database.models import GitHubConnection
 from app.persistence.github import client as github
 from tests.test_scans import analysers  # noqa: F401  (fixture)
 
@@ -381,13 +381,16 @@ def test_uninstalled_app_blocks_scans(user_client, gh, analysers, db):
 
 def test_worker_checks_access_again(user_client, gh, analysers, db):
     from app.business.services.analysis.snapshot import SnapshotError, prepare
+    from app.business.transactions import UnitOfWork
+    from app.persistence.repositories import projects as projects_repo
 
     connect(user_client)
     project_id = _github_project(user_client).json()["id"]
     gh.repos = []
-    project = db.get(Project, project_id)
+    uow = UnitOfWork(db)
+    project = projects_repo.get(uow, project_id)
     with pytest.raises(SnapshotError, match="isn't accessible"):
-        prepare(db, project, [])
+        prepare(uow, project, [])
 
 
 def test_no_token_or_secret_reaches_the_browser_or_logs(user_client, gh, caplog):

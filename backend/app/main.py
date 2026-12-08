@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
+from app.persistence.database.unit_of_work import open_unit_of_work
 from app.presentation import exception_handlers
 from app.presentation.api.routers import (
     ai,
@@ -21,6 +22,7 @@ from app.presentation.api.routers import (
     scans,
     uploads,
 )
+from app.presentation.dependencies import database as request_database
 
 
 @asynccontextmanager
@@ -50,6 +52,7 @@ def create_app() -> FastAPI:
             allow_headers=["*"],
         )
     exception_handlers.register(app)
+    request_database.configure(open_unit_of_work)
     for router in (
         health.router,
         auth.router,

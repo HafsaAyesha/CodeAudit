@@ -9,9 +9,9 @@ import ast
 import re
 from dataclasses import dataclass, field
 
+from app.business.entities import Finding
 from app.business.rules.catalogue import RULES_BY_ID
 from app.business.services.analysis.index import RepositoryIndex
-from app.persistence.database.models import Finding
 
 MAX_REGION_LINES = 120
 WINDOW = 12  # lines either side of a finding outside any function

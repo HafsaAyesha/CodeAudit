@@ -11,12 +11,12 @@ import hashlib
 from collections import Counter
 from dataclasses import dataclass
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
+from app.business.entities import Finding, Scan, ScanAnalyserCoverage, ScanFinding
 from app.business.rules.catalogue import RULES_BY_ID, SEVERITIES, effective_rule
 from app.business.services.analysis.base import RawFinding
-from app.persistence.database.models import Finding, Scan, ScanAnalyserCoverage, ScanFinding
+from app.business.transactions import UnitOfWork
+from app.persistence.repositories import findings as findings_repo
+from app.persistence.repositories import scans as scans_repo
 
 
 @dataclass
@@ -80,29 +80,22 @@ def normalise(results: dict[str, list[RawFinding]], rule_settings: dict) -> list
     return list(merged.values())
 
 
-def _coverage_index(db: Session, scan_id: int) -> dict[tuple[str, str], ScanAnalyserCoverage]:
-    rows = db.scalars(
-        select(ScanAnalyserCoverage).where(ScanAnalyserCoverage.scan_id == scan_id)
-    ).all()
-    return {(r.analyser, r.file_path): r for r in rows}
+def _coverage_index(uow: UnitOfWork, scan_id: int) -> dict[tuple[str, str], ScanAnalyserCoverage]:
+    return {(r.analyser, r.file_path): r for r in scans_repo.coverage(uow, scan_id)}
 
 
-def apply(db: Session, scan: Scan, findings: list[Normalised], rule_settings: dict) -> dict:
+def apply(uow: UnitOfWork, scan: Scan, findings: list[Normalised], rule_settings: dict) -> dict:
     """Persist this scan's findings and update statuses. Returns the scan summary (FR17.6)."""
     existing = {
         f.fingerprint: f
-        for f in db.scalars(
-            select(Finding).where(
-                Finding.project_id == scan.project_id,
-                Finding.source_context == scan.source_context,
-            )
-        ).all()
+        for f in findings_repo.for_context(uow, scan.project_id, scan.source_context)
     }
     reported: set[str] = set()
     new_count = reopened = 0
     for n in findings:
         reported.add(n.fingerprint)
         row = existing.get(n.fingerprint)
+        is_new = row is None
         if row is None:
             row = Finding(
                 project_id=scan.project_id,
@@ -110,9 +103,7 @@ def apply(db: Session, scan: Scan, findings: list[Normalised], rule_settings: di
                 fingerprint=n.fingerprint,
                 status="OPEN",
                 first_scan_id=scan.id,
-                last_scan_id=scan.id,
             )
-            db.add(row)
             new_count += 1
         elif row.status == "FIXED":  # FR17.5
             row.status = "OPEN"
@@ -129,15 +120,19 @@ def apply(db: Session, scan: Scan, findings: list[Normalised], rule_settings: di
         row.confidence = n.confidence
         row.analysers = n.analysers
         row.last_scan_id = scan.id
-        db.flush()
-        db.add(
+        if is_new:
+            findings_repo.add(uow, row)
+        else:
+            findings_repo.save(uow, row)
+        findings_repo.add_scan_finding(
+            uow,
             ScanFinding(
                 scan_id=scan.id, finding_id=row.id, severity=n.severity, evidence=n.evidence
-            )
+            ),
         )
 
     # FR17.4: mark Open findings Fixed only where this scan had the required coverage.
-    current = _coverage_index(db, scan.id)
+    current = _coverage_index(uow, scan.id)
     previous_cache: dict[int, dict] = {}
     fixed = 0
     for fp, row in existing.items():
@@ -145,7 +140,7 @@ def apply(db: Session, scan: Scan, findings: list[Normalised], rule_settings: di
             continue
         if not effective_rule(row.rule_id, rule_settings)[0]:
             continue  # a disabled rule never fixes a finding
-        prev = previous_cache.setdefault(row.last_scan_id, _coverage_index(db, row.last_scan_id))
+        prev = previous_cache.setdefault(row.last_scan_id, _coverage_index(uow, row.last_scan_id))
         covered = False
         for analyser in row.analysers:
             cov = current.get((analyser, row.file_path))
@@ -159,9 +154,8 @@ def apply(db: Session, scan: Scan, findings: list[Normalised], rule_settings: di
         if covered:
             row.status = "FIXED"
             row.fixed_in_scan_id = scan.id
+            findings_repo.save(uow, row)
             fixed += 1
-    db.flush()
-
     open_rows = [
         n
         for n in findings

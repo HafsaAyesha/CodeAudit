@@ -7,7 +7,6 @@ module reports itself unavailable with the reason and the Start Scan dialog show
 """
 
 from app.business.rules.catalogue import DEFAULT_ML_THRESHOLD
-from app.business.rules.registry import register
 from app.business.services.analysis.base import (
     Analyser,
     AnalyserResult,
@@ -124,6 +123,3 @@ class MLAnalyser(Analyser):
                 )
             )
         return AnalyserResult(findings=findings, covered_files=covered)
-
-
-register(MLAnalyser())

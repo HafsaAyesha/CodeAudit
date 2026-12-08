@@ -11,19 +11,16 @@ import re
 from collections import Counter, defaultdict
 from datetime import UTC, datetime
 
-from sqlalchemy.orm import Session
-
+from app.business.entities import Project, Scan
 from app.business.exceptions import BusinessError, ErrorKind
 from app.business.rules.catalogue import ANALYSER_NAMES, RULES_BY_ID, SEVERITIES
 from app.business.services.findings import findings as finding_service
-from app.persistence.database.models import Project, Scan
+from app.business.services.findings.findings import architecture_ran
+from app.business.transactions import UnitOfWork
+from app.persistence.repositories import scans as scans_repo
 
 CONTENTS = ("findings", "quality", "architecture", "summary")
 FORMATS = ("csv", "json")
-
-
-def architecture_ran(scan: Scan) -> bool:
-    return any(r.analyser == "ARCHITECTURE" and r.status == "DONE" for r in scan.analyser_runs)
 
 
 def _meta(project: Project, scan: Scan) -> dict:
@@ -85,7 +82,7 @@ FINDING_COLUMNS = [
 
 
 def build(
-    db: Session,
+    uow: UnitOfWork,
     project: Project,
     scan: Scan,
     content: str,
@@ -97,24 +94,25 @@ def build(
         raise BusinessError(
             ErrorKind.INVALID, "validation_error", "Choose what to export and CSV or JSON."
         )
-    if content == "architecture" and not architecture_ran(scan):
+    runs = scans_repo.runs(uow, scan.id)
+    if content == "architecture" and not architecture_ran(runs):
         raise BusinessError(
             ErrorKind.CONFLICT,
             "architecture_not_run",
             "The architecture check did not run in this scan.",
         )
     meta = _meta(project, scan)
-    all_rows = finding_service.scan_rows(db, scan)
+    all_rows = finding_service.scan_rows(uow, scan)
 
     if content == "findings":
-        items = finding_service.rows_out(db, finding_service.apply_filters(all_rows, filters))
+        items = finding_service.rows_out(uow, finding_service.apply_filters(all_rows, filters))
         if fmt == "json":
             payload = {**meta, "filters": _filters_out(filters), "findings": items}
         else:
             body = _csv(meta, _finding_rows(items), FINDING_COLUMNS)
 
     elif content == "quality":
-        items = finding_service.rows_out(db, all_rows)
+        items = finding_service.rows_out(uow, all_rows)
         by_rule: dict[str, Counter] = defaultdict(Counter)
         by_file: dict[str, Counter] = defaultdict(Counter)
         for i in items:
@@ -152,7 +150,7 @@ def build(
 
     elif content == "architecture":
         arch_rows = [r for r in all_rows if r.finding.rule_id.startswith("CA-ARCH-")]
-        items = finding_service.rows_out(db, arch_rows)
+        items = finding_service.rows_out(uow, arch_rows)
         for item, row in zip(items, arch_rows, strict=True):
             ev = row.evidence or {}
             item["from_layer"] = ev.get("from_layer")
@@ -199,7 +197,7 @@ def build(
                     "status": r.status,
                     "duration_ms": r.duration_ms,
                 }
-                for r in scan.analyser_runs
+                for r in runs
             ],
             "open_by_severity": summary.get("by_severity", {}),
             "open_by_analyser": summary.get("by_analyser", {}),

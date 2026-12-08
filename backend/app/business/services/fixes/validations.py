@@ -2,22 +2,18 @@
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
+from app.business.entities import Project, Validation
 from app.business.exceptions import BusinessError, ErrorKind
 from app.business.rules.catalogue import RULES_BY_ID
 from app.business.services.fixes.apply import OVERLAP_MESSAGE, overlaps
-from app.business.services.fixes.fixes import _fixable_scan
+from app.business.services.fixes.fixes import fixable_scan
+from app.business.transactions import UnitOfWork
 from app.core.config import get_settings
-from app.persistence.database.models import (
-    Finding,
-    FixSuggestion,
-    Project,
-    Validation,
-    ValidationFix,
-)
-from app.persistence.database.models.ai import ACTIVE_VALIDATION_STATUSES
+from app.persistence.redis import jobs as job_queue
+from app.persistence.repositories import findings as findings_repo
+from app.persistence.repositories import fixes as fixes_repo
+from app.persistence.repositories import projects as projects_repo
+from app.persistence.repositories import validations as validations_repo
 
 # Tests replace this to run the job inline instead of through Redis.
 _enqueue = None
@@ -27,56 +23,39 @@ def enqueue(validation_id: int) -> None:
     if _enqueue is not None:
         _enqueue(validation_id)
         return
-    from app.workers.tasks.jobs import validate_fixes_task
-
-    validate_fixes_task.delay(validation_id)
+    job_queue.dispatch(job_queue.VALIDATE_FIXES, validation_id)
 
 
-def active_validation(db: Session, project_id: int) -> Validation | None:
+def active_validation(uow: UnitOfWork, project_id: int) -> Validation | None:
     limit = get_settings().scan_time_limit_seconds + 10 * 60
     cutoff = datetime.now(UTC) - timedelta(seconds=limit)
-    stale = db.scalars(
-        select(Validation).where(
-            Validation.project_id == project_id,
-            Validation.status.in_(ACTIVE_VALIDATION_STATUSES),
-            Validation.queued_at < cutoff,
-        )
-    ).all()
+    stale = validations_repo.stale_active(uow, project_id, cutoff)
     for v in stale:
         v.status = "FAILED"
         v.failure_reason = "The validation stopped responding and was cancelled."
         v.finished_at = datetime.now(UTC)
+        validations_repo.save(uow, v)
     if stale:
-        db.commit()
-    return db.scalar(
-        select(Validation)
-        .where(
-            Validation.project_id == project_id,
-            Validation.status.in_(ACTIVE_VALIDATION_STATUSES),
-        )
-        .order_by(Validation.id.desc())
-    )
+        uow.commit()
+    return validations_repo.active(uow, project_id)
 
 
-def start(db: Session, project: Project, fix_ids: list[int]) -> Validation:
+def start(uow: UnitOfWork, project: Project, fix_ids: list[int]) -> Validation:
     ids = list(dict.fromkeys(fix_ids))
     if not ids:
         raise BusinessError(
             ErrorKind.INVALID, "validation_error", "Select at least one fix to validate."
         )
-    db.execute(select(Project.id).where(Project.id == project.id).with_for_update())
-    if active_validation(db, project.id):
+    projects_repo.lock(uow, project.id)
+    if active_validation(uow, project.id):
         raise BusinessError(
             ErrorKind.CONFLICT, "validation_running", "A validation is already running."
         )
-    scan = _fixable_scan(db, project)
-    fixes = db.scalars(
-        select(FixSuggestion).where(
-            FixSuggestion.id.in_(ids), FixSuggestion.project_id == project.id
-        )
-    ).all()
-    if len(fixes) != len(ids):
+    scan = fixable_scan(uow, project)
+    found = {s.id: s for s in fixes_repo.by_ids(uow, project.id, ids)}
+    if len(found) != len(ids):
         raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Fix suggestion not found.")
+    fixes = [found[i] for i in ids]
     for s in fixes:
         if s.status != "READY" or not s.edit:
             raise BusinessError(
@@ -96,34 +75,33 @@ def start(db: Session, project: Project, fix_ids: list[int]) -> Validation:
         for b in fixes[i + 1 :]:
             if overlaps(a.edit, b.edit):
                 raise BusinessError(ErrorKind.INVALID, "fixes_overlap", OVERLAP_MESSAGE)
-    v = Validation(project_id=project.id, scan_id=scan.id, status="QUEUED")
-    v.fixes = [ValidationFix(fix_suggestion_id=s.id, new_findings=[]) for s in fixes]
+    v = validations_repo.add(
+        uow, Validation(project_id=project.id, scan_id=scan.id, status="QUEUED"), ids
+    )
     for s in fixes:
         s.approved = False
-    db.add(v)
-    db.commit()
+        fixes_repo.save(uow, s)
+    uow.commit()
     enqueue(v.id)
-    return v
+    return validations_repo.get(uow, v.id) or v
 
 
-def latest(db: Session, project: Project) -> Validation | None:
-    return db.scalar(
-        select(Validation).where(Validation.project_id == project.id).order_by(Validation.id.desc())
-    )
+def latest(uow: UnitOfWork, project: Project) -> Validation | None:
+    return validations_repo.latest(uow, project.id)
 
 
-def owned_validation(db: Session, project: Project, validation_id: int) -> Validation:
-    v = db.get(Validation, validation_id)
+def owned_validation(uow: UnitOfWork, project: Project, validation_id: int) -> Validation:
+    v = validations_repo.get(uow, validation_id)
     if v is None or v.project_id != project.id:
         raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Validation not found.")
     return v
 
 
-def validation_out(db: Session, v: Validation) -> dict:
+def validation_out(uow: UnitOfWork, v: Validation) -> dict:
     rows = []
-    for vf in v.fixes:
-        s = db.get(FixSuggestion, vf.fix_suggestion_id)
-        f = db.get(Finding, s.finding_id) if s else None
+    for vf in validations_repo.fixes(uow, v.id):
+        s = fixes_repo.get(uow, vf.fix_suggestion_id)
+        f = findings_repo.get(uow, s.finding_id) if s else None
         rows.append(
             {
                 "fix_id": vf.fix_suggestion_id,
@@ -153,13 +131,13 @@ def validation_out(db: Session, v: Validation) -> dict:
     }
 
 
-def approve(db: Session, project: Project, v: Validation, fix_ids: list[int]) -> Validation:
+def approve(uow: UnitOfWork, project: Project, v: Validation, fix_ids: list[int]) -> Validation:
     """FR9.13: only fixes this validation passed can be approved."""
     if v.status != "COMPLETED":
         raise BusinessError(
             ErrorKind.CONFLICT, "invalid_status", "This validation has not completed."
         )
-    newest = latest(db, project)
+    newest = latest(uow, project)
     if newest is None or newest.id != v.id:
         raise BusinessError(ErrorKind.CONFLICT, "invalid_status", "A newer validation exists.")
     ids = set(fix_ids)
@@ -167,10 +145,10 @@ def approve(db: Session, project: Project, v: Validation, fix_ids: list[int]) ->
         raise BusinessError(
             ErrorKind.INVALID, "validation_error", "Select at least one passed fix."
         )
-    by_id = {vf.fix_suggestion_id: vf for vf in v.fixes}
+    by_id = {vf.fix_suggestion_id: vf for vf in validations_repo.fixes(uow, v.id)}
     for fid in ids:
         vf = by_id.get(fid)
-        s = db.get(FixSuggestion, fid)
+        s = fixes_repo.get(uow, fid)
         if vf is None or vf.verdict != "PASSED" or s is None or s.status != "READY":
             raise BusinessError(
                 ErrorKind.INVALID, "validation_error", "Only passed fixes can be approved."
@@ -180,20 +158,9 @@ def approve(db: Session, project: Project, v: Validation, fix_ids: list[int]) ->
                 ErrorKind.CONFLICT, "invalid_status", "This fix has already been delivered."
             )
     for fid in by_id:
-        s = db.get(FixSuggestion, fid)
+        s = fixes_repo.get(uow, fid)
         if s is not None and s.delivery_id is None:
             s.approved = fid in ids
-    db.commit()
+            fixes_repo.save(uow, s)
+    uow.commit()
     return v
-
-
-def cancel_for_project(db: Session, project_id: int, reason: str) -> None:
-    for v in db.scalars(
-        select(Validation).where(
-            Validation.project_id == project_id,
-            Validation.status.in_(ACTIVE_VALIDATION_STATUSES),
-        )
-    ).all():
-        v.status = "FAILED"
-        v.failure_reason = reason
-        v.finished_at = datetime.now(UTC)

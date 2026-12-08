@@ -4,9 +4,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
 
 from app.business.services.profile.accounts import hold_account_work_lock
+from app.business.transactions import new_unit_of_work
 from app.main import create_app
 from app.persistence.database.models import FixSuggestion, Project, User, UserSession, Validation
-from app.persistence.database.session import get_sessionmaker
+from app.persistence.repositories import projects as projects_repo
 from tests.conftest import PASSWORD, login, register
 from tests.test_ai_fixes import add_key, fake, fix_queued  # noqa: F401  (fixtures)
 from tests.test_scans import (  # noqa: F401  (fixtures)
@@ -256,7 +257,7 @@ def test_running_validation_blocks_deletion(user_client, inline, db):
 
 def test_pull_request_creation_blocks_deletion(user_client):
     user_id = user_client.get("/api/me").json()["id"]
-    session = get_sessionmaker()()
+    session = new_unit_of_work()
     try:
         hold_account_work_lock(session, user_id)  # as create_pull_request does
         assert _running(user_client) is True
@@ -293,16 +294,15 @@ def test_account_endpoints_need_a_session(client):
 def test_pull_request_after_a_finished_deletion_stops(user_client, analysers):
     """A PR request that waited on the lock while the account was deleted does nothing."""
     import pytest
-    from sqlalchemy.orm.attributes import set_committed_value
 
     from app.business.exceptions import BusinessError, ErrorKind
     from app.business.services.fixes import deliveries
 
     project_id, _ = upload_project(user_client, {"app/a.py": TWO})
-    session = get_sessionmaker()()
+    session = new_unit_of_work()
     try:
-        project = session.get(Project, project_id)
-        set_committed_value(project, "source_type", "GITHUB")  # only GitHub projects get PRs
+        project = projects_repo.get(session, project_id)
+        project.source_type = "GITHUB"  # only GitHub projects get PRs (not saved)
         assert _delete(user_client).status_code == 204
         with pytest.raises(BusinessError) as caught:
             deliveries.create_pull_request(session, project, "fix-branch", "Fixes")

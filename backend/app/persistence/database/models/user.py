@@ -17,10 +17,10 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.business.enums import THEMES  # noqa: F401
 from app.persistence.database.models.base import Base, TimestampMixin
 
 # SDS 3.5.1 lists LIGHT and DARK; the approved mockup MK3.1 also offers System.
-THEMES = ("LIGHT", "DARK", "SYSTEM")
 
 
 class User(TimestampMixin, Base):

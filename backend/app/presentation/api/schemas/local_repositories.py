@@ -44,7 +44,7 @@ class LocalRepositoryOut(BaseModel):
             VersionOut.model_validate(v).model_copy(
                 update={"scan_numbers": detail.scan_numbers.get(v.version_number, [])}
             )
-            for v in repo.versions
+            for v in detail.versions
         ]
         return cls(
             id=repo.id,

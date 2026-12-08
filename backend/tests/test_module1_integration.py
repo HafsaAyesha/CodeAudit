@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
 from app.business.services.profile import provider_keys
+from app.business.transactions import UnitOfWork
 from app.main import create_app
 from app.persistence.database.models import (
     GitHubConnection,
@@ -149,13 +150,13 @@ def test_workflow_e_llm_credentials(user_client, fake, db):
 
     # Module 4 reads the current key through the credential service only.
     user_id = db.scalar(select(User.id))
-    key = provider_keys.usable_key(db, user_id, "GEMINI")
-    assert provider_keys.api_key_for(db, key) == second
+    key = provider_keys.usable_key(UnitOfWork(db), user_id, "GEMINI")
+    assert provider_keys.api_key_for(UnitOfWork(db), key) == second
     assert second.encode() not in key.encrypted_key
 
     assert user_client.delete("/api/me/llm-providers/GEMINI").status_code == 200
     assert count(db, ProviderKey) == 0
-    assert provider_keys.default_provider(db, user_id) is None
+    assert provider_keys.default_provider(UnitOfWork(db), user_id) is None
 
 
 def test_workflow_f_account_deletion_cleans_up(user_client, gh, fake, db):
@@ -169,7 +170,8 @@ def test_workflow_f_account_deletion_cleans_up(user_client, gh, fake, db):
     started = user_client.post("/api/uploads", json={"filename": "r.zip", "size_bytes": 10})
     user_client.put(f"/api/uploads/{started.json()['upload_id']}/parts/0", content=b"part")
     user_id = db.scalar(select(User.id))
-    assert get_store(db).keys(f"local/{user_id}/") and get_store(db).keys(f"uploads/{user_id}/")
+    store = get_store(UnitOfWork(db))
+    assert store.keys(f"local/{user_id}/") and store.keys(f"uploads/{user_id}/")
 
     assert user_client.post("/api/me/delete", json={"password": "Wrong1234"}).status_code == 400
     assert count(db, User) == 1
@@ -186,8 +188,8 @@ def test_workflow_f_account_deletion_cleans_up(user_client, gh, fake, db):
         PasswordResetToken,
     ):
         assert count(db, model) == 0, model.__name__
-    assert get_store(db).keys(f"local/{user_id}/") == []
-    assert get_store(db).keys(f"uploads/{user_id}/") == []
+    assert get_store(UnitOfWork(db)).keys(f"local/{user_id}/") == []
+    assert get_store(UnitOfWork(db)).keys(f"uploads/{user_id}/") == []
     assert user_client.get("/api/me").status_code == 401
     assert login(user_client).status_code == 401
     assert register(user_client).status_code == 201  # the email is free again
@@ -270,7 +272,7 @@ def test_parts_under_many_upload_ids_count_against_one_limit(user_client, monkey
     over = user_client.put("/api/uploads/second-id/parts/0", content=b"x" * 200)
     assert over.status_code == 422 and over.json()["detail"]["code"] == "archive_rejected"
     user_id = db.scalar(select(User.id))
-    assert get_store(db).keys(f"uploads/{user_id}/") == []
+    assert get_store(UnitOfWork(db)).keys(f"uploads/{user_id}/") == []
     # Re-sending the same part still replaces it rather than counting twice.
     assert user_client.put("/api/uploads/third-id/parts/0", content=b"x" * 200).status_code == 204
     assert user_client.put("/api/uploads/third-id/parts/0", content=b"x" * 250).status_code == 204
@@ -307,7 +309,7 @@ def test_reset_link_is_not_logged_in_production(client, monkeypatch, caplog):
 
 
 def test_storage_failure_during_upload_leaves_nothing_behind(user_client, monkeypatch, db):
-    store_cls = type(get_store(db))
+    store_cls = type(get_store(UnitOfWork(db)))
 
     def fail(self, key, path):
         raise OSError("disk full")

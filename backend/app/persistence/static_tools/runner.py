@@ -30,10 +30,14 @@ def _env(home: str) -> dict[str, str]:
     }
 
 
-def empty_config(directory: Path, name: str) -> Path:
+def write_config(directory: Path, name: str, text: str) -> Path:
     path = directory / name
-    path.write_text("")
+    path.write_text(text)
     return path
+
+
+def empty_config(directory: Path, name: str) -> Path:
+    return write_config(directory, name, "")
 
 
 def run_module(

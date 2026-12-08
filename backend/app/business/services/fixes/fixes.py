@@ -1,32 +1,29 @@
 """Requesting, listing, retrying and rejecting AI fixes (FR8.8, FR8.15, FR9.1 to FR9.6)."""
 
+from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
+from app.business.entities import Finding, FixSuggestion, Project, Scan
+from app.business.enums import PROVIDERS
 from app.business.exceptions import BusinessError, ErrorKind
 from app.business.rules.catalogue import RULES_BY_ID
-from app.business.services.findings.findings import resolve_scan
+from app.business.services.findings.findings import completed_scans, resolve_scan
 from app.business.services.profile import provider_keys
-from app.persistence.database.models import (
-    Finding,
-    FixSuggestion,
-    LocalRepository,
-    Project,
-    Scan,
-    ScanFinding,
-    Validation,
-    ValidationFix,
-)
-from app.persistence.database.models.ai import PROVIDERS
+from app.business.transactions import UnitOfWork
 from app.persistence.llm import get_provider
+from app.persistence.redis import jobs as job_queue
+from app.persistence.repositories import findings as findings_repo
+from app.persistence.repositories import fixes as fixes_repo
+from app.persistence.repositories import local_repositories as local_repos
+from app.persistence.repositories import projects as projects_repo
+from app.persistence.repositories import validations as validations_repo
 
 MAX_PER_REQUEST = 10
 NO_PROVIDER = "Add and verify an API key in Profile and Settings to request AI fixes."
 CANCELLED_NEW_VERSION = (
     "Cancelled because a new version was uploaded. Scan the new version to request fixes."
 )
+CANCELLED_VALIDATION = "Cancelled because a new version was uploaded."
 
 # Tests replace this to run generation inline instead of through Redis.
 _enqueue = None
@@ -39,22 +36,20 @@ def enqueue(jobs: list[tuple[int, int]]) -> None:
     if _enqueue is not None:
         _enqueue(jobs)
         return
-    from app.workers.tasks.jobs import generate_fixes_task
-
-    generate_fixes_task.delay([list(j) for j in jobs])
+    job_queue.dispatch(job_queue.GENERATE_FIXES, [list(j) for j in jobs])
 
 
-def is_current(db: Session, project: Project, scan: Scan) -> bool:
+def is_current(uow: UnitOfWork, project: Project, scan: Scan) -> bool:
     """For a local project, only a scan of the current version can be fixed (FR8.8)."""
     if project.source_type != "LOCAL":
         return True
-    repo = db.get(LocalRepository, project.local_repository_id)
+    repo = local_repos.get(uow, project.local_repository_id)
     return repo is not None and scan.head_revision == f"v{repo.latest_version}"
 
 
-def _fixable_scan(db: Session, project: Project) -> Scan:
-    scan = resolve_scan(db, project, None)
-    if not is_current(db, project, scan):
+def fixable_scan(uow: UnitOfWork, project: Project) -> Scan:
+    scan = resolve_scan(uow, project, None)
+    if not is_current(uow, project, scan):
         raise BusinessError(
             ErrorKind.CONFLICT,
             "scan_outdated",
@@ -63,18 +58,18 @@ def _fixable_scan(db: Session, project: Project) -> Scan:
     return scan
 
 
-def _choose_provider(db: Session, project: Project, provider: str | None) -> str:
+def _choose_provider(uow: UnitOfWork, project: Project, provider: str | None) -> str:
     if provider:
         provider = provider.upper()
         if provider not in PROVIDERS:
             raise BusinessError(ErrorKind.INVALID, "validation_error", "Unknown provider.")
-        if provider_keys.usable_key(db, project.user_id, provider) is None:
+        if provider_keys.usable_key(uow, project.user_id, provider) is None:
             label = get_provider(provider).label
             raise BusinessError(
                 ErrorKind.CONFLICT, "no_provider", f"{label} has no verified key. {NO_PROVIDER}"
             )
         return provider
-    default = provider_keys.default_provider(db, project.user_id)
+    default = provider_keys.default_provider(uow, project.user_id)
     if default is None:
         raise BusinessError(ErrorKind.CONFLICT, "no_provider", NO_PROVIDER)
     return default
@@ -91,7 +86,7 @@ def _start(s: FixSuggestion, provider: str, *, new: bool) -> None:
 
 
 def request_fixes(
-    db: Session, project: Project, finding_ids: list[UUID], provider: str | None
+    uow: UnitOfWork, project: Project, finding_ids: list[UUID], provider: str | None
 ) -> list[FixSuggestion]:
     ids = list(dict.fromkeys(finding_ids))
     if not ids:
@@ -102,17 +97,9 @@ def request_fixes(
             "validation_error",
             f"Select at most {MAX_PER_REQUEST} findings per request.",
         )
-    chosen = _choose_provider(db, project, provider)
-    scan = _fixable_scan(db, project)
-    findings = db.scalars(
-        select(Finding)
-        .join(ScanFinding, ScanFinding.finding_id == Finding.id)
-        .where(
-            Finding.id.in_(ids),
-            Finding.project_id == project.id,
-            ScanFinding.scan_id == scan.id,
-        )
-    ).all()
+    chosen = _choose_provider(uow, project, provider)
+    scan = fixable_scan(uow, project)
+    findings = findings_repo.in_scan(uow, project.id, scan.id, ids)
     found = {f.id: f for f in findings}
     if len(found) != len(ids) or any(f.status != "OPEN" for f in findings):
         raise BusinessError(
@@ -120,14 +107,7 @@ def request_fixes(
             "validation_error",
             "Only Open findings from the latest completed scan can be fixed.",
         )
-    existing = {
-        s.finding_id: s
-        for s in db.scalars(
-            select(FixSuggestion).where(
-                FixSuggestion.scan_id == scan.id, FixSuggestion.finding_id.in_(ids)
-            )
-        ).all()
-    }
+    existing = {s.finding_id: s for s in fixes_repo.for_scan_findings(uow, scan.id, ids)}
     out: list[FixSuggestion] = []
     jobs: list[FixSuggestion] = []
     for fid in ids:
@@ -138,24 +118,25 @@ def request_fixes(
         if s is None:
             s = FixSuggestion(project_id=project.id, finding_id=fid, scan_id=scan.id, generation=1)
             _start(s, chosen, new=True)
-            db.add(s)
+            fixes_repo.add(uow, s)
         else:
             _start(s, chosen, new=False)
+            fixes_repo.save(uow, s)
         out.append(s)
         jobs.append(s)
-    db.commit()
+    uow.commit()
     enqueue([(s.id, s.generation) for s in jobs])
-    return out
+    return [fixes_repo.get(uow, s.id) or s for s in out]
 
 
-def owned_suggestion(db: Session, project: Project, suggestion_id: int) -> FixSuggestion:
-    s = db.get(FixSuggestion, suggestion_id)
+def owned_suggestion(uow: UnitOfWork, project: Project, suggestion_id: int) -> FixSuggestion:
+    s = fixes_repo.get(uow, suggestion_id)
     if s is None or s.project_id != project.id:
         raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Fix suggestion not found.")
     return s
 
 
-def regenerate(db: Session, project: Project, s: FixSuggestion) -> FixSuggestion:
+def regenerate(uow: UnitOfWork, project: Project, s: FixSuggestion) -> FixSuggestion:
     """E9.5: Retry (Failed) or Request New Fix (Ready or Rejected)."""
     if s.status == "GENERATING":
         raise BusinessError(
@@ -165,28 +146,29 @@ def regenerate(db: Session, project: Project, s: FixSuggestion) -> FixSuggestion
         raise BusinessError(
             ErrorKind.CONFLICT, "invalid_status", "This fix has already been delivered."
         )
-    scan = _fixable_scan(db, project)
+    scan = fixable_scan(uow, project)
     if s.scan_id != scan.id:
         raise BusinessError(
             ErrorKind.CONFLICT,
             "scan_outdated",
             "A newer scan exists. Request fixes from the latest findings.",
         )
-    finding = db.get(Finding, s.finding_id)
+    finding = findings_repo.get(uow, s.finding_id)
     if finding is None or finding.status != "OPEN":
         raise BusinessError(
             ErrorKind.CONFLICT, "invalid_status", "Only Open findings can be fixed."
         )
     provider = s.provider
-    if provider_keys.usable_key(db, project.user_id, provider) is None:
-        provider = _choose_provider(db, project, None)
+    if provider_keys.usable_key(uow, project.user_id, provider) is None:
+        provider = _choose_provider(uow, project, None)
     _start(s, provider, new=False)
-    db.commit()
+    fixes_repo.save(uow, s)
+    uow.commit()
     enqueue([(s.id, s.generation)])
-    return s
+    return fixes_repo.get(uow, s.id) or s
 
 
-def reject(db: Session, s: FixSuggestion) -> FixSuggestion:
+def reject(uow: UnitOfWork, s: FixSuggestion) -> FixSuggestion:
     """E9.6. A rejected suggestion cannot be validated."""
     if s.status != "READY" or s.delivery_id is not None:
         raise BusinessError(
@@ -194,57 +176,55 @@ def reject(db: Session, s: FixSuggestion) -> FixSuggestion:
         )
     s.status = "REJECTED"
     s.approved = False
-    db.commit()
-    return s
+    fixes_repo.save(uow, s)
+    uow.commit()
+    return fixes_repo.get(uow, s.id) or s
 
 
-def cancel_for_new_version(db: Session, repo_id: int) -> None:
-    """FR3.19: a new local version cancels unfinished fix requests of the old one."""
-    project = db.scalar(select(Project).where(Project.local_repository_id == repo_id))
-    if project is None:
-        return
-    for s in db.scalars(
-        select(FixSuggestion).where(
-            FixSuggestion.project_id == project.id, FixSuggestion.status == "GENERATING"
-        )
-    ).all():
-        s.status = "FAILED"
-        s.failure_reason = CANCELLED_NEW_VERSION
-        s.failure_kind = "CANCELLED"
-    from app.business.services.fixes.validations import cancel_for_project
-
-    cancel_for_project(db, project.id, "Cancelled because a new version was uploaded.")
+def cancel_for_project(uow: UnitOfWork, project_id: int, reason: str) -> None:
+    """Fail the project's queued or running validations (they are not committed here)."""
+    for v in validations_repo.all_active(uow, project_id):
+        v.status = "FAILED"
+        v.failure_reason = reason
+        v.finished_at = datetime.now(UTC)
+        validations_repo.save(uow, v)
 
 
-def listing(db: Session, project: Project) -> dict:
+def cancel_for_new_version(uow: UnitOfWork, repo_id: int) -> None:
+    """FR3.19: a new local version cancels unfinished fix requests and validations of the
+    old one."""
+    for project_id in projects_repo.ids_for_local_repository(uow, repo_id):
+        for s in fixes_repo.generating(uow, project_id):
+            s.status = "FAILED"
+            s.failure_reason = CANCELLED_NEW_VERSION
+            s.failure_kind = "CANCELLED"
+            fixes_repo.save(uow, s)
+        cancel_for_project(uow, project_id, CANCELLED_VALIDATION)
+
+
+def listing(uow: UnitOfWork, project: Project) -> dict:
     """MK9.1: the cards for the latest completed scan."""
-    from app.business.services.findings.findings import completed_scans
-
-    completed = completed_scans(db, project.id)
+    completed = completed_scans(uow, project.id)
     scan = completed[0] if completed else None
-    current = bool(scan) and is_current(db, project, scan)  # type: ignore[arg-type]
+    current = scan is not None and is_current(uow, project, scan)
     items: list[dict] = []
     if scan is not None:
-        rows = db.execute(
-            select(FixSuggestion, Finding)
-            .join(Finding, Finding.id == FixSuggestion.finding_id)
-            .where(FixSuggestion.project_id == project.id, FixSuggestion.scan_id == scan.id)
-            .order_by(FixSuggestion.id)
-        ).all()
-        verdicts: dict[int, str | None] = {}
-        for vf_id, verdict in db.execute(
-            select(ValidationFix.fix_suggestion_id, ValidationFix.verdict)
-            .join(Validation, Validation.id == ValidationFix.validation_id)
-            .where(Validation.project_id == project.id)
-            .order_by(Validation.id.desc())
-        ).all():
-            verdicts.setdefault(vf_id, verdict)
-        items = [{**suggestion_out(s, f), "verdict": verdicts.get(s.id)} for s, f in rows]
+        verdicts = validations_repo.latest_verdicts(uow, project.id)
+        items = [
+            {**suggestion_out(s, f), "verdict": verdicts.get(s.id)}
+            for s, f in fixes_repo.with_findings(uow, project.id, scan.id)
+        ]
     return {
         "scan_number": scan.scan_number if scan else None,
         "scan_is_current": current,
         "items": items,
     }
+
+
+def suggestion_view(uow: UnitOfWork, s: FixSuggestion) -> dict:
+    finding = findings_repo.get(uow, s.finding_id)
+    assert finding is not None
+    return suggestion_out(s, finding)
 
 
 def suggestion_out(s: FixSuggestion, f: Finding) -> dict:

@@ -1,8 +1,8 @@
 from fastapi import APIRouter, Depends
-from sqlalchemy import text
-from sqlalchemy.orm import Session
 
-from app.persistence.database.session import get_db
+from app.business.services.system import health as health_service
+from app.business.transactions import UnitOfWork
+from app.presentation.dependencies.database import get_uow
 
 router = APIRouter(tags=["health"])
 
@@ -14,7 +14,7 @@ def health() -> dict[str, str]:
 
 
 @router.get("/health/ready")
-def ready(db: Session = Depends(get_db)) -> dict[str, str]:
+def ready(uow: UnitOfWork = Depends(get_uow)) -> dict[str, str]:
     """Readiness probe: the API can reach the database."""
-    db.execute(text("SELECT 1"))
+    health_service.database_ready(uow)
     return {"status": "ok", "database": "ok"}

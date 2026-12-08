@@ -6,12 +6,11 @@ app.persistence.repositories.github_connections. This service joins them under M
 
 from dataclasses import dataclass
 
-from sqlalchemy.orm import Session
-
+from app.business.entities import GitHubConnection, User
 from app.business.exceptions import BusinessError, ErrorKind
-from app.persistence.database.models import GitHubConnection, User
+from app.business.transactions import UnitOfWork
 from app.persistence.github import client as github
-from app.persistence.github.client import GitHubError
+from app.persistence.github.client import GitHubError, RepositoryNotAccessible
 from app.persistence.repositories import github_connections
 from app.persistence.repositories.projects import github_projects_by_repo
 
@@ -26,12 +25,12 @@ def manage_url(conn: GitHubConnection) -> str:
     return github.installation_settings_url(installation, conn.installation_id)
 
 
-def connection(db: Session, user: User) -> GitHubConnection | None:
-    return github_connections.for_user(db, user.id)
+def connection(uow: UnitOfWork, user: User) -> GitHubConnection | None:
+    return github_connections.for_user(uow, user.id)
 
 
-def require_connection(db: Session, user: User) -> GitHubConnection:
-    conn = connection(db, user)
+def require_connection(uow: UnitOfWork, user: User) -> GitHubConnection:
+    conn = connection(uow, user)
     if conn is None:
         raise BusinessError(ErrorKind.CONFLICT, "github_not_connected", "Connect GitHub first.")
     if conn.status == "INVALID":
@@ -39,17 +38,28 @@ def require_connection(db: Session, user: User) -> GitHubConnection:
     return conn
 
 
-def mark_invalid_on_auth_failure(db: Session, conn: GitHubConnection, exc: GitHubError) -> None:
+def mark_invalid_on_auth_failure(uow: UnitOfWork, conn: GitHubConnection, exc: GitHubError) -> None:
     """E3.16: an auth failure means the App was uninstalled or access was revoked."""
     if exc.auth_failed:
         conn.status = "INVALID"
-        db.commit()
+        github_connections.save(uow, conn)
+        uow.commit()
 
 
-def failure(db: Session, conn: GitHubConnection, exc: GitHubError) -> BusinessError:
+def failure(uow: UnitOfWork, conn: GitHubConnection, exc: GitHubError) -> BusinessError:
     """The API error for a failed GitHub call, after recording an auth failure."""
-    mark_invalid_on_auth_failure(db, conn, exc)
-    return github.api_error(exc)
+    mark_invalid_on_auth_failure(uow, conn, exc)
+    return api_error(exc)
+
+
+def api_error(exc: GitHubError) -> BusinessError:
+    """The error for a failed GitHub call. Callers mark the connection INVALID first when
+    `exc.auth_failed` (E3.16)."""
+    if isinstance(exc, RepositoryNotAccessible):
+        return BusinessError(ErrorKind.CONFLICT, "repository_not_accessible", str(exc))
+    if exc.auth_failed:
+        return BusinessError(ErrorKind.CONFLICT, "github_invalid", "GitHub authorization required.")
+    return BusinessError(ErrorKind.UPSTREAM_ERROR, "github_error", str(exc))
 
 
 @dataclass
@@ -62,7 +72,7 @@ class LinkResult:
 
 
 def link_installation(
-    db: Session, user: User, code: str, installation_id: int | None
+    uow: UnitOfWork, user: User, code: str, installation_id: int | None
 ) -> LinkResult:
     """E3.12: link the installation only if GitHub confirms, with the user's own OAuth token,
     that this GitHub user can access it. The id from the URL is never trusted on its own."""
@@ -82,7 +92,7 @@ def link_installation(
     except GitHubError as exc:
         return LinkResult(error=str(exc))
 
-    conn = connection(db, user) or GitHubConnection(user_id=user.id)
+    conn = connection(uow, user) or GitHubConnection(user_id=user.id)
     conn.installation_id = installation.id
     conn.account_login = installation.account_login
     conn.account_type = installation.account_type
@@ -90,40 +100,41 @@ def link_installation(
     conn.repository_count = len(repos)
     conn.connected_at = github.utcnow()
     conn.last_refreshed_at = github.utcnow()
-    github_connections.save(db, conn)
-    db.commit()
+    github_connections.save(uow, conn)
+    uow.commit()
     return LinkResult(linked=True)
 
 
 def refresh_repositories(
-    db: Session, user: User
+    uow: UnitOfWork, user: User
 ) -> tuple[list[github.Repo], dict[int, str], GitHubConnection]:
     """FR3.12, FR3.14: always reloaded from GitHub (no webhooks). Returns the repositories,
     the user's project name per repository id ("In project") and the updated connection."""
-    conn = require_connection(db, user)
+    conn = require_connection(uow, user)
     try:
         repos = github.list_repositories(conn.installation_id)
     except GitHubError as exc:
-        raise failure(db, conn, exc) from exc
+        raise failure(uow, conn, exc) from exc
     conn.repository_count = len(repos)
     conn.last_refreshed_at = github.utcnow()
-    db.commit()
-    return repos, github_projects_by_repo(db, user.id), conn
+    github_connections.save(uow, conn)
+    uow.commit()
+    return repos, github_projects_by_repo(uow, user.id), conn
 
 
-def branches(db: Session, user: User, full_name: str) -> list[str]:
-    conn = require_connection(db, user)
+def branches(uow: UnitOfWork, user: User, full_name: str) -> list[str]:
+    conn = require_connection(uow, user)
     try:
         found = github.ensure_repository(conn.installation_id, full_name)
         return github.list_branches(conn.installation_id, found.full_name)
     except GitHubError as exc:
-        raise failure(db, conn, exc) from exc
+        raise failure(uow, conn, exc) from exc
 
 
-def revoke(db: Session, user: User) -> None:
+def revoke(uow: UnitOfWork, user: User) -> None:
     """FR3.11: unlink the installation. GitHub projects keep their history but can't be
     scanned until GitHub is authorized again. Uninstalling the App is done on GitHub."""
-    conn = connection(db, user)
+    conn = connection(uow, user)
     if conn is not None:
-        github_connections.delete(db, conn)
-        db.commit()
+        github_connections.delete(uow, conn)
+        uow.commit()

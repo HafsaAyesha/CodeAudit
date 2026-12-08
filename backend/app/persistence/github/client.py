@@ -15,7 +15,6 @@ from urllib.parse import quote
 import httpx
 import jwt
 
-from app.business.exceptions import BusinessError, ErrorKind
 from app.core.config import get_settings
 
 API_VERSION = "2026-03-10"  # SI-1.1
@@ -231,16 +230,6 @@ def list_repositories(installation_id: int) -> list[Repo]:
                 break
             page += 1
     return sorted(repos, key=lambda r: r.updated_at or "", reverse=True)
-
-
-def api_error(exc: GitHubError) -> BusinessError:
-    """The API answer for a failed GitHub call. Callers mark the connection INVALID first when
-    `exc.auth_failed` (E3.16)."""
-    if isinstance(exc, RepositoryNotAccessible):
-        return BusinessError(ErrorKind.CONFLICT, "repository_not_accessible", str(exc))
-    if exc.auth_failed:
-        return BusinessError(ErrorKind.CONFLICT, "github_invalid", "GitHub authorization required.")
-    return BusinessError(ErrorKind.UPSTREAM_ERROR, "github_error", str(exc))
 
 
 def ensure_repository(installation_id: int, full_name: str, repo_id: int | None = None) -> Repo:

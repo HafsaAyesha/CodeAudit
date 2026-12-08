@@ -14,6 +14,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.persistence.database.models import StoredFile
+from app.persistence.database.unit_of_work import UnitOfWork, orm
+from app.persistence.filesystem.workspace import temporary_directory
 
 
 class FileStore(Protocol):
@@ -112,11 +114,33 @@ class DatabaseFileStore:
         )
 
 
-def get_store(db: Session) -> FileStore:
+def get_store(uow: UnitOfWork) -> FileStore:
     settings = get_settings()
     if settings.storage_backend == "database":
-        return DatabaseFileStore(db)
+        return DatabaseFileStore(orm(uow))
     return LocalFileStore(settings.storage_dir)
+
+
+def put_bytes(store: FileStore, key: str, data: bytes) -> None:
+    with temporary_directory("codeaudit-part-") as tmp:
+        path = tmp / "part"
+        path.write_bytes(data)
+        store.put(key, path)
+
+
+def join_parts(store: FileStore, keys: list[str], dest: Path, max_bytes: int) -> Path:
+    """Concatenate stored parts into ``dest``; ValueError once past ``max_bytes``."""
+    size = 0
+    with open(dest, "wb") as out, temporary_directory("codeaudit-part-") as tmp:
+        part = tmp / "part"
+        for key in keys:
+            store.get_to(key, part)
+            data = part.read_bytes()
+            size += len(data)
+            if size > max_bytes:
+                raise ValueError("too large")
+            out.write(data)
+    return dest
 
 
 def local_repo_prefix(user_id: int, repo_id: int) -> str:

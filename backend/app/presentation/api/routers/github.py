@@ -5,15 +5,15 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
-from sqlalchemy.orm import Session
 
+from app.business.entities import User
 from app.business.exceptions import BusinessError, ErrorKind
 from app.business.services.repositories import github_connections
+from app.business.transactions import UnitOfWork
 from app.core.config import get_settings
-from app.persistence.database.models import User
-from app.persistence.database.session import get_db
 from app.presentation.api.schemas.github import ConnectionOut, RepoListOut, RepoOut
 from app.presentation.dependencies.auth import current_user, get_auth
+from app.presentation.dependencies.database import get_uow
 
 router = APIRouter(prefix="/github", tags=["github"])
 
@@ -21,8 +21,8 @@ STATE_COOKIE = "codeaudit_gh_state"
 
 
 @router.get("/connection", response_model=ConnectionOut)
-def get_connection(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return ConnectionOut.from_connection(github_connections.connection(db, user))
+def get_connection(user: User = Depends(current_user), uow: UnitOfWork = Depends(get_uow)):
+    return ConnectionOut.from_connection(github_connections.connection(uow, user))
 
 
 @router.post("/connect")
@@ -68,7 +68,7 @@ def callback(
     code: str | None = None,
     installation_id: int | None = None,
     setup_action: str | None = None,
-    db: Session = Depends(get_db),
+    uow: UnitOfWork = Depends(get_uow),
 ):
     """GitHub redirects here after the App is installed (or authorized).
 
@@ -77,7 +77,7 @@ def callback(
     """
     settings = get_settings()
     try:
-        user = get_auth(request, db).user
+        user = get_auth(request, uow).user
     except BusinessError:
         return RedirectResponse(f"{settings.frontend_url.rstrip('/')}/login", status_code=303)
 
@@ -101,7 +101,7 @@ def callback(
             _set_state_cookie(response, f"{user.id}:{state}:{installation_id}")
             return response
         return _back_to_settings(error="GitHub authorization was not completed.")
-    result = github_connections.link_installation(db, user, code, installation_id)
+    result = github_connections.link_installation(uow, user, code, installation_id)
     if result.install_needed:
         return RedirectResponse(github_connections.install_url(state), status_code=303)
     if result.error:
@@ -110,9 +110,9 @@ def callback(
 
 
 @router.get("/repositories", response_model=RepoListOut)
-def repositories(user: User = Depends(current_user), db: Session = Depends(get_db)):
+def repositories(user: User = Depends(current_user), uow: UnitOfWork = Depends(get_uow)):
     """FR3.12 / FR3.14: always reloaded from GitHub (no webhooks)."""
-    repos, projects, conn = github_connections.refresh_repositories(db, user)
+    repos, projects, conn = github_connections.refresh_repositories(uow, user)
     assert conn.last_refreshed_at is not None
     return RepoListOut(
         repositories=[RepoOut(**r.__dict__, project=projects.get(r.id)) for r in repos],
@@ -122,13 +122,13 @@ def repositories(user: User = Depends(current_user), db: Session = Depends(get_d
 
 @router.get("/repositories/{owner}/{repo}/branches")
 def branches(
-    owner: str, repo: str, user: User = Depends(current_user), db: Session = Depends(get_db)
+    owner: str, repo: str, user: User = Depends(current_user), uow: UnitOfWork = Depends(get_uow)
 ) -> dict[str, list[str]]:
-    return {"branches": github_connections.branches(db, user, f"{owner}/{repo}")}
+    return {"branches": github_connections.branches(uow, user, f"{owner}/{repo}")}
 
 
 @router.delete("/connection", status_code=204)
-def revoke(user: User = Depends(current_user), db: Session = Depends(get_db)) -> None:
+def revoke(user: User = Depends(current_user), uow: UnitOfWork = Depends(get_uow)) -> None:
     """FR3.11: unlink the installation. GitHub projects keep their history but cannot be
     scanned until GitHub is authorized again."""
-    github_connections.revoke(db, user)
+    github_connections.revoke(uow, user)

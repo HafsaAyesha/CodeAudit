@@ -8,7 +8,6 @@ module cycles are checked (E6.9).
 
 import networkx as nx
 
-from app.business.rules.registry import register
 from app.business.services.analysis.base import (
     Analyser,
     AnalyserResult,
@@ -159,6 +158,3 @@ def _cycle_through(graph: nx.DiGraph, start: str) -> list[str]:
         if best is None or len(candidate) < len(best):
             best = candidate
     return best or [start]
-
-
-register(ArchitectureAnalyser())

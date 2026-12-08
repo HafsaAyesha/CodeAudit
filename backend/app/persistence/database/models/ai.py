@@ -22,19 +22,14 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.persistence.database.models.base import Base
-
-PROVIDERS = ("GEMINI", "OPENAI", "ANTHROPIC")
-FIX_STATUSES = ("GENERATING", "READY", "REJECTED", "FAILED")
-LLM_OUTCOMES = (
-    "SUCCESS",
-    "TIMEOUT",
-    "RATE_LIMITED",
-    "AUTH_ERROR",
-    "QUOTA_EXCEEDED",
-    "UNUSABLE",
-    "OTHER_ERROR",
+from app.business.enums import (  # noqa: F401
+    ACTIVE_VALIDATION_STATUSES,
+    FIX_STATUSES,
+    LLM_OUTCOMES,
+    PROVIDERS,
+    VALIDATION_STAGES,
 )
+from app.persistence.database.models.base import Base
 
 
 class ProviderKey(Base):
@@ -127,10 +122,6 @@ class LLMRequest(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
-
-
-VALIDATION_STAGES = ("PREPARING", "APPLYING", "ANALYSING", "DONE")
-ACTIVE_VALIDATION_STATUSES = ("QUEUED", "RUNNING")
 
 
 class Validation(Base):

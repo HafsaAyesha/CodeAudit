@@ -2,9 +2,9 @@
 
 from pydantic import BaseModel
 
+from app.business.entities import GitHubConnection
 from app.business.services.repositories import github_connections
 from app.core.config import get_settings
-from app.persistence.database.models import GitHubConnection
 
 
 class ConnectionOut(BaseModel):

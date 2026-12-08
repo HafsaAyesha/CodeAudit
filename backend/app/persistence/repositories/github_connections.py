@@ -1,25 +1,30 @@
 """Data access for GitHub connections (SDS 3.5.4): one per user."""
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
 
-from app.persistence.database.models import GitHubConnection
+from app.business.entities import GitHubConnection
+from app.persistence.database import models as M
+from app.persistence.database.unit_of_work import UnitOfWork, orm
+from app.persistence.mappings import maybe
+from app.persistence.repositories import base
 
 
-def for_user(db: Session, user_id: int) -> GitHubConnection | None:
-    return db.scalar(select(GitHubConnection).where(GitHubConnection.user_id == user_id))
+def for_user(uow: UnitOfWork, user_id: int) -> GitHubConnection | None:
+    return maybe(
+        orm(uow).scalar(select(M.GitHubConnection).where(M.GitHubConnection.user_id == user_id))
+    )
 
 
-def active_for_user(db: Session, user_id: int) -> GitHubConnection | None:
+def active_for_user(uow: UnitOfWork, user_id: int) -> GitHubConnection | None:
     """The user's connection, only while GitHub still accepts it (status CONNECTED)."""
-    conn = for_user(db, user_id)
+    conn = for_user(uow, user_id)
     return conn if conn is not None and conn.status == "CONNECTED" else None
 
 
-def save(db: Session, conn: GitHubConnection) -> GitHubConnection:
-    db.add(conn)
-    return conn
+def save(uow: UnitOfWork, conn: GitHubConnection) -> GitHubConnection:
+    """Insert a new connection or update an existing one."""
+    return base.add(uow, conn) if conn.id is None else base.save(uow, conn)
 
 
-def delete(db: Session, conn: GitHubConnection) -> None:
-    db.delete(conn)
+def delete(uow: UnitOfWork, conn: GitHubConnection) -> None:
+    base.delete(uow, conn)

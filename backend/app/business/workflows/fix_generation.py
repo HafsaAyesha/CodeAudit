@@ -9,9 +9,8 @@ import logging
 import time
 from collections import defaultdict
 
-from sqlalchemy.orm import Session
-
-from app.business.services.analysis.index import build_index
+from app.business.entities import FixSuggestion, LLMRequest, Project
+from app.business.services.analysis.index import RepositoryIndex, build_index
 from app.business.services.analysis.snapshot import SnapshotError, prepare
 from app.business.services.fixes import context as fix_context
 from app.business.services.fixes.fixes import CANCELLED_NEW_VERSION, is_current
@@ -24,38 +23,35 @@ from app.business.services.fixes.prompt import (
     parse_response,
 )
 from app.business.services.profile import provider_keys
-from app.persistence.database.models import (
-    Finding,
-    FixSuggestion,
-    LLMRequest,
-    Project,
-    Scan,
-    ScanFinding,
-)
+from app.business.transactions import UnitOfWork
 from app.persistence.llm import get_provider
 from app.persistence.llm.base import AUTH_ERROR, QUOTA_EXCEEDED, LLMResponse, ProviderError
+from app.persistence.repositories import findings as findings_repo
+from app.persistence.repositories import fixes as fixes_repo
+from app.persistence.repositories import projects as projects_repo
+from app.persistence.repositories import scans as scans_repo
 
 log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 2
 
 
-def _live(db: Session, suggestion_id: int, generation: int) -> FixSuggestion | None:
-    """The suggestion, if this job's request is still the one wanted."""
-    db.expire_all()
-    s = db.get(FixSuggestion, suggestion_id)
+def _live(uow: UnitOfWork, suggestion_id: int, generation: int) -> FixSuggestion | None:
+    """The suggestion, read again, if this job's request is still the one wanted."""
+    s = fixes_repo.get_fresh(uow, suggestion_id)
     if s is None or s.generation != generation or s.status != "GENERATING":
         return None
     return s
 
 
-def _fail(s: FixSuggestion, reason: str, kind: str | None = None) -> None:
+def _fail(uow: UnitOfWork, s: FixSuggestion, reason: str, kind: str | None = None) -> None:
     s.status = "FAILED"
     s.failure_reason = reason
     s.failure_kind = kind
+    fixes_repo.save(uow, s)
 
 
 def _record(
-    db: Session,
+    uow: UnitOfWork,
     s: FixSuggestion,
     attempt: int,
     started: float,
@@ -74,37 +70,45 @@ def _record(
         outcome=outcome,
         error_message=error,
     )
-    db.add(req)
-    db.commit()
+    fixes_repo.add_request(uow, req)
+    uow.commit()
     return req
 
 
-def _generate_one(db: Session, project: Project, index, suggestion_id: int, generation: int):
-    s = _live(db, suggestion_id, generation)
+def _generate_one(
+    uow: UnitOfWork, project: Project, index: RepositoryIndex, suggestion_id: int, generation: int
+) -> None:
+    s = _live(uow, suggestion_id, generation)
     if s is None:
         return
-    finding = db.get(Finding, s.finding_id)
+    finding = findings_repo.get(uow, s.finding_id)
     provider = get_provider(s.provider)
-    key = provider_keys.usable_key(db, project.user_id, s.provider)
+    key = provider_keys.usable_key(uow, project.user_id, s.provider)
     if finding is None or key is None:
         _fail(
+            uow,
             s,
             f"Your {provider.label} API key is not verified. Replace it in Profile and Settings.",
             "KEY_INVALID",
         )
-        db.commit()
+        uow.commit()
         return
-    api_key = provider_keys.api_key_for(db, key)
+    api_key = provider_keys.api_key_for(uow, key)
     if api_key is None:
-        _fail(s, f"Your {provider.label} API key can no longer be read. Replace it.", "KEY_INVALID")
-        db.commit()
+        _fail(
+            uow,
+            s,
+            f"Your {provider.label} API key can no longer be read. Replace it.",
+            "KEY_INVALID",
+        )
+        uow.commit()
         return
-    sf = db.get(ScanFinding, (s.scan_id, s.finding_id))
+    sf = findings_repo.scan_finding(uow, s.scan_id, s.finding_id)
     try:
         ctx = fix_context.build(index, finding, sf.evidence if sf else finding.evidence)
     except fix_context.ContextError as exc:
-        _fail(s, str(exc))
-        db.commit()
+        _fail(uow, s, str(exc))
+        uow.commit()
         return
     prompt = build_prompt(ctx)
     source = index.sources[ctx.path]
@@ -114,92 +118,99 @@ def _generate_one(db: Session, project: Project, index, suggestion_id: int, gene
         try:
             response = provider.generate(api_key, SYSTEM, prompt, MAX_OUTPUT_TOKENS)
         except ProviderError as exc:
-            _record(db, s, attempt, started, exc.outcome, error=exc.message)
-            if _live(db, suggestion_id, generation) is None:
+            _record(uow, s, attempt, started, exc.outcome, error=exc.message)
+            live = _live(uow, suggestion_id, generation)
+            if live is None:
                 return
+            s = live
             if exc.kind == AUTH_ERROR:
-                provider_keys.mark_invalid(db, key)
+                provider_keys.mark_invalid(uow, key)
                 _fail(
+                    uow,
                     s,
                     f"Your {provider.label} API key was rejected. "
                     "Replace it in Profile and Settings.",
                     "KEY_INVALID",
                 )
-                db.commit()
+                uow.commit()
                 return
             if exc.kind == QUOTA_EXCEEDED:
-                _fail(s, exc.message, "QUOTA")
-                db.commit()
+                _fail(uow, s, exc.message, "QUOTA")
+                uow.commit()
                 return
             if exc.temporary and attempt < MAX_ATTEMPTS:
                 continue
-            _fail(s, exc.message)
-            db.commit()
+            _fail(uow, s, exc.message)
+            uow.commit()
             return
         if response.refused:
-            _record(db, s, attempt, started, "UNUSABLE", response, "The provider declined.")
-            if _live(db, suggestion_id, generation) is not None:
-                _fail(s, f"{UNUSABLE} {provider.label} declined to suggest a change.")
-                db.commit()
+            _record(uow, s, attempt, started, "UNUSABLE", response, "The provider declined.")
+            live = _live(uow, suggestion_id, generation)
+            if live is not None:
+                _fail(uow, live, f"{UNUSABLE} {provider.label} declined to suggest a change.")
+                uow.commit()
             return
         try:
             parsed = parse_response(response.text, ctx, source)
         except UnusableResponse as exc:
-            _record(db, s, attempt, started, "UNUSABLE", response, str(exc))
-            if _live(db, suggestion_id, generation) is not None:
-                _fail(s, str(exc))
-                db.commit()
+            _record(uow, s, attempt, started, "UNUSABLE", response, str(exc))
+            live = _live(uow, suggestion_id, generation)
+            if live is not None:
+                _fail(uow, live, str(exc))
+                uow.commit()
             return
-        _record(db, s, attempt, started, "SUCCESS", response)
-        if _live(db, suggestion_id, generation) is None:
+        _record(uow, s, attempt, started, "SUCCESS", response)
+        live = _live(uow, suggestion_id, generation)
+        if live is None:
             return  # cancelled or regenerated while waiting
-        s.status = "READY"
-        s.diff = parsed.diff
-        s.edit = parsed.edit
-        s.explanation = parsed.explanation
-        db.commit()
+        live.status = "READY"
+        live.diff = parsed.diff
+        live.edit = parsed.edit
+        live.explanation = parsed.explanation
+        fixes_repo.save(uow, live)
+        uow.commit()
         return
 
 
-def generate(db: Session, jobs: list[tuple[int, int]]) -> None:
+def generate(uow: UnitOfWork, jobs: list[tuple[int, int]]) -> None:
     by_scan: dict[int, list[tuple[int, int]]] = defaultdict(list)
     for sid, gen in jobs:
-        s = db.get(FixSuggestion, sid)
+        s = fixes_repo.get(uow, sid)
         if s is not None:
             by_scan[s.scan_id].append((sid, gen))
     for scan_id, items in by_scan.items():
-        scan = db.get(Scan, scan_id)
-        project = db.get(Project, scan.project_id) if scan else None
+        scan = scans_repo.get(uow, scan_id)
+        project = projects_repo.get(uow, scan.project_id) if scan else None
         if scan is None or project is None:
             continue
-        if not is_current(db, project, scan):
+        if not is_current(uow, project, scan):
             for sid, gen in items:
-                s = _live(db, sid, gen)
+                s = _live(uow, sid, gen)
                 if s is not None:
-                    _fail(s, CANCELLED_NEW_VERSION, "CANCELLED")
-            db.commit()
+                    _fail(uow, s, CANCELLED_NEW_VERSION, "CANCELLED")
+            uow.commit()
             continue
         try:
             ref = scan.head_revision if project.source_type == "GITHUB" else None
-            snapshot = prepare(db, project, scan.config_snapshot.get("exclusions", []), ref=ref)
+            snapshot = prepare(uow, project, scan.config_snapshot.get("exclusions", []), ref=ref)
         except SnapshotError as exc:
             for sid, gen in items:
-                s = _live(db, sid, gen)
+                s = _live(uow, sid, gen)
                 if s is not None:
-                    _fail(s, f"The scanned code could not be prepared: {exc}")
-            db.commit()
+                    _fail(uow, s, f"The scanned code could not be prepared: {exc}")
+            uow.commit()
             continue
         try:
             index = build_index(snapshot.root, snapshot.target_files)
             for sid, gen in items:
                 try:
-                    _generate_one(db, project, index, sid, gen)
+                    _generate_one(uow, project, index, sid, gen)
                 except Exception:  # one card's failure must not stop the others
                     log.exception("Fix generation failed for suggestion %s", sid)
-                    db.rollback()
-                    s = _live(db, sid, gen)
+                    uow.rollback()
+                    s = _live(uow, sid, gen)
                     if s is not None:
-                        _fail(s, "An unexpected error stopped this fix. Try again.")
-                        db.commit()
+                        _fail(uow, s, "An unexpected error stopped this fix. Try again.")
+                        uow.commit()
         finally:
             snapshot.cleanup()

@@ -7,11 +7,9 @@ run as separate processes on the snapshot; see app.persistence.static_tools.runn
 
 import json
 import re
-import tempfile
 from collections import defaultdict
 from pathlib import Path
 
-from app.business.rules.registry import register
 from app.business.services.analysis.analysers import _ast_checks
 from app.business.services.analysis.base import (
     Analyser,
@@ -21,7 +19,8 @@ from app.business.services.analysis.base import (
     anchor_for,
     node_lines,
 )
-from app.persistence.static_tools.runner import chunks, empty_config, run_module
+from app.persistence.filesystem import workspace as fs
+from app.persistence.static_tools.runner import chunks, empty_config, run_module, write_config
 
 BANDIT_RULES = {
     "B102": "CA-SEC-001",  # exec
@@ -112,8 +111,7 @@ class StaticAnalyser(Analyser):
             for lineno, message in _unresolved_imports(ctx, path):
                 add("CA-BUG-009", path, lineno, lineno, message, "index")
 
-        with tempfile.TemporaryDirectory(prefix="codeaudit-static-") as tmp:
-            config_dir = Path(tmp)
+        with fs.temporary_directory("codeaudit-static-") as config_dir:
             files = sorted(targets)
             if _any_enabled(ctx, set(BANDIT_RULES.values())):
                 for item in _bandit(ctx.root, files):
@@ -260,8 +258,7 @@ def _mypy_groups(root: Path, files: list[str]) -> list[list[str]]:
 
 
 def _mypy(root: Path, files: list[str], config_dir: Path):
-    config = config_dir / "mypy.ini"
-    config.write_text("[mypy]\n")
+    config = write_config(config_dir, "mypy.ini", "[mypy]\n")
     for group in _mypy_groups(root, files):
         out = run_module(
             "mypy",
@@ -293,6 +290,3 @@ def _mypy(root: Path, files: list[str], config_dir: Path):
                     m["message"],
                     f"mypy:{m['code']}",
                 )
-
-
-register(StaticAnalyser())

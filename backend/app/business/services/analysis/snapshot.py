@@ -4,20 +4,18 @@ Every scan works on its own temporary copy of the repository, which is deleted w
 ends. Files are only read, never executed.
 """
 
-import os
-import shutil
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy.orm import Session
-
+from app.business.entities import Project
 from app.business.services.analysis.exclusions import is_excluded
+from app.business.transactions import UnitOfWork
 from app.core.config import get_settings
-from app.persistence.database.models import LocalRepository, Project
+from app.persistence.filesystem import workspace as fs
 from app.persistence.filesystem.archives import ArchiveRejected, safe_extract
 from app.persistence.github import client as github
 from app.persistence.repositories import github_connections
+from app.persistence.repositories import local_repositories as local_repos
 from app.persistence.storage.file_store import get_store
 
 # A GitHub download may be larger than the 50 MB analysed after exclusions (vendored
@@ -38,63 +36,36 @@ class Snapshot:
     total_bytes: int
 
     def cleanup(self) -> None:
-        shutil.rmtree(self.workspace, ignore_errors=True)
-
-
-def _new_workspace() -> Path:
-    base = Path(get_settings().workspace_dir)
-    base.mkdir(parents=True, exist_ok=True)
-    return Path(tempfile.mkdtemp(prefix="scan-", dir=base))
-
-
-def _single_top_folder(path: Path) -> Path:
-    entries = [p for p in path.iterdir()]
-    if len(entries) == 1 and entries[0].is_dir():
-        return entries[0]
-    return path
+        fs.remove_tree(self.workspace)
 
 
 def collect_targets(root: Path, exclusions: list[str]) -> tuple[list[str], int]:
     """Python files after exclusions, and the total size of all non-excluded files."""
-    targets: list[str] = []
-    total = 0
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        rel_dir = Path(dirpath).relative_to(root).as_posix()
-        rel_dir = "" if rel_dir == "." else rel_dir
-        # Prune excluded directories so their contents are never even listed.
-        dirnames[:] = sorted(
-            d
-            for d in dirnames
-            if not is_excluded(f"{rel_dir}/{d}" if rel_dir else d, exclusions)
-            and not Path(dirpath, d).is_symlink()
-        )
-        for name in sorted(filenames):
-            rel = f"{rel_dir}/{name}" if rel_dir else name
-            full = Path(dirpath, name)
-            if full.is_symlink() or is_excluded(rel, exclusions):
-                continue
-            total += full.stat().st_size
-            if name.endswith(".py"):
-                targets.append(rel)
-    return targets, total
+    files = fs.walk_files(
+        root,
+        keep_dir=lambda rel: not is_excluded(rel, exclusions),
+        keep_file=lambda rel: not is_excluded(rel, exclusions),
+    )
+    targets = [rel for rel, _ in files if rel.endswith(".py")]
+    return targets, sum(size for _, size in files)
 
 
 def prepare(
-    db: Session, project: Project, exclusions: list[str], ref: str | None = None
+    uow: UnitOfWork, project: Project, exclusions: list[str], ref: str | None = None
 ) -> Snapshot:
     settings = get_settings()
-    workspace = _new_workspace()
+    workspace = fs.new_workspace("scan-")
     try:
         if project.source_type == "LOCAL":
-            repo = db.get(LocalRepository, project.local_repository_id)
+            repo = local_repos.get(uow, project.local_repository_id)
             if repo is None or not repo.archive_path:
                 raise SnapshotError("The local repository archive is missing.")
             archive = workspace / "source.zip"
-            get_store(db).get_to(repo.archive_path, archive)
+            get_store(uow).get_to(repo.archive_path, archive)
             revision = f"v{repo.latest_version}"
             max_bytes = settings.upload_max_bytes
         else:
-            conn = github_connections.for_user(db, project.user_id)
+            conn = github_connections.for_user(uow, project.user_id)
             if conn is None or conn.status != "CONNECTED":
                 raise SnapshotError("GitHub authorization required.")
             try:
@@ -118,7 +89,8 @@ def prepare(
             except github.GitHubError as exc:
                 if exc.auth_failed:
                     conn.status = "INVALID"
-                    db.commit()
+                    github_connections.save(uow, conn)
+                    uow.commit()
                 raise SnapshotError(f"GitHub error: {exc}") from exc
             max_bytes = GITHUB_DOWNLOAD_LIMIT
         extract_to = workspace / "repo"
@@ -126,8 +98,8 @@ def prepare(
             safe_extract(archive, extract_to, max_bytes=max_bytes)
         except ArchiveRejected as exc:
             raise SnapshotError(str(exc)) from exc
-        archive.unlink(missing_ok=True)
-        root = _single_top_folder(extract_to) if project.source_type == "GITHUB" else extract_to
+        fs.delete_file(archive)
+        root = fs.single_top_folder(extract_to) if project.source_type == "GITHUB" else extract_to
         targets, total = collect_targets(root, exclusions)
         if total > settings.upload_max_bytes:
             raise SnapshotError("The repository is larger than 50 MB after exclusions.")
@@ -140,5 +112,5 @@ def prepare(
             raise SnapshotError("No Python files to analyse after exclusions.")
         return Snapshot(workspace, root, revision, targets, total)
     except BaseException:
-        shutil.rmtree(workspace, ignore_errors=True)
+        fs.remove_tree(workspace)
         raise

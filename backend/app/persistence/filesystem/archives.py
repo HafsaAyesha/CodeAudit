@@ -93,6 +93,19 @@ def inspect_archive(path: Path) -> ArchiveInfo:
     return ArchiveInfo(size, total, python_files)
 
 
+def list_entries(path: Path) -> list[str]:
+    """Entry names of a ZIP archive, without extracting it."""
+    with zipfile.ZipFile(path) as zf:
+        return zf.namelist()
+
+
+def read_text_entries(path: Path, wanted: set[str]) -> dict[str, str]:
+    """The UTF-8 text of the wanted entries (by normalised path) that the archive holds."""
+    with zipfile.ZipFile(path) as zf:
+        names = {n.replace("\\", "/").removeprefix("./"): n for n in zf.namelist()}
+        return {p: zf.read(names[p]).decode("utf-8-sig") for p in wanted if p in names}
+
+
 def safe_extract(archive: Path, dest: Path, max_bytes: int | None = None) -> None:
     """Extract into dest, re-checking every entry and the real size written (zip-bomb safe)."""
     limit = max_bytes if max_bytes is not None else get_settings().upload_max_bytes

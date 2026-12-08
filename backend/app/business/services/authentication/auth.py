@@ -5,13 +5,11 @@ Business rules only: the routes turn the results into HTTP responses and cookies
 
 from datetime import timedelta
 
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
-
-from app.business.exceptions import BusinessError, ErrorKind
+from app.business.entities import PasswordResetToken, User, UserSession
+from app.business.exceptions import BusinessError, DuplicateRecord, ErrorKind
 from app.business.services.authentication import sessions
+from app.business.transactions import UnitOfWork
 from app.core.config import get_settings
-from app.persistence.database.models import PasswordResetToken, User, UserSession
 from app.persistence.email.smtp import send_email
 from app.persistence.repositories import users
 from app.persistence.security.hashing import (
@@ -37,17 +35,16 @@ def _email_taken() -> BusinessError:
     )
 
 
-def register(db: Session, full_name: str, email: str, password: str) -> User:
+def register(uow: UnitOfWork, full_name: str, email: str, password: str) -> User:
     """FR1.1 to FR1.5. The account is created without signing in (E1.5)."""
-    if users.email_taken(db, email):
+    if users.email_taken(uow, email):
         raise _email_taken()
-    user = users.add(
-        db, User(full_name=full_name, email=email, password_hash=hash_password(password))
-    )
     try:
-        db.commit()
-    except IntegrityError as exc:  # concurrent registration with the same email
-        db.rollback()
+        user = users.add(
+            uow, User(full_name=full_name, email=email, password_hash=hash_password(password))
+        )
+        uow.commit()
+    except DuplicateRecord as exc:  # concurrent registration with the same email
         raise _email_taken() from exc
     return user
 
@@ -59,13 +56,13 @@ def _locked(user: User) -> BusinessError:
     )
 
 
-def login(db: Session, email: str, password: str) -> tuple[User, str]:
+def login(uow: UnitOfWork, email: str, password: str) -> tuple[User, str]:
     """FR2.3: never reveal whether the email exists; lock for 15 minutes after 5 failures.
 
     Returns the user and the new session token for the cookie.
     """
     settings = get_settings()
-    user = users.by_email(db, email, for_update=True)
+    user = users.by_email(uow, email, for_update=True)
     if user is None:
         verify_password(DUMMY_PASSWORD_HASH, password)  # equalise timing
         raise BusinessError(ErrorKind.UNAUTHENTICATED, "invalid_credentials", INVALID_CREDENTIALS)
@@ -79,44 +76,47 @@ def login(db: Session, email: str, password: str) -> tuple[User, str]:
         if user.failed_login_count >= settings.login_max_failures:
             user.locked_until = now + timedelta(minutes=settings.login_lockout_minutes)
             user.failed_login_count = 0
-            db.commit()
+            users.save(uow, user)
+            uow.commit()
             raise _locked(user)
-        db.commit()
+        users.save(uow, user)
+        uow.commit()
         raise BusinessError(ErrorKind.UNAUTHENTICATED, "invalid_credentials", INVALID_CREDENTIALS)
 
     user.failed_login_count = 0
     user.locked_until = None
     if needs_rehash(user.password_hash):
         user.password_hash = hash_password(password)
-    token = sessions.create_session(db, user)  # a fresh id on every login (rotation)
-    db.commit()
+    users.save(uow, user)
+    token = sessions.create_session(uow, user)  # a fresh id on every login (rotation)
+    uow.commit()
     return user, token
 
 
-def logout(db: Session, session: UserSession) -> None:
+def logout(uow: UnitOfWork, session: UserSession) -> None:
     """FR3.5. Running scans are unaffected: they belong to the worker, not the session."""
-    sessions.end_session(session)
-    db.commit()
+    sessions.end_session(uow, session)
+    uow.commit()
 
 
-def request_password_reset(db: Session, email: str) -> str:
+def request_password_reset(uow: UnitOfWork, email: str) -> str:
     """FR2.7, FR2.8: the same message whether or not the email is registered."""
     settings = get_settings()
-    user = users.by_email(db, email.lower())
+    user = users.by_email(uow, email.lower())
     if user is None:
         return RESET_SENT
 
-    users.cancel_open_reset_tokens(db, user.id)  # a new request cancels earlier links
+    users.cancel_open_reset_tokens(uow, user.id)  # a new request cancels earlier links
     token = new_token()
     users.add_reset_token(
-        db,
+        uow,
         PasswordResetToken(
             user_id=user.id,
             token_hash=hash_token(token),
             expires_at=sessions.now() + timedelta(minutes=settings.reset_token_minutes),
         ),
     )
-    db.commit()
+    uow.commit()
     link = f"{settings.frontend_url.rstrip('/')}/reset-password?token={token}"
     # Sent before responding: on serverless hosts (Vercel) work scheduled after the response
     # can be frozen with the instance, so a background task may never send the email.
@@ -131,22 +131,24 @@ def request_password_reset(db: Session, email: str) -> str:
     return RESET_SENT
 
 
-def valid_reset_token(db: Session, token: str) -> PasswordResetToken:
+def valid_reset_token(uow: UnitOfWork, token: str) -> PasswordResetToken:
     """E2.10, E2.11: an unused, uncancelled, unexpired link."""
-    row = users.reset_token_by_hash(db, hash_token(token))
+    row = users.reset_token_by_hash(uow, hash_token(token))
     if row is None or row.used_at or row.cancelled or row.expires_at <= sessions.now():
         raise BusinessError(ErrorKind.GONE, "reset_link_expired", "This reset link has expired.")
     return row
 
 
-def reset_password(db: Session, token: str, password: str) -> None:
+def reset_password(uow: UnitOfWork, token: str, password: str) -> None:
     """FR2.9, E2.12: set the password, end all sessions and clear any login block."""
-    row = valid_reset_token(db, token)
-    user = users.get(db, row.user_id)
+    row = valid_reset_token(uow, token)
+    user = users.get(uow, row.user_id)
     assert user is not None
     user.password_hash = hash_password(password)
     user.failed_login_count = 0
     user.locked_until = None
     row.used_at = sessions.now()
-    sessions.end_all_sessions(db, user.id)
-    db.commit()
+    users.save(uow, user)
+    users.save_reset_token(uow, row)
+    sessions.end_all_sessions(uow, user.id)
+    uow.commit()
