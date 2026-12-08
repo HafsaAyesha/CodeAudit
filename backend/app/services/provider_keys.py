@@ -8,7 +8,6 @@ that encrypts or decrypts keys: fix generation (Module 4) gets a key through `ap
 import re
 from datetime import UTC, datetime
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core import crypto
@@ -24,6 +23,8 @@ from app.llm.base import (
 )
 from app.models import ProviderKey, User
 from app.models.ai import PROVIDERS
+from app.repositories import provider_keys as keys_repo
+from app.repositories import users
 
 NOTICE = (
     "When you request a fix, the finding's evidence and the code around it are sent to the "
@@ -59,7 +60,7 @@ def _verify_failed(label: str, exc: ProviderError) -> ApiError:
 
 def _lock_user(db: Session, user: User) -> None:
     """Serialise key changes per user, so two saves can't both insert a row or a default."""
-    db.execute(select(User.id).where(User.id == user.id).with_for_update())
+    users.lock(db, user.id)
 
 
 def _check_provider(provider: str) -> str:
@@ -70,8 +71,7 @@ def _check_provider(provider: str) -> str:
 
 
 def keys_of(db: Session, user: User) -> dict[str, ProviderKey]:
-    rows = db.scalars(select(ProviderKey).where(ProviderKey.user_id == user.id)).all()
-    return {k.provider: k for k in rows}
+    return keys_repo.for_user(db, user.id)
 
 
 def overview(db: Session, user: User) -> dict:
@@ -116,8 +116,7 @@ def save_key(db: Session, user: User, provider: str, api_key: str) -> None:
     keys = keys_of(db, user)
     key = keys.get(provider)
     if key is None:
-        key = ProviderKey(user_id=user.id, provider=provider)
-        db.add(key)
+        key = keys_repo.add(db, ProviderKey(user_id=user.id, provider=provider))
     key.encrypted_key = crypto.encrypt(api_key)
     key.key_last_four = api_key[-4:]
     key.status = "VERIFIED"
@@ -149,7 +148,7 @@ def remove_key(db: Session, user: User, provider: str) -> None:
     if key is None:
         raise ApiError(404, "not_found", "No key is saved for this provider.")
     was_default = key.is_default
-    db.delete(key)
+    keys_repo.delete(db, key)
     db.flush()
     if was_default:
         _promote_another(db, user, provider)
@@ -177,7 +176,7 @@ def mark_invalid(db: Session, key: ProviderKey, reason: str = INVALID_REASON) ->
     key.status = "INVALID"
     key.status_reason = reason
     if key.is_default:
-        user = db.get(User, key.user_id)
+        user = users.get(db, key.user_id)
         assert user is not None
         _promote_another(db, user, key.provider)
 
@@ -193,20 +192,8 @@ def api_key_for(db: Session, key: ProviderKey) -> str | None:
 
 
 def usable_key(db: Session, user_id: int, provider: str) -> ProviderKey | None:
-    return db.scalar(
-        select(ProviderKey).where(
-            ProviderKey.user_id == user_id,
-            ProviderKey.provider == provider,
-            ProviderKey.status == "VERIFIED",
-        )
-    )
+    return keys_repo.verified(db, user_id, provider)
 
 
 def default_provider(db: Session, user_id: int) -> str | None:
-    return db.scalar(
-        select(ProviderKey.provider).where(
-            ProviderKey.user_id == user_id,
-            ProviderKey.is_default.is_(True),
-            ProviderKey.status == "VERIFIED",
-        )
-    )
+    return keys_repo.default_provider(db, user_id)

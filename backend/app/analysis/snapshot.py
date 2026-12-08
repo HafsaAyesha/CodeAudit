@@ -14,10 +14,11 @@ from sqlalchemy.orm import Session
 
 from app.analysis.exclusions import is_excluded
 from app.core.config import get_settings
-from app.models import GitHubConnection, LocalRepository, Project
-from app.services import github
-from app.services.archives import ArchiveRejected, safe_extract
-from app.services.storage import get_store
+from app.integrations import github
+from app.integrations.archives import ArchiveRejected, safe_extract
+from app.models import LocalRepository, Project
+from app.repositories import github_connections
+from app.repositories.storage import get_store
 
 # A GitHub download may be larger than the 50 MB analysed after exclusions (vendored
 # dependencies, assets...). Cap the raw download separately.
@@ -93,7 +94,7 @@ def prepare(
             revision = f"v{repo.latest_version}"
             max_bytes = settings.upload_max_bytes
         else:
-            conn = db.query(GitHubConnection).filter_by(user_id=project.user_id).one_or_none()
+            conn = github_connections.for_user(db, project.user_id)
             if conn is None or conn.status != "CONNECTED":
                 raise SnapshotError("GitHub authorization required.")
             try:

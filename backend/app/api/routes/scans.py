@@ -13,8 +13,9 @@ from app.analysis.rules import ANALYSER_NAMES, ANALYSERS
 from app.api.deps import current_user
 from app.core.db import get_db
 from app.core.errors import ApiError
-from app.models import ArchitectureLayer, GitHubConnection, Scan, User
-from app.services import github
+from app.integrations import github
+from app.models import ArchitectureLayer, Scan, User
+from app.services import github_connections
 from app.services import scans as scan_service
 from app.services.projects import owned_project
 
@@ -195,7 +196,7 @@ def pull_requests(
     project = owned_project(db, user, project_id)
     if project.source_type != "GITHUB":
         raise ApiError(422, "validation_error", "Available for GitHub projects only.")
-    conn = db.query(GitHubConnection).filter_by(user_id=user.id).one_or_none()
+    conn = github_connections.connection(db, user)
     if conn is None or conn.status != "CONNECTED":
         raise ApiError(409, "github_invalid", "GitHub authorization required.")
     try:
@@ -206,10 +207,7 @@ def pull_requests(
             conn.installation_id, repo.full_name, project.branch or ""
         )
     except github.GitHubError as exc:
-        if exc.auth_failed:
-            conn.status = "INVALID"
-            db.commit()
-        raise github.api_error(exc) from exc
+        raise github_connections.failure(db, conn, exc) from exc
     return [
         PullRequestOut(
             number=p.number,

@@ -11,8 +11,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.analysis.rules import RULES_BY_ID, SEVERITIES
-from app.models import Finding, GitHubConnection, PrComment, Project, Scan, ScanFinding
-from app.services import github
+from app.integrations import github
+from app.models import Finding, PrComment, Project, Scan, ScanFinding
+from app.repositories import github_connections
 
 log = logging.getLogger(__name__)
 
@@ -86,7 +87,7 @@ def post(
         if len(listed) > MAX_LISTED:
             body.append(f"- …and {len(listed) - MAX_LISTED} more. See the scan in CodeAudit.")
 
-    conn = db.query(GitHubConnection).filter_by(user_id=project.user_id).one_or_none()
+    conn = github_connections.for_user(db, project.user_id)
     if conn is None or conn.status != "CONNECTED":
         return 0, len(todo)
     try:

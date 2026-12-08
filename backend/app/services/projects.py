@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.analysis.rules import ANALYSERS, DEFAULT_EXCLUSIONS, DEFAULT_THRESHOLDS
 from app.core.errors import ApiError
 from app.models import LocalRepository, Project, ProjectConfiguration, User
-from app.services.storage import get_store
+from app.repositories.storage import get_store
 
 
 def owned_project(db: Session, user: User, project_id: int) -> Project:

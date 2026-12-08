@@ -11,9 +11,10 @@ from app.analysis.registry import availability, get_analyser
 from app.analysis.rules import SEVERITIES
 from app.core.config import get_settings
 from app.core.errors import ApiError
+from app.integrations import github
 from app.models import AnalyserRun, Finding, GitHubConnection, Project, Scan
 from app.models.scan import ACTIVE_SCAN_STATUSES
-from app.services import github
+from app.repositories import github_connections
 
 # Tests replace this to run the job inline instead of through Redis.
 _enqueue = None
@@ -82,7 +83,7 @@ class DiffTarget:
 def require_github_repository(db: Session, project: Project) -> tuple[GitHubConnection, str]:
     """FR3.11: a GitHub project is scanned only while the user's installation is valid and
     still grants its repository. Returns the connection and the repository's current name."""
-    conn = db.query(GitHubConnection).filter_by(user_id=project.user_id).one_or_none()
+    conn = github_connections.for_user(db, project.user_id)
     if conn is None or conn.status != "CONNECTED":
         raise ApiError(409, "github_invalid", "GitHub authorization required.")
     try:

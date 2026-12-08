@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services.archives import ArchiveRejected, inspect_archive, safe_extract
+from app.integrations.archives import ArchiveRejected, inspect_archive, safe_extract
 
 
 def make_zip(path: Path, files: dict[str, bytes], symlink: str | None = None) -> Path:
@@ -59,7 +59,7 @@ def test_rejects_more_than_500_python_files(tmp_path, monkeypatch):
 
 
 def test_rejects_over_50mb_extracted(tmp_path, monkeypatch):
-    monkeypatch.setattr("app.services.archives.get_settings", lambda: _small_limit())
+    monkeypatch.setattr("app.integrations.archives.get_settings", lambda: _small_limit())
     archive = make_zip(tmp_path / "a.zip", {"a.py": b"0" * 2000})  # compresses well (zip bomb)
     assert archive.stat().st_size < 1000
     with pytest.raises(ArchiveRejected, match="when extracted"):

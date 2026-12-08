@@ -8,8 +8,8 @@ from sqlalchemy import select
 from app.core.db import get_sessionmaker
 from app.fixes.apply import ApplyError, apply_to_file
 from app.fixes.validator import run_validation
+from app.integrations import github
 from app.models import Delivery, FixSuggestion, GitHubConnection, Project, Validation
-from app.services import github
 from app.services import validations as validation_service
 from tests.test_ai_fixes import (  # noqa: F401  (fixtures)
     add_key,

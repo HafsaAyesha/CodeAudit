@@ -228,6 +228,7 @@ def _all_routes():
         findings,
         github,
         health,
+        llm_providers,
         local_repositories,
         me,
         projects,
@@ -235,7 +236,10 @@ def _all_routes():
         uploads,
     )
 
-    modules = (ai, auth, findings, github, health, local_repositories, me, projects, scans, uploads)
+    modules = (
+        ai, auth, findings, github, health, llm_providers, local_repositories, me, projects, scans,
+        uploads,
+    )  # fmt: skip
     for module in modules:
         yield from (r for r in module.router.routes if isinstance(r, APIRoute))
 
@@ -270,7 +274,7 @@ def test_session_cookie_flags(client):
 def test_session_cookie_is_secure_in_production(monkeypatch):
     from fastapi import Response
 
-    from app.api.routes.auth import set_session_cookie
+    from app.api.cookies import set_session_cookie
     from app.core.config import get_settings
 
     monkeypatch.setattr(type(get_settings()), "is_production", property(lambda self: True))

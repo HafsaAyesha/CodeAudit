@@ -16,6 +16,8 @@ from app.analysis.rules import (
 from app.api.deps import current_user
 from app.core.db import get_db
 from app.core.errors import ApiError
+from app.integrations import github
+from app.integrations.github import GitHubError
 from app.models import (
     ArchitectureLayer,
     GitHubConnection,
@@ -34,9 +36,8 @@ from app.schemas.projects import (
     SettingsOut,
     ThresholdsIn,
 )
-from app.services import github
+from app.services import github_connections
 from app.services import scans as scan_service
-from app.services.github import GitHubError
 from app.services.projects import (
     default_configuration,
     local_folders,
@@ -130,17 +131,14 @@ def _last_scan(db: Session, project: Project) -> dict | None:
 
 
 def _github_connection(db: Session, user: User) -> GitHubConnection:
-    conn = db.query(GitHubConnection).filter_by(user_id=user.id).one_or_none()
+    conn = github_connections.connection(db, user)
     if conn is None or conn.status != "CONNECTED":
         raise ApiError(409, "github_not_connected", "Connect GitHub first.")
     return conn
 
 
 def _github_failure(db: Session, conn: GitHubConnection, exc: GitHubError) -> ApiError:
-    if exc.auth_failed:  # E3.16: the App was uninstalled or suspended
-        conn.status = "INVALID"
-        db.commit()
-    return github.api_error(exc)
+    return github_connections.failure(db, conn, exc)  # E3.16
 
 
 @router.get("/projects", response_model=list[ProjectOut])

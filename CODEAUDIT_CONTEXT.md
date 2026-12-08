@@ -18,20 +18,54 @@ findings, fix generation, delivery. In the worker: snapshot (M6), index (M5), an
 M11, M12) under the orchestrator (M7), aggregation (M13), validation. M10 runs offline and only
 supplies the model.
 
-**R3. Backend layers and placement.**
+**R3. Backend layers and placement (layered architecture, approved 8 Dec 2026).** Each layer
+calls only the layers below it. `backend/tests/test_architecture.py` enforces the import table on
+every `app/` module (function-local imports included) and fails the build on a violation.
 
-| Layer | Directory | Responsibility | May call |
+| # | Layer | Directory | Responsibility |
 | --- | --- | --- | --- |
-| Routes | `backend/app/api/routes/` | HTTP: request/response schemas (Pydantic), status codes, `ApiError` | services, deps, models for simple reads |
-| Dependencies | `backend/app/api/deps.py` | Session check (`get_auth`, `current_user`) | services/sessions |
-| Services | `backend/app/services/` | Business rules, ownership checks, transactions | models, core, analysis, fixes, llm |
-| Models | `backend/app/models/` | SQLAlchemy tables (SDS 3.5); one file per area | base only |
-| Core | `backend/app/core/` | Config, DB engine, errors, hashing, encryption, migrations | nothing in app |
-| Analysis | `backend/app/analysis/` | Snapshot, index, orchestrator, analysers, aggregator | models, core |
-| Fixes / LLM | `backend/app/fixes/`, `backend/app/llm/` | Fix context, prompts, validation; one class per provider behind `llm/base.py` | analysis, core |
-| Worker | `backend/app/worker/` | Celery app and task entry points | services, analysis, fixes |
-| Migrations | `backend/alembic/versions/` | One migration per schema change, dated file name | — |
-| ML pipeline | `backend/pipeline/` | Offline M10 only; never imported by the app | app.ml |
+| 1 | Presentation | `api/routes/`, `api/deps.py`, `api/cookies.py`, `schemas/` | HTTP only: parse the request, call one service, map the result to a response schema and status code. No queries, no `commit`, no business rules |
+| 2 | Services | `services/` | Business rules, ownership checks (404 for another user's data), the transaction (`commit`/`rollback`), enqueueing worker tasks |
+| 3 | Engines | `analysis/`, `fixes/`, `ml/`, `llm/` | Analysis pipeline, analysers, fix generation and validation, model inference, LLM providers |
+| 4 | Repositories | `repositories/` | Data access: queries, row locks, advisory locks, `add`/`delete`/`flush`. Never `commit` |
+| 4 | Integrations | `integrations/` | External systems: GitHub REST and App (`github.py`), SMTP (`email.py`), ZIP checks (`archives.py`) |
+| 5 | Models | `models/` | SQLAlchemy tables (SDS 3.5) |
+| 6 | Core | `core/` | Config, DB engine, errors, hashing, encryption, migrations |
+| — | Worker | `worker/` | Celery entry points; calls services and engines |
+| — | Migrations | `alembic/versions/` | One migration per schema change, dated file name |
+| — | ML pipeline | `backend/pipeline/` | Offline M10 only; never imported by the app |
+
+Allowed imports (a package may always import itself):
+
+| Package | May import |
+| --- | --- |
+| `core` | nothing else in `app` |
+| `models` | core |
+| `integrations` | core |
+| `repositories` | models, core |
+| engines (`analysis`, `fixes`, `ml`, `llm`) | other engines, repositories, integrations, models, core |
+| `services` | engines, repositories, integrations, models, core, `worker.tasks` (function-local, to enqueue) |
+| `schemas` | services, models, core, `analysis` (rule catalogue only) |
+| `api` | schemas, services, models (type hints and simple attribute reads), core |
+| `worker` | services, engines, models, core |
+| `main` | api, core |
+
+Rules for new code:
+- A route never imports `sqlalchemy` except `Session` for the dependency, and never calls
+  `select`, `db.query`, `db.add`, `db.delete`, `db.execute` or `db.commit`.
+- A query used by more than one service lives in `repositories/<area>.py`; a service doesn't
+  build `select()` itself for Module 1 tables.
+- Only services commit. Repositories `flush` when an ID is needed.
+- Engines (`analysis`, `fixes`) never import `services`; what they need from Module 1 they read
+  through `repositories/` (for example `repositories.github_connections.for_user`).
+- External calls go through `integrations/`; a service turns their errors into `ApiError`.
+- Response shaping lives in `schemas/` (`XOut.from_...` constructors), not in routes.
+
+**Migration status.** Module 1 is fully on the layers (P.14). Other modules move when they are
+next changed, Module 8 first; each move deletes its entries from `LEGACY` in
+`tests/test_architecture.py`. Current legacy entries: `fixes/generator.py` and
+`fixes/validator.py` import services (M4); `api/routes/projects.py`, `scans.py` and
+`findings.py` import `analysis` and `integrations` and still hold queries (M2, M3, M6).
 
 **R4. Frontend placement.** `pages/<area>/` one component per screen or tab (mockup IDs in
 comments), `components/` shared UI, `api/` one client per backend area, `auth/` session state,
@@ -39,9 +73,11 @@ comments), `components/` shared UI, `api/` one client per backend area, `auth/` 
 
 **R5. Module boundaries.** Analysers share the `Analyser` interface (`analysis/base.py`) and
 don't import each other, the frontend, GitHub or LLM code. GitHub calls live only in
-`services/github.py`; LLM calls only in `llm/`. Repository acquisition (`analysis/snapshot.py`)
+`integrations/github.py` (services reach them through `services/github_connections.py`); LLM
+calls only in `llm/`; SMTP only in `integrations/email.py`. Repository acquisition (`analysis/snapshot.py`)
 is separate from analysis. Module 1 code owns users, sessions, reset tokens, GitHub connections,
-local repositories and provider keys; other modules read them through services, never write them.
+local repositories and provider keys; other modules read them through `repositories/` or
+Module 1 services, never write them.
 
 **R6. API conventions.** JSON REST under `/api`, no version prefix (the frontend and API ship
 together). Errors are `ApiError` → `{"detail": {"code", "message", "fields"?}}`. Every route
@@ -58,7 +94,7 @@ requirement the existing stack can't meet, and is recorded in the registry.
 
 **R9. Restrictions.** No webhooks or automatic scans; no execution of repository code; no
 repository-provided config for tools; no duplicate APIs, tables or services for an existing
-responsibility; no circular imports between modules; no generic frameworks or extra layers.
+responsibility; no circular imports between modules; no generic frameworks or layers beyond R3.
 
 **R10. Decisions and open questions.**
 - Approved: hosting on Vercel, Neon and Upstash (owner's choice); uploads in 4 MB parts;
@@ -94,17 +130,26 @@ responsibility; no circular imports between modules; no generic frameworks or ex
 | File | `api/routes/uploads.py` | Uploads in parts | API / M1 | Modified (Phase 9: one size limit over all of a user's pending parts) |
 | File | `backend/tests/test_module1_integration.py` | Module 1 workflows A to F, cross-user checks, Phase 9 regression | Tests / M1 | New (Phase 9); Phase 10 added error-leak, reset-link logging and storage-failure tests |
 | File | `backend/tests/test_archives.py` | ZIP validation cases | Tests / M1, M6 | Modified (Phase 10: empty archive, exactly 500 files, unparseable Python, directories only) |
-| File | `api/routes/ai.py` | Provider keys, fixes, validations, deliveries | API / M1, M4 | Existing |
+| File | `api/routes/ai.py` | Fixes, validations, deliveries | API / M4 | Modified (P.14: provider-key routes moved to `llm_providers.py`) |
+| File | `api/routes/llm_providers.py` | `/api/me/llm-providers` list, save, delete, default (paths unchanged) | API / M1 | New (P.14) |
+| File | `api/cookies.py` | Session cookie set/clear | API / M1 | New (P.14) |
 | File | `api/routes/projects.py`, `scans.py`, `findings.py`, `health.py` | Projects, scans, findings, health | API / M2, M3 | Existing (`projects.py`: rule catalogue needs a session, Phase 3) |
-| File | `services/sessions.py`, `accounts.py`, `email.py` | Sessions, account deletion and its running-work check, SMTP | Service / M1 | Modified (`accounts.py`, Phase 4) |
-| File | `services/github.py` | GitHub App and REST calls, repository access check | Service / M1, M6 | Modified (Phase 5: API version 2026-03-10, `ensure_repository`, `RepositoryNotAccessible`, `api_error`; only installation-level 403/404 or any 401 end the connection; `get_repository` removed) |
-| File | `services/repositories.py`, `archives.py`, `storage.py` | Local repositories, ZIP checks, file storage | Service / M1, M6 | Modified (`repositories.py`, Phase 6: `version_scan_numbers`, `github_projects_by_repo`) |
-| File | `services/provider_keys.py` | Key verification, storage, defaults; the only place keys are encrypted or decrypted (`api_key_for` for Module 4) | Service / M1 | Modified (Phase 8: safe error per failure kind, key format check, per-user lock, `api_key_for`) |
+| File | `services/sessions.py`, `accounts.py` | Sessions, account deletion and its running-work check | Service / M1 | Modified (P.14: queries and locks moved to `repositories/users.py`) |
+| File | `services/auth.py`, `profile.py` | Register, login, logout, password recovery; profile, password, settings, deletion | Service / M1 | New (P.14: business rules moved out of `routes/auth.py`, `routes/me.py`) |
+| File | `services/github_connections.py` | GitHub connection workflow: link installation, refresh, branches, revoke, `failure()` for GitHub errors | Service / M1, M6 | New (P.14) |
+| File | `services/local_repositories.py`, `uploads.py` | Local repositories and versions; uploads in parts | Service / M1 | New (P.14; replaces `services/repositories.py`) |
+| File | `integrations/github.py` | GitHub App and REST calls, repository access check | Integration / M1, M6 | Moved in P.14 from `services/github.py` (Phase 5 changes kept) |
+| File | `integrations/archives.py`, `integrations/email.py` | ZIP checks; SMTP | Integration / M1, M6 | Moved in P.14 from `services/` |
+| File | `repositories/storage.py` | Archive storage (`stored_files`) | Repository / M1, M6 | Moved in P.14 from `services/storage.py` |
+| File | `repositories/users.py`, `projects.py`, `fixes.py`, `github_connections.py`, `local_repositories.py`, `provider_keys.py` | Queries, row locks and the account advisory lock for Module 1 tables | Repository / M1 | New (P.14) |
+| File | `services/provider_keys.py` | Key verification, storage, defaults; the only place keys are encrypted or decrypted (`api_key_for` for Module 4) | Service / M1 | Modified (Phase 8; P.14: queries through `repositories/provider_keys.py`) |
 | File | `llm/base.py`, `llm/http.py`, `llm/anthropic.py` | Provider interface and adapters | LLM / M4 | Modified (Phase 8: `MODEL_UNAVAILABLE` kind for 404, auth errors drop the provider's text) |
 | File | `fixes/generator.py` | Fix generation | Fixes / M4 | Modified (Phase 8: gets the key through `provider_keys.api_key_for`) |
 | File | `frontend/src/pages/settings/AIProvidersTab.tsx` | MK3.4 AI Providers tab | Frontend / M1 | Modified (Phase 8: Retry only for temporary failures; default-save error shown inline; Phase 10: provider icons as in MK3.4) |
 | File | `services/projects.py`, `scans.py`, `findings.py`, `exports.py`, `fixes.py`, `validations.py`, `deliveries.py` | Other modules' business rules | Service / M2–M4 | Existing (`deliveries.py`: takes the account work lock first during PR creation, Phase 4) |
 | File | `schemas/auth.py` | Auth and profile request/response bodies, password rule | API / M1 | Modified (blank login password, Phase 3) |
+| File | `schemas/github.py`, `local_repositories.py`, `provider_keys.py` | Module 1 response and request bodies (moved out of routes) | API / M1 | New (P.14) |
+| File | `tests/test_architecture.py` | R3 import table, legacy allowlist, Module 1 routes free of queries | Test / all | New (P.14) |
 | File | `models/user.py` | users, sessions, password_reset_tokens | Model / M1 | Modified (theme CHECK) |
 | File | `models/repository.py` | github_connections, local_repositories, repository_versions, stored_files | Model / M1 | Modified (CHECKs) |
 | File | `models/ai.py` | provider_keys, fix_suggestions, llm_requests, validations, deliveries | Model / M1, M4 | Modified (provider_keys CHECKs) |
@@ -140,7 +185,7 @@ group with arrow keys, filter chips), `LocalReposTab.tsx`, `GitHubTab.tsx`, `AIP
 (layout as in MK3.2 to MK3.4), `lib/format.ts` (dates as "21 Oct 2026"), `index.css` and
 `App.test.tsx` (Phase 10 acceptance tests).
 
-**Dependencies (all existing; none added in Phases 2 to 5)**
+**Dependencies (all existing; none added in Phases 2 to 10 or P.14)**
 
 | Package | Purpose | Layer / module |
 | --- | --- | --- |
@@ -219,9 +264,15 @@ Modular monolith. One backend codebase serves the API and the worker.
 
 - `frontend/src`: `pages/` (one folder per screen group), `components/`, `api/` (one client
   per resource), `auth/`, `theme/`.
-- `backend/app/api/routes`: HTTP layer (auth, me, projects, local_repositories, uploads, github,
-  scans, findings, ai, health). Ownership checks in `api/deps.py` and services.
-- `backend/app/services`: business logic for projects, scans, validations and so on.
+- **Layered backend (R3):** presentation (`api/routes`, `api/deps.py`, `api/cookies.py`,
+  `schemas/`) → services (`services/`) → engines (`analysis/`, `fixes/`, `ml/`, `llm/`) →
+  repositories (`repositories/`) and integrations (`integrations/`) → models → core.
+  `tests/test_architecture.py` enforces the import direction. Module 1 is fully layered; the
+  other modules move when next changed (R3 migration status).
+- `backend/app/api/routes`: HTTP layer (auth, me, llm_providers, projects, local_repositories,
+  uploads, github, scans, findings, ai, health).
+- `backend/app/services`: business rules and transactions; `backend/app/repositories`: queries
+  and locks; `backend/app/integrations`: GitHub, SMTP, ZIP checks.
 - `backend/app/analysis`: `snapshot.py` (repository acquisition), `index.py` (RepositoryIndex),
   `orchestrator.py`, `analysers/` (static, ml, architecture, standards), `aggregator.py`,
   `pr_comments.py`.
@@ -305,10 +356,10 @@ module, with test files). Summary:
 
 ## H. Current development state
 
-- **Last completed task:** Module 1 Phase 10, security, QA and acceptance (branch
-  `m1-phase10-acceptance`). Module 1 (FE-1 to FE-5) is complete and was accepted by the owner
-  after a live run on 5 Dec 2026 (see P.13).
-- **Current task:** none; waiting for the owner's next phase prompt.
+- **Last completed task:** P.14 layered architecture refactor of Module 1 (branch
+  `layered-architecture`, stacked on `m1-phase10-acceptance`). Module 1 (FE-1 to FE-5) was
+  accepted by the owner on 5 Dec 2026 (P.13).
+- **Current task:** none; next is Module 8 (Static Analysis Engine), built on the R3 layers.
 - **Files being modified:** none.
 - **Limitations:** production can't run scans until the worker is deployed; no ML model; GitHub
   App not registered.
@@ -368,13 +419,14 @@ module, with test files). Summary:
 | Archives stored in Postgres (`STORAGE_BACKEND=database`) | API and worker share no disk | Object storage | Simple; fine at 50 MB limits |
 | Reset email sent in the request | Vercel may freeze the instance after the response | Background task | Slightly slower request |
 | ML preprocessing with `ast` instead of tree-sitter | Same data-flow edges without a native dependency | tree-sitter | Documented deviation from SI-5 |
+| Layered architecture with an import test (P.14) | Owner's request, 8 Dec 2026: routes held queries and engines imported services | Keep the modular layout | Module 1 moved now; other modules when next changed; `LEGACY` list shrinks to empty |
 | PR creation marked by a Postgres advisory transaction lock per user | PR creation runs inside the request and stores no status; the lock ends with the transaction, even on a crash | A status column on deliveries | No schema change; deletion checks it without waiting |
 
 ## M. Testing and verification
 
 - **Commands:** `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` (needs a role that can create databases, for `tests/test_schema.py`);
   `cd frontend && npm run lint && npm run build && npm test`.
-- **Last results:** Phase 10 local run on `m1-phase10-acceptance`: backend 349 passed, frontend 99 passed; ruff, format, oxlint, tsc and build clean. Phase 9 run: backend 342, frontend 92. Run on branch `m1-phase8-llm-keys`: backend 334 passed, frontend 92
+- **Last results:** P.14 local run on `layered-architecture`: backend 353 passed (349 + 4 architecture tests); ruff and format clean; frontend not changed (API paths unchanged), last result 99 passed. Phase 10 local run on `m1-phase10-acceptance`: backend 349 passed, frontend 99 passed; ruff, format, oxlint, tsc and build clean. Phase 9 run: backend 342, frontend 92. Run on branch `m1-phase8-llm-keys`: backend 334 passed, frontend 92
   passed. Phase 7 run: backend 321 passed, frontend 90 passed. Phase 6 run: backend 305 passed, frontend 90 passed. Phase 5 run: backend 301 passed, frontend 83 passed. Phase 4 run on `m1-phase4-profile`: backend 288 passed, frontend 74
   passed. Phase 3 local run: backend 269 passed, frontend 70 passed. CI on commit `0c5485d` (merged as `59853d2`): backend, frontend and Vercel
   preview checks passed. Earlier full local run: backend 244 passed, frontend 64 passed.
@@ -972,6 +1024,52 @@ E3.12, E3.13, E3.28 to E3.30 were the live-only items).
 - `ConfirmButton` for destructive actions.
 - The user's default findings filters (`user.default_findings_filters`).
 
+### P.14 Layered architecture refactor, Module 1 (8 Dec 2026)
+
+The owner asked to move the project to a layered architecture, starting with Module 1 and the
+rules ("Module 1 + rules now, rest later"). No behaviour, API path, table or dependency changed.
+
+**Moves (git history kept):** `services/github.py` → `integrations/github.py`,
+`services/email.py` → `integrations/email.py`, `services/archives.py` →
+`integrations/archives.py`, `services/storage.py` → `repositories/storage.py`.
+`services/repositories.py` was split into `services/local_repositories.py`,
+`services/uploads.py`, `repositories/local_repositories.py` and `repositories/projects.py`.
+
+**New repositories:** `users.py` (users, sessions, reset tokens, row lock, account advisory
+lock), `projects.py`, `fixes.py`, `github_connections.py`, `local_repositories.py`,
+`provider_keys.py`.
+
+**New services:** `auth.py` (register, login, logout, recovery), `profile.py` (profile,
+password, settings, deletion), `github_connections.py` (link installation, refresh, branches,
+revoke, one `failure()` for GitHub errors used by projects and scans too),
+`local_repositories.py`, `uploads.py`.
+
+**Presentation:** routes `auth`, `me`, `github`, `local_repositories`, `uploads` and the new
+`llm_providers` (provider-key routes split out of `ai.py`, same `/api/me/llm-providers` paths)
+hold no queries or commits. Bodies moved to `schemas/github.py`, `schemas/local_repositories.py`,
+`schemas/provider_keys.py`; cookie helpers to `api/cookies.py`.
+
+**Other modules touched only to keep them working:** `analysis/orchestrator.py`,
+`analysis/snapshot.py`, `analysis/pr_comments.py`, `services/scans.py`,
+`services/deliveries.py` read the GitHub connection through
+`repositories.github_connections.for_user` (engines no longer import Module 1 services);
+`api/routes/projects.py` and `scans.py` use `services.github_connections`.
+
+**Guard:** `tests/test_architecture.py` checks the R3 import table for every module, fails on
+stale `LEGACY` entries, and checks that the Module 1 routes contain no query or transaction
+calls. A deliberate violation in `routes/me.py` was tried and caught.
+
+**What the next module can rely on (replaces the list at the end of P.13):**
+- `current_user` and the session cookie (`api/deps.py`, `api/cookies.py`).
+- `services/local_repositories.py` and `services/github_connections.py` for repository sources;
+  engines use `repositories/github_connections.py` and `repositories/storage.py`.
+- `integrations/github.py` for GitHub REST calls (engines and services only, never routes).
+- `provider_keys.api_key_for` for Module 4.
+- Module 8: the analyser is `analysis/analysers/static.py` (engine layer) and must pass
+  `test_architecture.py`; its routes and services follow R3.
+
+**Tests:** backend 353 passed; ruff and format clean. Frontend unchanged.
+
 ## O. Next tasks
 
 1. Module 1 accepted (5 Dec 2026); nothing left for it.
@@ -979,4 +1077,5 @@ E3.12, E3.13, E3.28 to E3.30 were the live-only items).
    validations, deliveries).
 3. Seeded 2,000-finding benchmark for filter, sort and export (PER-2, PER-6).
 4. UI-6 notifications and Esc on the remaining dialogs (UI-7).
-5. Start the next module once the owner sends its phase prompt; Module 1's interfaces are listed at the end of P.13.
+5. Module 8 (Static Analysis Engine) on the R3 layers; move each other module onto the layers
+   when it is next changed and delete its `LEGACY` entries. Module 1's interfaces are listed in P.14.
