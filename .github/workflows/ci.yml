@@ -37,6 +37,8 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run alembic upgrade head
       - run: uv run alembic check
+      - name: Layered architecture rules
+        run: uv run pytest -q tests/architecture
       - run: uv run pytest -q
 
   frontend:
@@ -54,4 +56,6 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
+      - name: Layered architecture rules
+        run: npx vitest run tests/architecture
       - run: npm test
