@@ -1,0 +1,255 @@
+"""Scan Orchestrator and Job Manager (Module 7, FR12).
+
+Runs in the Celery worker. Moves a scan through Preparing Snapshot -> Indexing -> Analysing
+-> Aggregating and ends it as Completed, Completed with Warnings or Failed (Figure 3.19).
+Findings are written only in the final step, in one transaction, so a scan that fails or
+times out never changes finding statuses (FR12.7).
+"""
+
+import logging
+import time
+from datetime import UTC, datetime
+
+from app.business.entities import Project, Scan, ScanAnalyserCoverage
+from app.business.rules.registry import get_analyser
+from app.business.services.analysis import aggregator, pr_comments
+from app.business.services.analysis.base import AnalysisContext, config_hash
+from app.business.services.analysis.index import build_index
+from app.business.services.analysis.snapshot import Snapshot, SnapshotError, prepare
+from app.business.transactions import UnitOfWork
+from app.persistence.github import client as github
+from app.persistence.repositories import github_connections
+from app.persistence.repositories import projects as projects_repo
+from app.persistence.repositories import scans as scans_repo
+
+log = logging.getLogger(__name__)
+
+
+TIMED_OUT = "Exceeded the 30-minute limit."
+
+
+class ScanTimeout(Exception):
+    pass
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _stage(uow: UnitOfWork, scan: Scan, stage: str) -> None:
+    scan.current_stage = stage
+    scans_repo.save(uow, scan)
+    uow.commit()
+
+
+def fail(uow: UnitOfWork, scan_id: int, reason: str, warnings: list | None = None) -> None:
+    """End the scan as Failed. Anything not yet committed (such as findings) is discarded."""
+    uow.rollback()
+    scan = scans_repo.get(uow, scan_id)
+    if scan is None:
+        return
+    scan.status = "FAILED"
+    scan.failure_reason = reason
+    scan.finished_at = _now()
+    if warnings is not None:
+        scan.warnings = warnings
+    scans_repo.save(uow, scan)
+    for run in scans_repo.runs(uow, scan_id):
+        if run.status == "RUNNING":
+            run.status = "FAILED"
+            run.error_message = reason
+            scans_repo.save_run(uow, run)
+    uow.commit()
+
+
+def _changed_files(uow: UnitOfWork, project: Project, scan: Scan) -> dict[str, github.ChangedFile]:
+    conn = github_connections.for_user(uow, project.user_id)
+    if conn is None or conn.status != "CONNECTED":
+        raise SnapshotError("GitHub authorization required.")
+    try:
+        files = github.compare(
+            conn.installation_id,
+            project.github_repo_full_name or "",
+            scan.base_revision or "",
+            scan.head_revision or "",
+        )
+    except github.GitHubError as exc:
+        if exc.auth_failed:
+            conn.status = "INVALID"
+            github_connections.save(uow, conn)
+            uow.commit()
+        raise SnapshotError(f"GitHub error: {exc}") from exc
+    return {f.path: f for f in files if f.status != "removed" and f.path.endswith(".py")}
+
+
+def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> None:
+    scan = scans_repo.get(uow, scan_id)
+    if scan is None or scan.status != "QUEUED":
+        return
+    project = projects_repo.get(uow, scan.project_id)
+    if project is None:
+        return
+    config = scan.config_snapshot
+    scan.status = "RUNNING"
+    scan.started_at = _now()
+    scans_repo.save(uow, scan)
+    uow.commit()
+
+    def check_time() -> None:
+        if deadline is not None and time.monotonic() > deadline:
+            raise ScanTimeout
+
+    snapshot: Snapshot | None = None
+    try:
+        _stage(uow, scan, "PREPARING_SNAPSHOT")
+        diff = config.get("diff")
+        changed: dict[str, github.ChangedFile] | None = None
+        try:
+            ref = scan.head_revision if diff else None
+            snapshot = prepare(uow, project, config["exclusions"], ref=ref)
+            if diff:
+                changed = _changed_files(uow, project, scan)
+        except SnapshotError as exc:
+            fail(uow, scan.id, str(exc))
+            return
+        scan.head_revision = snapshot.revision
+        scans_repo.save(uow, scan)
+        check_time()
+
+        _stage(uow, scan, "INDEXING")
+        index = build_index(snapshot.root, snapshot.target_files)
+        warnings: list[dict] = [
+            {
+                "type": "PARSE_FAILED",
+                "file": f.path,
+                "message": f"{f.path} could not be parsed ({f.message}).",
+            }
+            for f in index.parse_failures
+        ]
+        if not index.by_path:
+            fail(uow, scan.id, "No Python file could be parsed.", warnings)
+            return
+        check_time()
+
+        _stage(uow, scan, "ANALYSING")
+        targets = [p for p in snapshot.target_files if p in index.by_path]
+        if changed is not None:
+            # FR6.13: only changed Python files are analysed; the index keeps the whole
+            # repository as context (imports, duplicates, unused code).
+            targets = [p for p in targets if p in changed]
+            scan.changed_file_count = len(targets)
+            if not targets:
+                warnings.append(
+                    {"type": "NO_CHANGED_FILES", "message": "No changed Python files to analyse."}
+                )
+        ctx = AnalysisContext(
+            root=snapshot.root,
+            index=index,
+            target_files=targets,
+            rule_settings=config["rule_settings"],
+            thresholds=config["thresholds"],
+            architecture=config["architecture"],
+        )
+        rule_hash = config_hash(config["rule_settings"])
+        results = {}
+        failed = 0
+        runs = scans_repo.runs(uow, scan.id)
+        for run in runs:
+            analyser = get_analyser(run.analyser)
+            run.status = "RUNNING"
+            scans_repo.save_run(uow, run)
+            scans_repo.save(uow, scan)
+            uow.commit()
+            started = time.monotonic()
+            try:
+                if analyser is None:
+                    raise RuntimeError("analyser is not installed on this server")
+                result = analyser.run(ctx)
+            except ScanTimeout:
+                raise
+            except Exception as exc:  # FR12.6: record and carry on with the others
+                log.exception("Analyser %s failed on scan %s", run.analyser, scan.id)
+                run.status = "FAILED"
+                run.error_message = str(exc)[:500] or type(exc).__name__
+                run.duration_ms = int((time.monotonic() - started) * 1000)
+                failed += 1
+                warnings.append(
+                    {
+                        "type": "ANALYSER_FAILED",
+                        "analyser": run.analyser,
+                        "message": f"{run.analyser} failed: {run.error_message}. "
+                        "Its findings will not be marked Fixed in this scan.",
+                    }
+                )
+                scans_repo.save_run(uow, run)
+                uow.commit()
+                check_time()
+                continue
+            run.status = "DONE"
+            run.duration_ms = int((time.monotonic() - started) * 1000)
+            results[run.analyser] = result.findings
+            threshold_hash = config_hash(
+                config["thresholds"] if run.analyser == "SE_STANDARDS" else None
+            )
+            covered = set(result.covered_files)
+            coverage = [
+                ScanAnalyserCoverage(
+                    scan_id=scan.id,
+                    analyser=run.analyser,
+                    file_path=path,
+                    coverage_status="ANALYSED" if path in covered else "SKIPPED",
+                    rule_config_hash=rule_hash,
+                    threshold_config_hash=threshold_hash,
+                )
+                for path in ctx.target_files
+            ] + [
+                ScanAnalyserCoverage(
+                    scan_id=scan.id,
+                    analyser=run.analyser,
+                    file_path=failure.path,
+                    coverage_status="PARSE_FAILED",
+                )
+                for failure in index.parse_failures
+            ]
+            scans_repo.save_run(uow, run)
+            scans_repo.add_coverage(uow, coverage)
+            uow.commit()
+            check_time()
+
+        if failed == len(runs):
+            fail(uow, scan.id, "Every selected analyser failed.", warnings)
+            return
+
+        _stage(uow, scan, "AGGREGATING")
+        normalised = aggregator.normalise(results, config["rule_settings"])
+        summary = aggregator.apply(uow, scan, normalised, config["rule_settings"])
+        summary["parsed_files"] = len(index.by_path)
+        summary["unparsable_files"] = len(index.parse_failures)
+        scan.summary = summary
+        scans_repo.save(uow, scan)
+        uow.commit()  # findings are saved before anything is posted to GitHub
+        if diff and diff.get("pr_comments") and changed is not None:
+            posted, failed = pr_comments.post(uow, project, scan, changed)
+            scan.summary = {**summary, "pr_comments_posted": posted}
+            if failed:
+                warnings.append(
+                    {
+                        "type": "PR_COMMENTS_FAILED",
+                        "message": f"{failed} PR comment{'s' if failed != 1 else ''} could not "
+                        f"be posted to #{scan.pr_number}.",
+                    }
+                )
+        scan.warnings = warnings
+        scan.status = "COMPLETED_WITH_WARNINGS" if warnings else "COMPLETED"
+        scan.current_stage = None
+        scan.finished_at = _now()
+        scans_repo.save(uow, scan)
+        uow.commit()
+    except ScanTimeout:
+        fail(uow, scan.id, TIMED_OUT)
+    except Exception as exc:
+        log.exception("Scan %s crashed", scan_id)
+        fail(uow, scan.id, f"Internal error: {type(exc).__name__}")
+    finally:
+        if snapshot is not None:
+            snapshot.cleanup()

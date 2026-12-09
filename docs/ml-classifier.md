@@ -28,7 +28,7 @@ Projects can disable these rules or override their severity in Project Settings 
 ## How a scan uses it
 
 1. Every function and method in the target files becomes one sample: its docstring and its code
-   with comments and the docstring removed (`app/ml/preprocess.py`). Functions over 400 lines
+   with comments and the docstring removed (`app/business/services/analysis/ml_preprocess.py`). Functions over 400 lines
    are skipped. Nested functions stay part of the function that contains them.
 2. The code's data flow is computed as in GraphCodeBERT: each variable use "comes from" the
    definitions that can reach it, and each assignment target is "computed from" the variables
@@ -38,7 +38,7 @@ Projects can disable these rules or override their severity in Project Settings 
    inputs are shortened as in training: the docstring to 64 subwords, the code so that up to
    128 data-flow nodes still fit, then the nodes to what is left (FR14.2).
 4. The model's attention follows the data-flow graph and a node's embedding is the mean of its
-   code tokens (`app/ml/model.py`).
+   code tokens (`app/persistence/ml/model.py`).
 5. The most likely class is reported only if it is a defect and its confidence is at or above
    the threshold (FR14.4, FR14.5). The finding covers the whole function and its evidence holds
    the function name, the top three model scores, the threshold and the model version.
@@ -67,7 +67,7 @@ An export is refused, with the reason shown in the Start Scan dialog, when:
 - its threshold is not between 0 and 1, or its input length is over 512;
 - PyTorch or Transformers is not installed.
 
-Any change to what `app/ml/preprocess.py` produces must bump `PREPROCESSING_VERSION`, and models
+Any change to what `app/business/services/analysis/ml_preprocess.py` produces must bump `PREPROCESSING_VERSION`, and models
 must then be re-exported.
 
 ## Export format
@@ -95,7 +95,10 @@ installed the rule catalogue shows 0.72.
 
 ## Offline pipeline (Module 10)
 
-`backend/pipeline` builds the dataset, fine-tunes and calibrates the model, and evaluates it.
+`backend/pipeline` holds the command-line entry points that build the dataset, fine-tune and
+calibrate the model, and evaluate it. The workflows themselves are in
+`app/business/services/evaluation/`; dataset files and the PyTorch training loop are in
+`app/persistence/filesystem/datasets.py` and `app/persistence/ml/training.py`.
 It imports the runtime's preprocessing, so training and scanning prepare inputs the same way.
 Run it from `backend/` after `uv sync --extra ml`; a GPU speeds up training but is optional.
 

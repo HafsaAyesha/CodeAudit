@@ -3,6 +3,10 @@
 The working context for CodeAudit development. Read it before each task and update it after.
 Detailed requirements stay in their source documents; this file points to them.
 
+**Architecture (read first).** "CodeAudit MUST follow strict four-layer architecture. No alternative architectural pattern or hybrid architecture may be introduced. Every new file, class, service, workflow and integration must belong to one of the approved layers. All dependencies must follow the approved downward layer hierarchy. Any architectural deviation requires explicit approval." The full rules, directory structure, module mapping
+and enforcement are in [docs/architecture/LAYERED_ARCHITECTURE.md](docs/architecture/LAYERED_ARCHITECTURE.md).
+Every coding agent must read that document before implementing any feature or modifying code.
+
 ## APPROVED ARCHITECTURE RULES
 
 Derived from the SDS (Chapter 3: 3.1 to 3.3 architecture, 3.4 design models, 3.5 data design)
@@ -18,75 +22,66 @@ findings, fix generation, delivery. In the worker: snapshot (M6), index (M5), an
 M11, M12) under the orchestrator (M7), aggregation (M13), validation. M10 runs offline and only
 supplies the model.
 
-**R3. Backend layers and placement (layered architecture, approved 8 Dec 2026).** Each layer
-calls only the layers below it. `backend/tests/test_architecture.py` enforces the import table on
-every `app/` module (function-local imports included) and fails the build on a violation.
+**R3. Strict four-layer architecture (approved 8 Dec 2026, P.15).** Presentation → Business
+Logic → Persistence → Database, in the backend (`app/presentation`, `app/business`,
+`app/persistence`, PostgreSQL) and the frontend (`src/presentation`, `src/business`,
+`src/persistence`, the backend API). Entry points outside the stack: `app/main.py` (startup and
+wiring), `app/workers` (Celery tasks that call business workflows), `backend/pipeline` (M10
+command-line scripts that call business). `app/core/config.py` holds settings.
 
-| # | Layer | Directory | Responsibility |
-| --- | --- | --- | --- |
-| 1 | Presentation | `api/routes/`, `api/deps.py`, `api/cookies.py`, `schemas/` | HTTP only: parse the request, call one service, map the result to a response schema and status code. No queries, no `commit`, no business rules |
-| 2 | Services | `services/` | Business rules, ownership checks (404 for another user's data), the transaction (`commit`/`rollback`), enqueueing worker tasks |
-| 3 | Engines | `analysis/`, `fixes/`, `ml/`, `llm/` | Analysis pipeline, analysers, fix generation and validation, model inference, LLM providers |
-| 4 | Repositories | `repositories/` | Data access: queries, row locks, advisory locks, `add`/`delete`/`flush`. Never `commit` |
-| 4 | Integrations | `integrations/` | External systems: GitHub REST and App (`github.py`), SMTP (`email.py`), ZIP checks (`archives.py`) |
-| 5 | Models | `models/` | SQLAlchemy tables (SDS 3.5) |
-| 6 | Core | `core/` | Config, DB engine, errors, hashing, encryption, migrations |
-| — | Worker | `worker/` | Celery entry points; calls services and engines |
-| — | Migrations | `alembic/versions/` | One migration per schema change, dated file name |
-| — | ML pipeline | `backend/pipeline/` | Offline M10 only; never imported by the app |
-
-Allowed imports (a package may always import itself):
-
-| Package | May import |
+| Code in | May import |
 | --- | --- |
-| `core` | nothing else in `app` |
-| `models` | core |
-| `integrations` | core |
-| `repositories` | models, core |
-| engines (`analysis`, `fixes`, `ml`, `llm`) | other engines, repositories, integrations, models, core |
-| `services` | engines, repositories, integrations, models, core, `worker.tasks` (function-local, to enqueue) |
-| `schemas` | services, models, core, `analysis` (rule catalogue only) |
-| `api` | schemas, services, models (type hints and simple attribute reads), core |
-| `worker` | services, engines, models, core |
-| `main` | api, core |
+| backend presentation | business, core |
+| backend business | persistence, core (the unit of work only through `business/transactions.py`) |
+| backend persistence | core; from business only `entities`, `enums`, `exceptions` (data mapper) |
+| workers | business, core, `persistence.redis` (Celery app, task names) |
+| `main.py` | presentation, persistence, core |
+| `pipeline/` | business, core |
+| frontend presentation | presentation, business, styles |
+| frontend business | business, persistence |
+| frontend persistence | persistence, `business/entities` |
 
-Rules for new code:
-- A route never imports `sqlalchemy` except `Session` for the dependency, and never calls
-  `select`, `db.query`, `db.add`, `db.delete`, `db.execute` or `db.commit`.
-- A query used by more than one service lives in `repositories/<area>.py`; a service doesn't
-  build `select()` itself for Module 1 tables.
-- Only services commit. Repositories `flush` when an ID is needed.
-- Engines (`analysis`, `fixes`) never import `services`; what they need from Module 1 they read
-  through `repositories/` (for example `repositories.github_connections.for_user`).
-- External calls go through `integrations/`; a service turns their errors into `ApiError`.
-- Response shaping lives in `schemas/` (`XOut.from_...` constructors), not in routes.
+Rules for new code (details and placement in LAYERED_ARCHITECTURE.md sections 5 and 6):
+- Routers parse the request, call one business function and shape the response. Bodies live in
+  `presentation/api/schemas/`.
+- Business services take a `UnitOfWork` first, work on entity dataclasses, raise
+  `BusinessError(ErrorKind.X, code, message)` and commit. No FastAPI, SQLAlchemy, SQL, Redis,
+  provider SDKs, subprocesses or direct file I/O.
+- Repositories take the unit of work, return entities and never commit.
+- External systems, files, ZIP, tools and PyTorch are reached only through `app/persistence`.
+- Long work: business dispatches `persistence/redis/jobs.dispatch(NAME, ...)`; the task in
+  `workers/tasks/` opens a unit of work and calls the business workflow, nothing more.
+- No function-local imports of app code, no `importlib`/`__import__`, no dynamic `import()`.
+- Frontend pages use `business/services/*`; only `persistence/api` imports axios; only
+  `persistence/storage` uses browser storage.
+- Enforced by `backend/tests/architecture/test_layers.py` and
+  `frontend/tests/architecture/layers.test.ts`, run in CI as "Layered architecture rules".
 
-**Migration status.** Module 1 is fully on the layers (P.14). Other modules move when they are
-next changed, Module 8 first; each move deletes its entries from `LEGACY` in
-`tests/test_architecture.py`. Current legacy entries: `fixes/generator.py` and
-`fixes/validator.py` import services (M4); `api/routes/projects.py`, `scans.py` and
-`findings.py` import `analysis` and `integrations` and still hold queries (M2, M3, M6).
+**R4. Frontend placement.** `presentation/pages/<area>/` one component per screen or tab
+(mockup IDs in comments), `presentation/components/` shared UI and display formatting,
+`presentation/layouts/` shells, `presentation/navigation/` route guards, `business/` services,
+hooks, state, rules and entities, `persistence/` API client, endpoints, storage and
+configuration, `app/` routes, providers and bootstrap. Data comes only from the API.
 
-**R4. Frontend placement.** `pages/<area>/` one component per screen or tab (mockup IDs in
-comments), `components/` shared UI, `api/` one client per backend area, `auth/` session state,
-`layouts/` shells, `theme/` theme, `lib/` pure helpers. Data comes only from the API.
-
-**R5. Module boundaries.** Analysers share the `Analyser` interface (`analysis/base.py`) and
-don't import each other, the frontend, GitHub or LLM code. GitHub calls live only in
-`integrations/github.py` (services reach them through `services/github_connections.py`); LLM
-calls only in `llm/`; SMTP only in `integrations/email.py`. Repository acquisition (`analysis/snapshot.py`)
-is separate from analysis. Module 1 code owns users, sessions, reset tokens, GitHub connections,
-local repositories and provider keys; other modules read them through `repositories/` or
-Module 1 services, never write them.
+**R5. Module boundaries.** Analysers share the `Analyser` interface
+(`business/services/analysis/base.py`), are listed in `business/rules/registry.py` and don't
+import each other, the frontend, GitHub or LLM code. GitHub calls live only in
+`persistence/github/client.py`, LLM calls only in `persistence/llm/`, SMTP only in
+`persistence/email/smtp.py`, tool processes only in `persistence/static_tools/`. Repository
+acquisition (`business/services/analysis/snapshot.py`) is separate from analysis. Module 1 code
+owns users, sessions, reset tokens, GitHub connections, local repositories and provider keys;
+other modules read them through their repositories or Module 1 services, never write them.
 
 **R6. API conventions.** JSON REST under `/api`, no version prefix (the frontend and API ship
-together). Errors are `ApiError` → `{"detail": {"code", "message", "fields"?}}`. Every route
+together). Business raises `BusinessError(kind, ...)`; `presentation/exception_handlers` maps the
+kind to the status and the body `{"detail": {"code", "message", "fields"?}}`. Every route
 that takes an ID loads it through an ownership-checking service (`owned_project` and
 equivalents) and answers 404 for another user's data. Long work returns 202 and is polled.
 
 **R7. Data rules.** Every user-owned table links to `users` directly or through `projects` with
 `ON DELETE CASCADE` (SDS 3.5). Enumerated columns get database CHECK constraints. Schema changes
-go through Alembic only; `tests/test_schema.py` must show the migrations equal the models.
+go through Alembic only (`app/persistence/database/migrations`); `tests/integration/test_schema.py`
+must show the migrations equal the models.
 Passwords Argon2, keys Fernet, session and reset tokens stored as SHA-256 hashes.
 
 **R8. Technology.** Only the stack in section C and the registry below. A new dependency needs a
@@ -94,7 +89,7 @@ requirement the existing stack can't meet, and is recorded in the registry.
 
 **R9. Restrictions.** No webhooks or automatic scans; no execution of repository code; no
 repository-provided config for tools; no duplicate APIs, tables or services for an existing
-responsibility; no circular imports between modules; no generic frameworks or layers beyond R3.
+responsibility; no circular imports between modules; no generic frameworks, patterns or layers beyond R3.
 
 **R10. Decisions and open questions.**
 - Approved: hosting on Vercel, Neon and Upstash (owner's choice); uploads in 4 MB parts;
@@ -111,95 +106,58 @@ responsibility; no circular imports between modules; no generic frameworks or la
 
 ## PROJECT FILE AND DEPENDENCY REGISTRY
 
-**Backend (`backend/app`)**
+**Backend (`backend/app`).** The full structure and the module-by-module mapping are in
+LAYERED_ARCHITECTURE.md sections 3 and 7. Where each responsibility lives:
 
-| Item | Location | Responsibility | Layer / module | Status |
-| --- | --- | --- | --- | --- |
-| File | `main.py` | App factory, CORS, routers, migrations on start | API | Existing |
-| File | `core/config.py` | Settings from environment | Core | Existing |
-| File | `core/db.py` | Engine and sessions | Core | Existing |
-| File | `core/errors.py` | `ApiError` format | Core | Existing |
-| File | `core/security.py` | Argon2 hashing, token hashing | Core / M1 | Existing |
-| File | `core/crypto.py` | Fernet encryption of keys and tokens | Core / M1 | Existing |
-| File | `core/migrations.py` | Alembic upgrade under an advisory lock | Core | Existing |
-| File | `api/deps.py` | `get_auth`, `current_user` | API / M1 | Existing |
-| File | `api/routes/auth.py` | Register, login, logout, recovery | API / M1 | Existing |
-| File | `api/routes/me.py` | Profile, password, settings, deletion, running-jobs check | API / M1 | Modified (Phase 4: `GET /api/me/running-jobs`, deletion checks running work first, email race answers 409) |
-| File | `api/routes/github.py` | GitHub connection and repositories | API / M1, M6 | Modified (Phase 5: callback keeps the installation through the OAuth step, owner-approval requests, access check on branches) |
-| File | `api/routes/local_repositories.py` | Local repositories and versions | API / M1 | Modified (Phase 6: `VersionOut.scan_numbers`; Phase 7: per-version archive keys, rejected parts removed, name race 409, version row lock) |
-| File | `api/routes/uploads.py` | Uploads in parts | API / M1 | Modified (Phase 9: one size limit over all of a user's pending parts) |
-| File | `backend/tests/test_module1_integration.py` | Module 1 workflows A to F, cross-user checks, Phase 9 regression | Tests / M1 | New (Phase 9); Phase 10 added error-leak, reset-link logging and storage-failure tests |
-| File | `backend/tests/test_archives.py` | ZIP validation cases | Tests / M1, M6 | Modified (Phase 10: empty archive, exactly 500 files, unparseable Python, directories only) |
-| File | `api/routes/ai.py` | Fixes, validations, deliveries | API / M4 | Modified (P.14: provider-key routes moved to `llm_providers.py`) |
-| File | `api/routes/llm_providers.py` | `/api/me/llm-providers` list, save, delete, default (paths unchanged) | API / M1 | New (P.14) |
-| File | `api/cookies.py` | Session cookie set/clear | API / M1 | New (P.14) |
-| File | `api/routes/projects.py`, `scans.py`, `findings.py`, `health.py` | Projects, scans, findings, health | API / M2, M3 | Existing (`projects.py`: rule catalogue needs a session, Phase 3) |
-| File | `services/sessions.py`, `accounts.py` | Sessions, account deletion and its running-work check | Service / M1 | Modified (P.14: queries and locks moved to `repositories/users.py`) |
-| File | `services/auth.py`, `profile.py` | Register, login, logout, password recovery; profile, password, settings, deletion | Service / M1 | New (P.14: business rules moved out of `routes/auth.py`, `routes/me.py`) |
-| File | `services/github_connections.py` | GitHub connection workflow: link installation, refresh, branches, revoke, `failure()` for GitHub errors | Service / M1, M6 | New (P.14) |
-| File | `services/local_repositories.py`, `uploads.py` | Local repositories and versions; uploads in parts | Service / M1 | New (P.14; replaces `services/repositories.py`) |
-| File | `integrations/github.py` | GitHub App and REST calls, repository access check | Integration / M1, M6 | Moved in P.14 from `services/github.py` (Phase 5 changes kept) |
-| File | `integrations/archives.py`, `integrations/email.py` | ZIP checks; SMTP | Integration / M1, M6 | Moved in P.14 from `services/` |
-| File | `repositories/storage.py` | Archive storage (`stored_files`) | Repository / M1, M6 | Moved in P.14 from `services/storage.py` |
-| File | `repositories/users.py`, `projects.py`, `fixes.py`, `github_connections.py`, `local_repositories.py`, `provider_keys.py` | Queries, row locks and the account advisory lock for Module 1 tables | Repository / M1 | New (P.14) |
-| File | `services/provider_keys.py` | Key verification, storage, defaults; the only place keys are encrypted or decrypted (`api_key_for` for Module 4) | Service / M1 | Modified (Phase 8; P.14: queries through `repositories/provider_keys.py`) |
-| File | `llm/base.py`, `llm/http.py`, `llm/anthropic.py` | Provider interface and adapters | LLM / M4 | Modified (Phase 8: `MODEL_UNAVAILABLE` kind for 404, auth errors drop the provider's text) |
-| File | `fixes/generator.py` | Fix generation | Fixes / M4 | Modified (Phase 8: gets the key through `provider_keys.api_key_for`) |
-| File | `frontend/src/pages/settings/AIProvidersTab.tsx` | MK3.4 AI Providers tab | Frontend / M1 | Modified (Phase 8: Retry only for temporary failures; default-save error shown inline; Phase 10: provider icons as in MK3.4) |
-| File | `services/projects.py`, `scans.py`, `findings.py`, `exports.py`, `fixes.py`, `validations.py`, `deliveries.py` | Other modules' business rules | Service / M2–M4 | Existing (`deliveries.py`: takes the account work lock first during PR creation, Phase 4) |
-| File | `schemas/auth.py` | Auth and profile request/response bodies, password rule | API / M1 | Modified (blank login password, Phase 3) |
-| File | `schemas/github.py`, `local_repositories.py`, `provider_keys.py` | Module 1 response and request bodies (moved out of routes) | API / M1 | New (P.14) |
-| File | `tests/test_architecture.py` | R3 import table, legacy allowlist, Module 1 routes free of queries | Test / all | New (P.14) |
-| File | `models/user.py` | users, sessions, password_reset_tokens | Model / M1 | Modified (theme CHECK) |
-| File | `models/repository.py` | github_connections, local_repositories, repository_versions, stored_files | Model / M1 | Modified (CHECKs) |
-| File | `models/ai.py` | provider_keys, fix_suggestions, llm_requests, validations, deliveries | Model / M1, M4 | Modified (provider_keys CHECKs) |
-| File | `models/project.py`, `scan.py` | Projects, configuration, scans, findings | Model / M2, M7, M13 | Existing |
-| File | `alembic/versions/20261129_7c1d2e3f4a5b_module_1_check_constraints.py` | Module 1 CHECK constraints | Migration / M1 | New |
-| File | `tests/test_schema.py` | Migrations equal models; Module 1 constraints | Test / M1 | New |
-| File | `tests/test_projects.py` | Projects, configuration; Phase 6 repository list tests | Test / M1, M2 | Modified (Phase 6: 4 tests added) |
-| File | `tests/test_github.py` | GitHub App connection, callback, access checks, credential exposure | Test / M1 | Modified (Phase 5: 13 tests added) |
-| File | `tests/test_profile.py` | Profile, password, settings, deletion and its restrictions | Test / M1 | Modified (Phase 4: 19 tests added) |
-| Directory | `analysis/`, `fixes/`, `llm/`, `ml/`, `worker/`, `../pipeline/` | See R3 | M4–M13 | Existing |
+| Item | Location | Responsibility | Layer / module |
+| --- | --- | --- | --- |
+| File | `main.py` | App factory, middleware, routers, request unit of work, migrations on start | Startup |
+| File | `core/config.py` | Settings from environment | Core |
+| Directory | `presentation/api/routers/` | `auth`, `me`, `llm_providers`, `github`, `local_repositories`, `uploads`, `projects`, `scans`, `findings`, `ai`, `health` | Presentation / all |
+| Directory | `presentation/api/schemas/` | Request and response bodies (`auth`, `github`, `local_repositories`, `provider_keys`, `projects`, `scans`, `findings`, `ai`) | Presentation |
+| Directory | `presentation/dependencies/` | `auth.py` (`get_auth`, `current_user`), `cookies.py`, `database.py` (`get_uow`) | Presentation / M1 |
+| Directory | `presentation/exception_handlers/`, `presentation/middleware/` | `BusinessError` → HTTP; CORS | Presentation |
+| Directory | `business/entities/`, `enums/`, `exceptions/` | Entity dataclasses, allowed values, `BusinessError`, `ErrorKind`, `DuplicateRecord` | Business |
+| File | `business/transactions.py` | `UnitOfWork` type, `new_unit_of_work()` for worker tasks | Business |
+| Directory | `business/rules/` | Rule catalogue (`catalogue.py`), analyser registry (`registry.py`) | Business / M8, M9, M11, M12 |
+| Directory | `business/services/authentication/`, `profile/`, `repositories/` | Auth, sessions, profile, provider keys, accounts; GitHub connections, local repositories, uploads | Business / M1, M6 |
+| Directory | `business/services/projects/`, `scans/`, `findings/`, `reports/` | Projects and configuration; scans; dashboard and findings; exports | Business / M2, M3, M7, M13 |
+| Directory | `business/services/analysis/` | Index, exclusions, snapshot, analysers, aggregator, PR comments, ML manifest and predictor, ML preprocessing | Business / M5, M6, M8, M9, M11, M12, M13 |
+| Directory | `business/services/fixes/` | Fix requests, validations, deliveries, context, prompt, edit application | Business / M4 |
+| Directory | `business/services/evaluation/` | Dataset building, metrics, training and evaluation workflows | Business / M10 |
+| Directory | `business/workflows/` | `scan.py`, `fix_generation.py`, `fix_validation.py` (run by the worker) | Business / M4, M7 |
+| Directory | `persistence/database/` | `models/`, `migrations/`, `session.py`, `unit_of_work.py`, `migrate.py` | Persistence / Database |
+| Directory | `persistence/repositories/`, `mappings/` | Queries and locks per area; ORM row ↔ entity | Persistence |
+| Directory | `persistence/github/`, `llm/`, `email/`, `redis/` | GitHub, LLM providers, SMTP, Celery dispatch | Persistence |
+| Directory | `persistence/filesystem/`, `storage/`, `static_tools/`, `ml/`, `security/` | Workspaces, ZIP, dataset files; archive storage; tool execution; model loading and training; hashing and encryption | Persistence |
+| Directory | `workers/` | `celery_app.py`, `tasks/scans.py`, `tasks/fixes.py`, `tasks/system.py` | Worker entry point |
+| Directory | `../pipeline/` | M10 command-line scripts, `labels.json` | Offline entry point |
+| Directory | `../tests/unit`, `integration`, `architecture`, `e2e` | Test suites | Tests |
 
-**Frontend (`frontend/src`)**: `pages/auth/*` and `pages/settings/*` (Module 1 screens MK1 to
-MK3.4), `pages/projects/*`, `pages/project/*` (other modules), `components/*`, `api/*`,
-`auth/*`, `layouts/*`, `theme/*`, `lib/*`. All existing. Phase 4 changed
-`pages/settings/ProfileTab.tsx` (E3.8 check on Delete Account, Danger zone text),
-`api/auth.ts` (`meApi.runningJobs`), `auth/auth.ts`, `auth/AuthProvider.tsx` and
-`auth/RequireAuth.tsx` (`endSession(notice)` so Log In notices survive the redirect),
-`App.test.tsx` and `pages/project/findings/findings.test.tsx`. Phase 5 changed
-`pages/settings/GitHubTab.tsx` (count follows Refresh, Authorize disabled while redirecting,
-revoke errors shown) and added `pages/settings/GitHubTab.test.tsx` (MK3.2 tests). Phase 6 changed `GitHubTab.tsx`
-("In project" instead of Create Project, name and visibility badge as in MK3.2),
-`LocalReposTab.tsx` ("Used by" column in version history as in MK3.3), `api/repositories.ts`
-(`project`, `scan_numbers`), `lib/format.ts` (`usedBy`), and added `LocalReposTab.test.tsx`.
-Phase 5 also changed `api/routes/projects.py`, `api/routes/scans.py`, `services/scans.py`
-(`require_github_repository`), `services/deliveries.py` and `analysis/snapshot.py` to check
-repository access on each operation, and `tests/test_validation.py` (delivery tests stub the check).
-Phase 10 (mockup and accessibility fixes, no new behaviour) changed `layouts/AuthLayout.tsx`
-(logo row, links below the card), `pages/auth/LoginPage.tsx`, `RegisterPage.tsx`,
-`ForgotPasswordPage.tsx`, `layouts/AppLayout.tsx` (sidebar icons and Log Out as in the
-mockups), `components/ConfirmButton.tsx` (`triggerClassName`; focus moves to Cancel, Esc
-cancels and returns focus), `pages/settings/ProfileTab.tsx` (two-column fields, theme radio
-group with arrow keys, filter chips), `LocalReposTab.tsx`, `GitHubTab.tsx`, `AIProvidersTab.tsx`
-(layout as in MK3.2 to MK3.4), `lib/format.ts` (dates as "21 Oct 2026"), `index.css` and
-`App.test.tsx` (Phase 10 acceptance tests).
+**Frontend (`frontend/src`).** `presentation/pages/auth/*` and `presentation/pages/settings/*`
+(Module 1 screens MK1 to MK3.4), `presentation/pages/projects/*`, `presentation/pages/project/*`
+(other modules), `presentation/components/*`, `presentation/layouts/*`,
+`presentation/navigation/RequireAuth.tsx`; `business/entities/*`, `services/*`, `hooks/*`,
+`state/*`, `rules/*`; `persistence/api/clients/http.ts`, `persistence/api/endpoints/*`,
+`persistence/storage/preferences.ts`, `persistence/configuration/api.ts`; `app/bootstrap/main.tsx`,
+`app/providers/*`, `app/routes/AppRoutes.tsx`; `styles/index.css`. The file-by-file history of
+Module 1 phases 2 to 10 refers to the paths before P.15; the P.15 record maps old paths to new.
 
-**Dependencies (all existing; none added in Phases 2 to 10 or P.14)**
+**Dependencies (all existing; none added in Phases 2 to 10, P.14 or P.15)**
 
 | Package | Purpose | Layer / module |
 | --- | --- | --- |
-| fastapi, uvicorn, pydantic, pydantic-settings, email-validator, python-multipart | API, validation, settings, form uploads | API |
-| sqlalchemy, psycopg, alembic | ORM, driver, migrations | Data |
-| celery[redis], redis | Job queue | Worker |
-| argon2-cffi, cryptography, pyjwt[crypto] | Password hashing, Fernet, GitHub App JWTs | Security / M1 |
-| httpx | GitHub, Gemini and OpenAI HTTP calls | M1, M4, M6 |
-| anthropic | Anthropic provider client (`llm/anthropic.py`) | M4 |
-| networkx | Dependency graphs | M5, M11 |
-| bandit, detect-secrets, pylint, mypy, pycodestyle, radon, vulture | Analysis tools (SI-6) | M8, M12 |
-| torch, transformers (optional `ml` extra) | GraphCodeBERT | M9, M10 |
+| fastapi, uvicorn, pydantic, pydantic-settings, email-validator, python-multipart | API, validation, settings, form uploads | Presentation, core |
+| sqlalchemy, psycopg, alembic | ORM, driver, migrations | Persistence |
+| celery[redis], redis | Job queue | Persistence (dispatch), worker |
+| argon2-cffi, cryptography, pyjwt[crypto] | Password hashing, Fernet, GitHub App JWTs | Persistence / M1 |
+| httpx | GitHub, Gemini and OpenAI HTTP calls | Persistence / M1, M4, M6 |
+| anthropic | Anthropic provider client (`persistence/llm/anthropic.py`) | Persistence / M4 |
+| networkx | Dependency graphs (pure computation) | Business / M5, M11 |
+| bandit, detect-secrets, pylint, mypy, pycodestyle, radon, vulture | Analysis tools (SI-6) | Persistence (`static_tools/`) / M8, M12 |
+| torch, transformers (optional `ml` extra) | GraphCodeBERT | Persistence (`ml/`) / M9, M10 |
 | pytest, ruff (dev) | Tests, lint, format | Dev |
-| react, react-dom, react-router, axios | Frontend | Frontend |
+| react, react-dom, react-router, axios | Frontend (axios only in `persistence/api`) | Frontend |
 | vite, typescript, vitest, testing-library, jsdom, oxlint (dev) | Build, tests, lint | Frontend |
 
 SDS Table 3.1 also names PyGithub and Recharts; neither is used (GitHub calls go through httpx;
@@ -260,25 +218,20 @@ Checked against the code on `main` (commit `59853d2`).
 
 ## D. Architecture overview
 
-Modular monolith. One backend codebase serves the API and the worker.
+Modular monolith in a strict four-layer architecture (R3, LAYERED_ARCHITECTURE.md). One backend
+codebase serves the API and the worker.
 
-- `frontend/src`: `pages/` (one folder per screen group), `components/`, `api/` (one client
-  per resource), `auth/`, `theme/`.
-- **Layered backend (R3):** presentation (`api/routes`, `api/deps.py`, `api/cookies.py`,
-  `schemas/`) → services (`services/`) → engines (`analysis/`, `fixes/`, `ml/`, `llm/`) →
-  repositories (`repositories/`) and integrations (`integrations/`) → models → core.
-  `tests/test_architecture.py` enforces the import direction. Module 1 is fully layered; the
-  other modules move when next changed (R3 migration status).
-- `backend/app/api/routes`: HTTP layer (auth, me, llm_providers, projects, local_repositories,
-  uploads, github, scans, findings, ai, health).
-- `backend/app/services`: business rules and transactions; `backend/app/repositories`: queries
-  and locks; `backend/app/integrations`: GitHub, SMTP, ZIP checks.
-- `backend/app/analysis`: `snapshot.py` (repository acquisition), `index.py` (RepositoryIndex),
-  `orchestrator.py`, `analysers/` (static, ml, architecture, standards), `aggregator.py`,
-  `pr_comments.py`.
-- `backend/app/fixes`: bounded context, prompt, generator, edit application, validator.
-- `backend/app/worker`: Celery app and tasks (scan, fix generation, validation).
-- **Scan flow:** API creates a Queued scan, then the worker takes a snapshot into a temporary
+- **Backend:** `app/presentation` (routers, schemas, dependencies, middleware, exception
+  handlers) → `app/business` (entities, enums, exceptions, rules, services per area, workflows)
+  → `app/persistence` (database models, migrations, session and unit of work, repositories,
+  mappings, GitHub, LLM, SMTP, Redis, filesystem, storage, static tools, ML) → PostgreSQL.
+- **Entry points:** `app/main.py`; `app/workers` (Celery tasks call `business/workflows`);
+  `backend/pipeline` (M10 scripts call `business/services/evaluation`).
+- **Frontend:** `src/presentation` (pages, components, layouts, navigation) → `src/business`
+  (services, hooks, state, rules, entities) → `src/persistence` (axios client, endpoints,
+  storage, configuration) → the API; `src/app` holds routes, providers and bootstrap.
+- **Scan flow:** the scans service creates a Queued scan and dispatches `codeaudit.run_scan`
+  through `persistence/redis/jobs.py`; the worker task calls `business/workflows/scan.py`, which takes a snapshot into a temporary
   workspace, builds the index, runs the selected analysers with bounded concurrency, and the
   aggregator matches findings to earlier scans and persists them. Statuses: Queued, Running,
   Completed, Completed with Warnings, Failed.
@@ -419,14 +372,16 @@ module, with test files). Summary:
 | Archives stored in Postgres (`STORAGE_BACKEND=database`) | API and worker share no disk | Object storage | Simple; fine at 50 MB limits |
 | Reset email sent in the request | Vercel may freeze the instance after the response | Background task | Slightly slower request |
 | ML preprocessing with `ast` instead of tree-sitter | Same data-flow edges without a native dependency | tree-sitter | Documented deviation from SI-5 |
-| Layered architecture with an import test (P.14) | Owner's request, 8 Dec 2026: routes held queries and engines imported services | Keep the modular layout | Module 1 moved now; other modules when next changed; `LEGACY` list shrinks to empty |
+| Layered architecture with an import test (P.14) | Owner's request, 8 Dec 2026: routes held queries and engines imported services | Keep the modular layout | Superseded by P.15 |
+| Strict four-layer architecture for the whole codebase (P.15) | Owner's master prompt, 8 Dec 2026 | Module-by-module migration (P.14) | All 13 modules, backend and frontend; business works on entity dataclasses through a unit of work; architecture tests in CI |
+| Business entities as dataclasses, ORM rows mapped in persistence | Business may not import ORM models | Pass ORM rows; Pydantic models | Repositories copy entity fields to rows on `save()` |
 | PR creation marked by a Postgres advisory transaction lock per user | PR creation runs inside the request and stores no status; the lock ends with the transaction, even on a crash | A status column on deliveries | No schema change; deletion checks it without waiting |
 
 ## M. Testing and verification
 
-- **Commands:** `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` (needs a role that can create databases, for `tests/test_schema.py`);
+- **Commands:** `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` (needs a role that can create databases, for `tests/integration/test_schema.py`);
   `cd frontend && npm run lint && npm run build && npm test`.
-- **Last results:** P.14 local run on `layered-architecture`: backend 353 passed (349 + 4 architecture tests); ruff and format clean; frontend not changed (API paths unchanged), last result 99 passed. Phase 10 local run on `m1-phase10-acceptance`: backend 349 passed, frontend 99 passed; ruff, format, oxlint, tsc and build clean. Phase 9 run: backend 342, frontend 92. Run on branch `m1-phase8-llm-keys`: backend 334 passed, frontend 92
+- **Last results:** P.15 local run on `strict-four-layers`: backend 382 passed (unit, integration, architecture, e2e); ruff and format clean; `alembic check` clean; frontend 103 passed (99 + 4 architecture), oxlint, tsc and build clean. P.14 local run on `layered-architecture`: backend 353 passed (349 + 4 architecture tests); ruff and format clean; frontend not changed (API paths unchanged), last result 99 passed. Phase 10 local run on `m1-phase10-acceptance`: backend 349 passed, frontend 99 passed; ruff, format, oxlint, tsc and build clean. Phase 9 run: backend 342, frontend 92. Run on branch `m1-phase8-llm-keys`: backend 334 passed, frontend 92
   passed. Phase 7 run: backend 321 passed, frontend 90 passed. Phase 6 run: backend 305 passed, frontend 90 passed. Phase 5 run: backend 301 passed, frontend 83 passed. Phase 4 run on `m1-phase4-profile`: backend 288 passed, frontend 74
   passed. Phase 3 local run: backend 269 passed, frontend 70 passed. CI on commit `0c5485d` (merged as `59853d2`): backend, frontend and Vercel
   preview checks passed. Earlier full local run: backend 244 passed, frontend 64 passed.
@@ -1070,6 +1025,87 @@ calls. A deliberate violation in `routes/me.py` was tried and caught.
 
 **Tests:** backend 353 passed; ruff and format clean. Frontend unchanged.
 
+### P.15 Strict four-layer architecture, whole codebase (8 Dec 2026)
+
+The owner's master prompt asked for one strict four-layer architecture across the backend and
+frontend (Presentation → Business Logic → Persistence → Database), for all 13 modules, enforced
+by tests. It replaces the P.14 layout. The audit is `docs/architecture/LAYERED_AUDIT.md`; the
+result is described in `docs/architecture/LAYERED_ARCHITECTURE.md`. No API path, response
+shape, table, migration or dependency changed: the OpenAPI document generated from the branch
+is identical to the one from `main`, and `alembic check` is clean.
+
+**Backend path map (old → new):** `api/routes/*` → `presentation/api/routers/*`; `schemas/*` →
+`presentation/api/schemas/*`; `api/deps.py`, `api/cookies.py` → `presentation/dependencies/`;
+`core/errors.py` (`ApiError`) → `business/exceptions/` (`BusinessError`, mapped to HTTP in
+`presentation/exception_handlers/`); `core/db.py` → `persistence/database/session.py`;
+`core/migrations.py` → `persistence/database/migrate.py`; `alembic/` →
+`persistence/database/migrations/`; `core/security.py`, `core/crypto.py` → `persistence/security/`;
+`models/` → `persistence/database/models/`; `repositories/` → `persistence/repositories/`
+(`storage.py` → `persistence/storage/file_store.py`); `integrations/github.py`, `email.py`,
+`archives.py` → `persistence/github/client.py`, `persistence/email/smtp.py`,
+`persistence/filesystem/archives.py`; `llm/` → `persistence/llm/`; `ml/model.py`, `manifest.py`
+→ `persistence/ml/` (manifest rules and the predictor → `business/services/analysis/ml_model.py`),
+`ml/preprocess.py` → `business/services/analysis/ml_preprocess.py`; `analysis/tools.py` →
+`persistence/static_tools/runner.py` (Radon, pycodestyle, Vulture calls →
+`persistence/static_tools/libraries.py`); `analysis/rules.py`, `registry.py` → `business/rules/`;
+`analysis/orchestrator.py` → `business/workflows/scan.py`; other `analysis/*` →
+`business/services/analysis/`; `fixes/generator.py`, `validator.py` →
+`business/workflows/fix_generation.py`, `fix_validation.py`; other `fixes/*` and
+`services/fixes.py`, `validations.py`, `deliveries.py` → `business/services/fixes/`; the other
+`services/*` → `business/services/<area>/`; `worker/` → `workers/` (tasks split into
+`tasks/scans.py`, `fixes.py`, `system.py`); `pipeline/common.py`, `metrics.py` and the workflow
+code of `dataset.py`, `train.py`, `evaluate.py` → `business/services/evaluation/`,
+`persistence/filesystem/datasets.py`, `persistence/ml/training.py`.
+
+**Frontend path map:** `pages/`, `components/`, `layouts/` → `presentation/…`;
+`auth/RequireAuth.tsx` → `presentation/navigation/`; `api/*.ts` types →
+`business/entities/`, calls → `persistence/api/endpoints/`, `api/client.ts` →
+`persistence/api/clients/http.ts`; pages use `business/services/*`; `auth/auth.ts`,
+`AuthProvider.tsx`, `theme/theme.ts` → `business/state/`; `theme/ThemeContext.tsx` →
+`app/providers/ThemeProvider.tsx` (storage via `persistence/storage/preferences.ts`);
+`components/useForm.ts`, `pages/project/settings/useTabSave.ts`, `pages/projects/project.ts` →
+`business/hooks/`; `lib/diff.ts` → `business/rules/`; `lib/format.ts`, `lib/scans.ts` →
+`presentation/components/format.ts`, `scanLabels.ts`; `App.tsx`, `main.tsx` →
+`app/routes/AppRoutes.tsx`, `app/bootstrap/main.tsx`; `index.css` → `styles/`.
+
+**How the layers talk:** business services receive a `UnitOfWork` and entity dataclasses;
+repositories map ORM rows to entities; `DuplicateRecord` replaces `IntegrityError` in business
+code; jobs go through `persistence/redis/jobs.dispatch` and worker tasks call the business
+workflows; all lazy service-to-service imports are gone (the analyser registry lists the
+analysers explicitly instead of registering them on import).
+
+**Deviations from the prompt's template (structure only):** routers are in
+`presentation/api/routers` without a `v1` folder, because the API has no version prefix (R6);
+`core/logging.py` and `core/bootstrap.py` are not created (startup is `main.py`, logging uses
+defaults); `persistence/security/` holds hashing and encryption; frontend `business/workflows`,
+`persistence/api/mappers` and `assets` don't exist yet because nothing belongs there.
+
+**Behaviour notes:** a scan that fails now keeps its warnings (they were lost on rollback
+before); re-reading a fix suggestion during generation flushes pending changes first, so
+cancelling several suggestions of one scan no longer drops all but the last.
+
+**Guard:** `backend/tests/architecture/test_layers.py` (import rules for `app/` and
+`pipeline/`, forbidden libraries per layer, no lazy or dynamic imports, migrations schema-only,
+worker tasks hand over to business, a planted-violation self-test) and
+`frontend/tests/architecture/layers.test.ts`. Both run in CI as "Layered architecture rules".
+The first run caught the ML manifest and predictor importing business from persistence, which
+was fixed.
+
+**Verification:** backend 382 passed; ruff and format clean; `alembic check` clean. Frontend 103
+passed; oxlint, tsc and build clean. The API and the Celery worker start; a registered user
+uploaded a repository and a STATIC + SE_STANDARDS scan completed through Redis and the worker
+with 3 findings. The three M10 scripts ran end to end on a tiny local model.
+
+**What the next module can rely on (replaces the lists in P.13 and P.14):**
+- `presentation/dependencies/auth.current_user` and `database.get_uow` in routers.
+- `business/services/projects/projects.owned_project` for ownership; `BusinessError` for errors.
+- `business/services/repositories/local_repositories` and `github_connections` for repository
+  sources; `business/services/analysis/snapshot.prepare` for a workspace.
+- `persistence/github/client.py` for GitHub REST calls (business only).
+- `business/services/profile/provider_keys.api_key_for` for Module 4.
+- Module 8: rule logic in `business/services/analysis/analysers/static.py` and `_ast_checks.py`;
+  tool processes in `persistence/static_tools/runner.py`.
+
 ## O. Next tasks
 
 1. Module 1 accepted (5 Dec 2026); nothing left for it.
@@ -1077,5 +1113,6 @@ calls. A deliberate violation in `routes/me.py` was tried and caught.
    validations, deliveries).
 3. Seeded 2,000-finding benchmark for filter, sort and export (PER-2, PER-6).
 4. UI-6 notifications and Esc on the remaining dialogs (UI-7).
-5. Module 8 (Static Analysis Engine) on the R3 layers; move each other module onto the layers
-   when it is next changed and delete its `LEGACY` entries. Module 1's interfaces are listed in P.14.
+5. Module 8 (Static Analysis Engine) work, following R3 and LAYERED_ARCHITECTURE.md: rule
+   logic in `business/services/analysis/analysers/static.py` and `_ast_checks.py`, tool
+   execution in `persistence/static_tools/runner.py`. Module 1's interfaces are listed in P.15.
