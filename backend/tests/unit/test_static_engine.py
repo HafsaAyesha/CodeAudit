@@ -619,3 +619,47 @@ def _code_defects(tmp_path_factory):
     if not _CODE_DEFECTS_RESULT:
         _CODE_DEFECTS_RESULT.update(analyse(tmp_path_factory.mktemp("defects"), CODE_DEFECTS))
     return _CODE_DEFECTS_RESULT
+
+
+# Module boundaries: M8 against M11 (architecture) and M12 (SE standards) -------------------
+
+
+def test_static_does_not_overlap_architecture_or_se_standards(tmp_path):
+    from app.business.rules.catalogue import RULES
+
+    write(
+        tmp_path,
+        {
+            "app/__init__.py": "",
+            "app/api/__init__.py": "",
+            "app/api/views.py": "def show():\n    return 1\n",
+            "app/db/__init__.py": "",
+            "app/db/models.py": (
+                "from app.api.views import show\n"  # exists, but DB may not use API
+                "from app.db.missing import thing\n"  # does not exist
+                "\n\n"
+                "def add(x, items=[]):\n"
+                '    """Add x."""\n'
+                "    items.append(x)\n"
+                "    return items, show, thing\n"
+            ),
+        },
+    )
+    ctx = context(tmp_path)
+    m = "app/db/models.py"
+    statics = {(r, line) for r, p, line in found("STATIC", ctx) if p == m}
+    arch = {(r, line) for r, p, line in found("ARCHITECTURE", ctx) if p == m}
+    se = found("SE_STANDARDS", ctx)
+    # CA-BUG-009 is about imports that do not resolve, never about allowed directions...
+    assert ("CA-BUG-009", 2) in statics and ("CA-BUG-009", 1) not in statics
+    # ...and M11 judges directions between modules that exist, never unresolved ones.
+    assert ("CA-ARCH-001", 1) in arch and not [k for k in arch if k[1] == 2]
+    # Mutable defaults belong to M8 (CA-REL-004) only; no M12 rule covers them.
+    assert ("CA-REL-004", 5) in statics
+    assert not [
+        f
+        for (_, p, line), f in se.items()
+        if p == m and line == 5 and "default" in f.message.lower()
+    ]
+    mutable = [r.id for r in RULES if "mutable" in f"{r.name} {r.description}".lower()]
+    assert mutable == ["CA-REL-004"]
