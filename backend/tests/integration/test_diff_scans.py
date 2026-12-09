@@ -7,6 +7,7 @@ import zipfile
 import httpx
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from app.persistence.database.models import Finding, PrComment
 from app.persistence.github import client as github
@@ -69,6 +70,10 @@ class RepoGitHub(TreeGitHub):
                 self.calls.append("review")
                 self.reviews.append(json.loads(request.content))
                 return httpx.Response(self.review_status, json={"id": 1})
+            if path.endswith("/reviews/1/comments"):
+                # GitHub's created inline comments, ids 100, 101, ... in the order sent
+                sent = self.reviews[-1]["comments"]
+                return httpx.Response(200, json=[{"id": 100 + i, **c} for i, c in enumerate(sent)])
             return httpx.Response(404)
         if path == prefix + "/issues/42/comments":
             self.issue_comments.append(json.loads(request.content))
@@ -188,7 +193,10 @@ def test_pull_request_comments(user_client, repo_gh, inline, db):
     assert review["commit_id"] == "b" * 40 and review["event"] == "COMMENT"
     assert review["comments"][0]["path"] == "app/a.py" and review["comments"][0]["line"] == 2
     assert "CA-SEC-001" in review["comments"][0]["body"]
-    assert db.scalar(select(PrComment)).pr_number == 42
+    posted = db.scalar(select(PrComment))
+    assert posted.pr_number == 42
+    # An inline comment keeps its own GitHub comment id and no review id (SDS 3.5.17).
+    assert (posted.github_comment_id, posted.github_review_id) == (100, None)
     # Scanning the PR again does not repeat the comment.
     start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
     again = user_client.get(f"/api/projects/{project_id}/scans/2").json()
@@ -224,13 +232,57 @@ def test_comment_failure_is_a_warning(user_client, repo_gh, inline, db):
     assert db.scalar(select(PrComment)) is None
 
 
-def test_inline_positions_rejected_falls_back_to_a_comment(user_client, repo_gh, inline):
+def test_inline_positions_rejected_falls_back_to_a_comment(user_client, repo_gh, inline, db):
     project_id = github_project(user_client, comments=True)
     repo_gh.review_status = 422
     start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
     body = user_client.get(f"/api/projects/{project_id}/scans/1").json()
     assert body["status"] == "COMPLETED"
     assert "app/a.py:2" in repo_gh.issue_comments[0]["body"]
+    posted = db.scalar(select(PrComment))
+    assert (posted.github_comment_id, posted.github_review_id) == (2, None)
+
+
+def test_findings_outside_the_diff_share_the_review_id(
+    user_client, repo_gh, inline, db, monkeypatch
+):
+    """Line 2 is added: an inline comment. Lines 6 and 10 are not: both are listed in the
+    review body and store the same review id."""
+    three = (
+        b"def run(x):\n    return eval(x)\n\n\n"
+        b"def two(y):\n    return eval(y)\n\n\n"
+        b"def three(z):\n    return eval(z)\n"
+    )
+    monkeypatch.setitem(FILES["b" * 40], "app/a.py", three)
+    project_id = github_project(user_client, comments=True)
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    body = user_client.get(f"/api/projects/{project_id}/scans/1").json()
+    assert body["summary"]["pr_comments_posted"] == 3, body
+    review = repo_gh.reviews[0]
+    assert [c["line"] for c in review["comments"]] == [2]
+    assert "app/a.py:6" in review["body"] and "app/a.py:10" in review["body"]
+    rows = {
+        (f.line_start, c.github_comment_id, c.github_review_id)
+        for c, f in db.execute(
+            select(PrComment, Finding).join(Finding, Finding.id == PrComment.finding_id)
+        ).all()
+    }
+    assert rows == {(2, 100, None), (6, None, 1), (10, None, 1)}
+
+
+def test_pr_comment_needs_exactly_one_github_id(user_client, repo_gh, inline, db):
+    project_id = github_project(user_client, comments=True)
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    posted = db.scalar(select(PrComment))
+    posted.github_review_id = 1  # now both ids are set
+    with pytest.raises(IntegrityError):
+        db.commit()
+    db.rollback()
+    posted = db.scalar(select(PrComment))
+    posted.github_comment_id = None  # now neither is set
+    with pytest.raises(IntegrityError):
+        db.commit()
+    db.rollback()
 
 
 def test_revisions_scan(user_client, repo_gh, inline):

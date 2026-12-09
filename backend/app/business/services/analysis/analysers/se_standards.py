@@ -1,4 +1,4 @@
-"""SE Standards module (Module 11, FR16): size, nesting, complexity, documentation, duplicates,
+"""SE Standards module (Module 12, FR16): size, nesting, complexity, documentation, duplicates,
 unused code, naming and PEP 8 layout, using the project's quality thresholds.
 
 Radon, Vulture and pycodestyle are used as libraries on the sources already in the index; they

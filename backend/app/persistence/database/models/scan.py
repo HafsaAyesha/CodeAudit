@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -146,7 +147,14 @@ class PrComment(Base):
     """A finding already posted to a Pull Request, so later scans of the PR don't repeat it."""
 
     __tablename__ = "pr_comments"
-    __table_args__ = (UniqueConstraint("project_id", "pr_number", "finding_id"),)
+    __table_args__ = (
+        UniqueConstraint("project_id", "pr_number", "finding_id"),
+        # An inline review comment has its own id; a finding listed in the review body
+        # shares the review's id. Exactly one of the two is stored (SDS 3.5.17).
+        CheckConstraint(
+            "num_nonnulls(github_comment_id, github_review_id) = 1", name="one_github_id"
+        ),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     project_id: Mapped[int] = mapped_column(
@@ -159,6 +167,8 @@ class PrComment(Base):
     scan_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("scans.id", ondelete="CASCADE"), nullable=False
     )
+    github_comment_id: Mapped[int | None] = mapped_column(BigInteger)
+    github_review_id: Mapped[int | None] = mapped_column(BigInteger)
     posted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
