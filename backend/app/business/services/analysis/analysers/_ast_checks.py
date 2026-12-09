@@ -203,6 +203,7 @@ def check(tree: ast.Module) -> list[Hit]:
         if isinstance(node, (ast.With, ast.AsyncWith))
         for item in node.items
     }
+    hits.extend(_check_secrets(tree))
     parents: dict[int, ast.AST] = {}
     for parent in ast.walk(tree):
         for child in ast.iter_child_nodes(parent):
@@ -218,7 +219,7 @@ def check(tree: ast.Module) -> list[Hit]:
                 hits.append(Hit("CA-REL-001", node, "Bare except: catches every exception."))
             if all(isinstance(s, ast.Pass) or _is_ellipsis(s) for s in node.body):
                 hits.append(Hit("CA-REL-002", node, "Exception is caught and silently ignored."))
-        elif isinstance(node, ast.Try) and node.finalbody:
+        elif isinstance(node, (ast.Try, ast.TryStar)) and node.finalbody:
             hits.extend(_check_finally(node, parents))
         elif isinstance(node, ast.Compare):
             hits.extend(_check_identity(node))
@@ -229,8 +230,6 @@ def check(tree: ast.Module) -> list[Hit]:
             if isinstance(test, ast.Constant) and not loop_forever:
                 state = "true" if test.value else "false"
                 hits.append(Hit("CA-BUG-011", node, f"Condition is always {state}."))
-        elif isinstance(node, ast.Assign):
-            hits.extend(_check_secret_assign(node))
         for block in _blocks(node):
             hits.extend(_unreachable(block))
     return hits
@@ -266,10 +265,12 @@ def _check_identity(node: ast.Compare) -> list[Hit]:
     return []
 
 
-def _check_finally(node: ast.Try, parents: dict[int, ast.AST]) -> list[Hit]:
+def _check_finally(node: ast.Try | ast.TryStar, parents: dict[int, ast.AST]) -> list[Hit]:
     hits = []
     for stmt in node.finalbody:
-        for inner in [stmt, *own_nodes(stmt)]:
+        # A function or class defined in finally has its own returns.
+        nested = isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        for inner in [stmt] if nested else [stmt, *own_nodes(stmt)]:
             if isinstance(inner, ast.Return) or (
                 isinstance(inner, ast.Break) and not _loop_between(inner, node, parents)
             ):
@@ -369,10 +370,14 @@ def _secret_name(name: str) -> bool:
 
 
 def possible_secrets(tree: ast.Module) -> list[ast.Constant]:
+    return [node for _, node in named_literals(tree)]
+
+
+def named_literals(tree: ast.Module) -> list[tuple[str, ast.Constant]]:
     """String literals assigned, passed as a keyword or used as a default for a name that looks
-    like a secret. Used to redact evidence even when CA-SEC-004 is off; deliberately broader
-    than the rule itself (no length or placeholder filter)."""
-    out: list[ast.Constant] = []
+    like a secret, with that name. possible_secrets() uses every one to redact evidence, even
+    when CA-SEC-004 is off; the rule itself filters out short values and placeholders."""
+    out: list[tuple[str, ast.Constant]] = []
 
     def literal(node: ast.AST | None) -> ast.Constant | None:
         if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)) and node.value:
@@ -407,21 +412,26 @@ def possible_secrets(tree: ast.Module) -> list[ast.Constant]:
         for name, value in pairs:
             found = literal(value)
             if found is not None and _secret_name(name):
-                out.append(found)
+                out.append((name.lower().rsplit(".", 1)[-1], found))
     return out
 
 
-def _check_secret_assign(node: ast.Assign) -> list[Hit]:
-    if not (isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)):
-        return []
-    value = node.value.value
-    if len(value) < 8 or " " in value or value.lower() in ("changeme", "password"):
-        return []
-    for target in node.targets:
-        name = dotted(target).lower().rsplit(".", 1)[-1]
-        if _secret_name(name):
-            return [Hit("CA-SEC-004", node, f"Hardcoded secret assigned to {name}.", extra=name)]
-    return []
+PLACEHOLDERS = {"changeme", "password", "changeit", "example", "xxxxxxxx", "secret", "token"}
+
+
+def _check_secrets(tree: ast.Module) -> list[Hit]:
+    """CA-SEC-004: a string of at least 8 characters, with no spaces and not a placeholder,
+    assigned, passed as a keyword, used as a default, used as a dict value or compared with
+    a secret-looking name."""
+    hits = []
+    for name, node in named_literals(tree):
+        value = node.value
+        if not isinstance(value, str):
+            continue
+        if len(value) < 8 or " " in value or value.lower() in PLACEHOLDERS:
+            continue
+        hits.append(Hit("CA-SEC-004", node, f"Hardcoded secret in {name}.", extra=name))
+    return hits
 
 
 def _check_call(call: ast.Call, in_with: set[int], parents: dict[int, ast.AST]) -> list[Hit]:

@@ -1,0 +1,39 @@
+{
+  "files": 300,
+  "lines": 45301,
+  "seconds": {
+    "index": 0.44,
+    "STATIC": 11.14,
+    "ARCHITECTURE": 0.0,
+    "SE_STANDARDS": 3.68
+  },
+  "total_seconds": 15.26,
+  "findings": {
+    "STATIC": 579,
+    "STATIC_by_rule": {
+      "CA-BUG-006": 72,
+      "CA-BUG-007": 73,
+      "CA-BUG-010": 73,
+      "CA-REL-001": 72,
+      "CA-REL-002": 72,
+      "CA-REL-003": 72,
+      "CA-REL-004": 72,
+      "CA-SEC-002": 73
+    },
+    "ARCHITECTURE": 0,
+    "SE_STANDARDS": 4412
+  },
+  "skipped": {
+    "ML": "No trained model is installed on this server."
+  },
+  "machine": {
+    "cpus_available": 2,
+    "python": "3.13.18",
+    "platform": "Linux-6.18.44-fc-v1422-x86_64-with-glibc2.39"
+  },
+  "peak_memory_mb": {
+    "benchmark_process": 119,
+    "largest_tool_process": 131
+  },
+  "per5_limit_seconds": 600
+}

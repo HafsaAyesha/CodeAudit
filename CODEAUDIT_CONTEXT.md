@@ -253,7 +253,7 @@ verified end to end in production, because the worker isn't deployed.
 | M5 Parser/Indexer | Verified | Discovery, exclusions, AST index, imports, parse errors, incremental update | None known | test_analysers, test_diff_scans |
 | M6 Repository Integration | Verified (fakes) | ZIP validation, uploads in parts, GitHub snapshots, compare, diff-aware scans | GitHub App not registered | test_archives, test_github, test_diff_scans |
 | M7 Scan Orchestrator | Verified | Lifecycle, bounded concurrency, per-analyser status, time limit, stale-job expiry | Worker not deployed | test_scans |
-| M8 Static Analysis | Verified | Security, correctness and reliability rules and tools | BO-3 recall not measured | test_analysers |
+| M8 Static Analysis | Verified | Security, correctness and reliability rules and tools; review corrections of 9 Dec 2026 (redaction boundary, reaching values, resource release, unreachable code, Bandit confirm-only) | CA-BUG-008 and CA-BUG-004 below 80% recall on the held-out split (tool limits); larger evaluation set needed | test_analysers, test_static_engine, test_static_pipeline |
 | M9 ML Classifier | Implemented | Preprocessing, batching, confidence threshold, findings | No trained model; off in production | test_ml (fake predictor) |
 | M10 Dataset/Evaluation | In Progress | Dataset filtering, splits, training, metrics, export | FR19.1 and FR19.2 partial, FR19.8 and FR19.9 not started | test_ml |
 | M11 Architecture Checker | Verified | Layer rules, cycles, mappings | BO-4 not measured | test_analysers |
@@ -294,7 +294,7 @@ module, with test files). Summary:
 | PER-2 sort/filter 2,000 findings within 2 s | Not measured | Server-side filtering, no pagination |
 | PER-3 archive validation within 5 s | Measured locally | Phase 10: validation and save of a small archive took 23 ms after the last part arrived. Not measured with a 50 MB archive on Vercel |
 | PER-4 Queued within 5 s | Implemented | Not measured |
-| PER-5 300 files, 4 analysers, 10 min | Not measured | |
+| PER-5 300 files, 4 analysers, 10 min | Measured locally, 3 of 4 analysers | 9 Dec 2026: 300 generated files (45,301 lines) in 15.3 s pinned to 2 CPUs (STATIC 11.1 s); ML skipped (no model). Not measured on the OE-6 worker. docs/module8-static-analysis.md |
 | PER-6 export 2,000 findings within 5 s | Not measured | |
 | SEC-1 no cross-account access | Partly verified | Module 1 endpoints fully covered (Phases 9 and 10: profile, settings, GitHub, local repositories, upload IDs, provider keys, project handoff); projects covered; scans, findings, fixes, validations not yet swept |
 | SEC-2 TLS everywhere | Implemented | Vercel HTTPS, `rediss://`, providers over HTTPS |
@@ -381,7 +381,7 @@ module, with test files). Summary:
 
 - **Commands:** `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` (needs a role that can create databases, for `tests/integration/test_schema.py`);
   `cd frontend && npm run lint && npm run build && npm test`.
-- **Last results:** P.15 local run on `strict-four-layers`: backend 382 passed (unit, integration, architecture, e2e); ruff and format clean; `alembic check` clean; frontend 103 passed (99 + 4 architecture), oxlint, tsc and build clean. P.14 local run on `layered-architecture`: backend 353 passed (349 + 4 architecture tests); ruff and format clean; frontend not changed (API paths unchanged), last result 99 passed. Phase 10 local run on `m1-phase10-acceptance`: backend 349 passed, frontend 99 passed; ruff, format, oxlint, tsc and build clean. Phase 9 run: backend 342, frontend 92. Run on branch `m1-phase8-llm-keys`: backend 334 passed, frontend 92
+- **Last results:** Module 8 review run on `module8-static-review` (9 Dec 2026): backend 448 passed; ruff and format clean; BO-3 held-out recall 96.5%, FPR 0.09%; PER-5 benchmark 15.3 s for 300 files (3 of 4 analysers). P.15 local run on `strict-four-layers`: backend 382 passed (unit, integration, architecture, e2e); ruff and format clean; `alembic check` clean; frontend 103 passed (99 + 4 architecture), oxlint, tsc and build clean. P.14 local run on `layered-architecture`: backend 353 passed (349 + 4 architecture tests); ruff and format clean; frontend not changed (API paths unchanged), last result 99 passed. Phase 10 local run on `m1-phase10-acceptance`: backend 349 passed, frontend 99 passed; ruff, format, oxlint, tsc and build clean. Phase 9 run: backend 342, frontend 92. Run on branch `m1-phase8-llm-keys`: backend 334 passed, frontend 92
   passed. Phase 7 run: backend 321 passed, frontend 90 passed. Phase 6 run: backend 305 passed, frontend 90 passed. Phase 5 run: backend 301 passed, frontend 83 passed. Phase 4 run on `m1-phase4-profile`: backend 288 passed, frontend 74
   passed. Phase 3 local run: backend 269 passed, frontend 70 passed. CI on commit `0c5485d` (merged as `59853d2`): backend, frontend and Vercel
   preview checks passed. Earlier full local run: backend 244 passed, frontend 64 passed.

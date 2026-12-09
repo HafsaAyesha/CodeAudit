@@ -54,3 +54,7 @@ def make_dir(path: str | Path) -> Path:
     out = Path(path)
     out.mkdir(parents=True, exist_ok=True)
     return out
+
+
+def read_json(path: str | Path) -> dict:
+    return json.loads(Path(path).read_text())

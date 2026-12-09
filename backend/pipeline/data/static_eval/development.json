@@ -1,0 +1,737 @@
+{
+ "cases": {
+  "bug001_bad_call.py": {
+   "code": "def go(x):\n    return proces(x)\n",
+   "expect": [
+    "CA-BUG-001"
+   ]
+  },
+  "bug001_bad_missing.py": {
+   "code": "def show():\n    print(undefined_value)\n",
+   "expect": [
+    "CA-BUG-001"
+   ]
+  },
+  "bug001_bad_typo.py": {
+   "code": "def total(items):\n    total_sum = sum(items)\n    return totl_sum\n",
+   "expect": [
+    "CA-BUG-001"
+   ]
+  },
+  "bug001_good.py": {
+   "code": "def total(items):\n    total_sum = sum(items)\n    return total_sum\n",
+   "expect": []
+  },
+  "bug001_good_builtin.py": {
+   "code": "def size(items):\n    return len(items)\n",
+   "expect": []
+  },
+  "bug001_good_global.py": {
+   "code": "LIMIT = 3\n\n\ndef cap(x):\n    return min(x, LIMIT)\n",
+   "expect": []
+  },
+  "bug002_bad_list.py": {
+   "code": "def add():\n    items = []\n    items.push(1)\n    return items\n",
+   "expect": [
+    "CA-BUG-002"
+   ]
+  },
+  "bug002_bad_module.py": {
+   "code": "import os\n\n\ndef join(a, b):\n    return os.pth.join(a, b)\n",
+   "expect": [
+    "CA-BUG-002"
+   ]
+  },
+  "bug002_bad_str.py": {
+   "code": "def shout():\n    x = 'abc'\n    return x.uppercase()\n",
+   "expect": [
+    "CA-BUG-002"
+   ]
+  },
+  "bug002_good.py": {
+   "code": "def shout():\n    x = 'abc'\n    return x.upper()\n",
+   "expect": []
+  },
+  "bug002_good_module.py": {
+   "code": "import os\n\n\ndef join(a, b):\n    return os.path.join(a, b)\n",
+   "expect": []
+  },
+  "bug002_good_unknown.py": {
+   "code": "def call(obj):\n    return obj.anything()\n",
+   "expect": []
+  },
+  "bug003_bad_extra.py": {
+   "code": "def f(a, b):\n    return a + b\n\n\ndef g():\n    return f(1, 2, 3)\n",
+   "expect": [
+    "CA-BUG-003"
+   ]
+  },
+  "bug003_bad_method.py": {
+   "code": "class A:\n    def m(self, x):\n        return x\n\n\ndef g():\n    return A().m()\n",
+   "expect": [
+    "CA-BUG-003"
+   ]
+  },
+  "bug003_bad_missing.py": {
+   "code": "def f(a, b):\n    return a + b\n\n\ndef g():\n    return f(1)\n",
+   "expect": [
+    "CA-BUG-003"
+   ]
+  },
+  "bug003_good.py": {
+   "code": "def f(a, b):\n    return a + b\n\n\ndef g():\n    return f(1, 2)\n",
+   "expect": []
+  },
+  "bug003_good_default.py": {
+   "code": "def f(a, b=2):\n    return a + b\n\n\ndef g():\n    return f(1)\n",
+   "expect": []
+  },
+  "bug003_good_star.py": {
+   "code": "def f(*args):\n    return args\n\n\ndef g():\n    return f(1, 2, 3)\n",
+   "expect": []
+  },
+  "bug004_bad_kw.py": {
+   "code": "def f(a):\n    return a\n\n\ndef g():\n    return f(a=1, c=2)\n",
+   "expect": [
+    "CA-BUG-004"
+   ]
+  },
+  "bug004_bad_method.py": {
+   "code": "class A:\n    def m(self, x):\n        return x\n\n\ndef g():\n    return A().m(x=1, y=2)\n",
+   "expect": [
+    "CA-BUG-004"
+   ]
+  },
+  "bug004_bad_typo.py": {
+   "code": "def connect(host, port):\n    return host, port\n\n\ndef g():\n    return connect(host='x', prot=1)\n",
+   "expect": [
+    "CA-BUG-003",
+    "CA-BUG-004"
+   ]
+  },
+  "bug004_good.py": {
+   "code": "def f(a, b):\n    return a\n\n\ndef g():\n    return f(a=1, b=2)\n",
+   "expect": []
+  },
+  "bug004_good_kwargs.py": {
+   "code": "def g(**kw):\n    return kw\n\n\ndef h():\n    return g(c=2)\n",
+   "expect": []
+  },
+  "bug004_good_kwonly.py": {
+   "code": "def f(a, *, b):\n    return a + b\n\n\ndef g():\n    return f(1, b=2)\n",
+   "expect": []
+  },
+  "bug005_bad_arg.py": {
+   "code": "def f(n: int) -> int:\n    return n\n\n\ndef g() -> int:\n    return f('3')\n",
+   "expect": [
+    "CA-BUG-005"
+   ]
+  },
+  "bug005_bad_assign.py": {
+   "code": "def f() -> None:\n    count: int = 'a'\n    print(count)\n",
+   "expect": [
+    "CA-BUG-005"
+   ]
+  },
+  "bug005_bad_return.py": {
+   "code": "def f() -> int:\n    return 'x'\n",
+   "expect": [
+    "CA-BUG-005"
+   ]
+  },
+  "bug005_good.py": {
+   "code": "def f(n: int) -> int:\n    return n + 1\n",
+   "expect": []
+  },
+  "bug005_good_str.py": {
+   "code": "def f(name: str) -> str:\n    return 'hi ' + name\n",
+   "expect": []
+  },
+  "bug005_good_untyped.py": {
+   "code": "def f(n):\n    return n + 1\n",
+   "expect": []
+  },
+  "bug006_bad_bare.py": {
+   "code": "def f(x):\n    if x:\n        return 1\n    return\n",
+   "expect": [
+    "CA-BUG-006"
+   ]
+  },
+  "bug006_bad_falloff.py": {
+   "code": "def f(x):\n    if x:\n        return 1\n",
+   "expect": [
+    "CA-BUG-006"
+   ]
+  },
+  "bug006_bad_loop.py": {
+   "code": "def find(items, k):\n    for i in items:\n        if i == k:\n            return i\n",
+   "expect": [
+    "CA-BUG-006"
+   ]
+  },
+  "bug006_good.py": {
+   "code": "def f(x):\n    if x:\n        return 1\n    return 0\n",
+   "expect": []
+  },
+  "bug006_good_gen.py": {
+   "code": "def f(x):\n    if x:\n        return\n    yield 1\n",
+   "expect": []
+  },
+  "bug006_good_raise.py": {
+   "code": "def f(x):\n    if x:\n        return 1\n    raise ValueError(x)\n",
+   "expect": []
+  },
+  "bug007_bad_ifelse.py": {
+   "code": "def f(x):\n    if x:\n        return 1\n    else:\n        return 2\n    print(x)\n",
+   "expect": [
+    "CA-BUG-007"
+   ]
+  },
+  "bug007_bad_raise.py": {
+   "code": "def f(x):\n    raise ValueError(x)\n    print(x)\n",
+   "expect": [
+    "CA-BUG-007"
+   ]
+  },
+  "bug007_bad_return.py": {
+   "code": "def f(x):\n    return x\n    print(x)\n",
+   "expect": [
+    "CA-BUG-007"
+   ]
+  },
+  "bug007_good_break.py": {
+   "code": "def f(items):\n    for i in items:\n        if i:\n            break\n        print(i)\n    return items\n",
+   "expect": []
+  },
+  "bug007_good_onebranch.py": {
+   "code": "def f(x):\n    if x:\n        return 1\n    print(x)\n    return 2\n",
+   "expect": []
+  },
+  "bug007_good_try.py": {
+   "code": "def f(x):\n    try:\n        return int(x)\n    except ValueError:\n        print(x)\n    return 0\n",
+   "expect": []
+  },
+  "bug008_bad_before.py": {
+   "code": "def f():\n    print(v)\n    v = 1\n    return v\n",
+   "expect": [
+    "CA-BUG-008"
+   ]
+  },
+  "bug008_bad_branch.py": {
+   "code": "def f(ok):\n    if ok:\n        v = 1\n    print(v)\n",
+   "expect": [
+    "CA-BUG-008"
+   ]
+  },
+  "bug008_bad_try.py": {
+   "code": "def f(x):\n    try:\n        n = int(x)\n    except ValueError:\n        print(x)\n    return n\n",
+   "expect": [
+    "CA-BUG-008"
+   ]
+  },
+  "bug008_good.py": {
+   "code": "def f(ok):\n    if ok:\n        v = 1\n    else:\n        v = 2\n    print(v)\n",
+   "expect": []
+  },
+  "bug008_good_init.py": {
+   "code": "def f(ok):\n    v = 0\n    if ok:\n        v = 1\n    print(v)\n",
+   "expect": []
+  },
+  "bug008_good_try.py": {
+   "code": "def f(x):\n    try:\n        n = int(x)\n    except ValueError:\n        n = 0\n    return n\n",
+   "expect": []
+  },
+  "bug010_bad_bytes.py": {
+   "code": "def f(b):\n    return b is b'x'\n",
+   "expect": [
+    "CA-BUG-010"
+   ]
+  },
+  "bug010_bad_int.py": {
+   "code": "def f(n):\n    return n is not 1000\n",
+   "expect": [
+    "CA-BUG-010"
+   ]
+  },
+  "bug010_bad_str.py": {
+   "code": "def f(status):\n    return status is 'ok'\n",
+   "expect": [
+    "CA-BUG-010"
+   ]
+  },
+  "bug010_good_bool.py": {
+   "code": "def f(x):\n    return x is True\n",
+   "expect": []
+  },
+  "bug010_good_eq.py": {
+   "code": "def f(status):\n    return status == 'ok'\n",
+   "expect": []
+  },
+  "bug010_good_none.py": {
+   "code": "def f(x):\n    return x is None\n",
+   "expect": []
+  },
+  "bug011_bad_if0.py": {
+   "code": "def f():\n    if 0:\n        print('never')\n",
+   "expect": [
+    "CA-BUG-011"
+   ]
+  },
+  "bug011_bad_str.py": {
+   "code": "def f():\n    if 'debug':\n        print('always')\n",
+   "expect": [
+    "CA-BUG-011"
+   ]
+  },
+  "bug011_bad_while.py": {
+   "code": "def f():\n    while False:\n        print('never')\n",
+   "expect": [
+    "CA-BUG-011"
+   ]
+  },
+  "bug011_good_name.py": {
+   "code": "DEBUG = False\n\n\ndef f():\n    if DEBUG:\n        print('debug')\n",
+   "expect": []
+  },
+  "bug011_good_true.py": {
+   "code": "def f(items):\n    while True:\n        if not items:\n            break\n        items.pop()\n",
+   "expect": []
+  },
+  "bug011_good_var.py": {
+   "code": "def f(x):\n    if x:\n        print(x)\n",
+   "expect": []
+  },
+  "rel001_bad_log.py": {
+   "code": "def f(x, log):\n    try:\n        return int(x)\n    except:\n        log('bad')\n    return 0\n",
+   "expect": [
+    "CA-REL-001"
+   ]
+  },
+  "rel001_bad_pass.py": {
+   "code": "def f(x):\n    try:\n        return int(x)\n    except:\n        pass\n    return 0\n",
+   "expect": [
+    "CA-REL-001",
+    "CA-REL-002"
+   ]
+  },
+  "rel001_bad_raise.py": {
+   "code": "def f(x, log):\n    try:\n        return int(x)\n    except:\n        log('bad')\n        raise\n",
+   "expect": [
+    "CA-REL-001"
+   ]
+  },
+  "rel001_good.py": {
+   "code": "def f(x):\n    try:\n        return int(x)\n    except ValueError:\n        return 0\n",
+   "expect": []
+  },
+  "rel001_good_exc.py": {
+   "code": "def f(x, log):\n    try:\n        return int(x)\n    except Exception:\n        log('bad')\n        raise\n",
+   "expect": []
+  },
+  "rel001_good_tuple.py": {
+   "code": "def f(x):\n    try:\n        return int(x)\n    except (ValueError, TypeError):\n        return 0\n",
+   "expect": []
+  },
+  "rel002_bad_ellipsis.py": {
+   "code": "def f(x):\n    try:\n        return int(x)\n    except ValueError:\n        ...\n    return 0\n",
+   "expect": [
+    "CA-REL-002"
+   ]
+  },
+  "rel002_bad_exc.py": {
+   "code": "def f(job):\n    try:\n        job()\n    except Exception:\n        pass\n",
+   "expect": [
+    "CA-REL-002"
+   ]
+  },
+  "rel002_bad_pass.py": {
+   "code": "def f(x):\n    try:\n        return int(x)\n    except ValueError:\n        pass\n    return 0\n",
+   "expect": [
+    "CA-REL-002"
+   ]
+  },
+  "rel002_good_log.py": {
+   "code": "def f(job, log):\n    try:\n        job()\n    except Exception:\n        log('failed')\n",
+   "expect": []
+  },
+  "rel002_good_raise.py": {
+   "code": "def f(job):\n    try:\n        job()\n    except KeyError as e:\n        raise ValueError('missing') from e\n",
+   "expect": []
+  },
+  "rel002_good_return.py": {
+   "code": "def f(x):\n    try:\n        return int(x)\n    except ValueError:\n        return None\n",
+   "expect": []
+  },
+  "rel003_bad_close.py": {
+   "code": "def read(p):\n    fh = open(p)\n    data = fh.read()\n    fh.close()\n    return data\n",
+   "expect": [
+    "CA-REL-003"
+   ]
+  },
+  "rel003_bad_open.py": {
+   "code": "def read(p):\n    fh = open(p)\n    return fh.read()\n",
+   "expect": [
+    "CA-REL-003"
+   ]
+  },
+  "rel003_bad_sqlite.py": {
+   "code": "import sqlite3\n\n\ndef count(db):\n    conn = sqlite3.connect(db)\n    return conn.execute('SELECT 1').fetchone()\n",
+   "expect": [
+    "CA-REL-003"
+   ]
+  },
+  "rel003_good_finally.py": {
+   "code": "def read(p):\n    fh = open(p)\n    try:\n        return fh.read()\n    finally:\n        fh.close()\n",
+   "expect": []
+  },
+  "rel003_good_return.py": {
+   "code": "def opener(p):\n    return open(p)\n",
+   "expect": []
+  },
+  "rel003_good_with.py": {
+   "code": "def read(p):\n    with open(p) as fh:\n        return fh.read()\n",
+   "expect": []
+  },
+  "rel004_bad_dict.py": {
+   "code": "def put(k, v, *, store={}):\n    store[k] = v\n    return store\n",
+   "expect": [
+    "CA-REL-004"
+   ]
+  },
+  "rel004_bad_list.py": {
+   "code": "def add(x, items=[]):\n    items.append(x)\n    return items\n",
+   "expect": [
+    "CA-REL-004"
+   ]
+  },
+  "rel004_bad_set.py": {
+   "code": "def mark(x, seen=set()):\n    seen.add(x)\n    return seen\n",
+   "expect": [
+    "CA-REL-004"
+   ]
+  },
+  "rel004_good_frozen.py": {
+   "code": "def has(x, allowed=frozenset({1, 2})):\n    return x in allowed\n",
+   "expect": []
+  },
+  "rel004_good_none.py": {
+   "code": "def add(x, items=None):\n    items = items or []\n    items.append(x)\n    return items\n",
+   "expect": []
+  },
+  "rel004_good_tuple.py": {
+   "code": "def add(x, items=()):\n    return (*items, x)\n",
+   "expect": []
+  },
+  "rel005_bad_break.py": {
+   "code": "def f(jobs):\n    for job in jobs:\n        try:\n            job()\n        finally:\n            break\n",
+   "expect": [
+    "CA-REL-005"
+   ]
+  },
+  "rel005_bad_nested.py": {
+   "code": "def f(job, x):\n    try:\n        job()\n    finally:\n        if x:\n            return x\n",
+   "expect": [
+    "CA-BUG-006",
+    "CA-REL-005"
+   ]
+  },
+  "rel005_bad_return.py": {
+   "code": "def f(job):\n    try:\n        job()\n    finally:\n        return 1\n",
+   "expect": [
+    "CA-REL-005"
+   ]
+  },
+  "rel005_good_after.py": {
+   "code": "def f(job, res):\n    try:\n        job()\n    finally:\n        res.close()\n    return 1\n",
+   "expect": []
+  },
+  "rel005_good_close.py": {
+   "code": "def f(job, res):\n    try:\n        job()\n    finally:\n        res.close()\n",
+   "expect": []
+  },
+  "rel005_good_innerloop.py": {
+   "code": "def f(job, xs):\n    try:\n        job()\n    finally:\n        for x in xs:\n            break\n",
+   "expect": []
+  },
+  "sec001_bad_compile.py": {
+   "code": "def build(src):\n    return compile(src, '<s>', 'exec')\n",
+   "expect": [
+    "CA-SEC-001"
+   ]
+  },
+  "sec001_bad_eval.py": {
+   "code": "def calc(expr):\n    return eval(expr)\n",
+   "expect": [
+    "CA-SEC-001"
+   ]
+  },
+  "sec001_bad_exec.py": {
+   "code": "def run(src):\n    exec(src)\n",
+   "expect": [
+    "CA-SEC-001"
+   ]
+  },
+  "sec001_good_constant.py": {
+   "code": "def two():\n    return eval('1 + 1')\n",
+   "expect": []
+  },
+  "sec001_good_constvar.py": {
+   "code": "def six():\n    expr = '2 * 3'\n    return eval(expr)\n",
+   "expect": []
+  },
+  "sec001_good_re.py": {
+   "code": "import re\n\n\ndef pattern(p):\n    return re.compile(p)\n",
+   "expect": []
+  },
+  "sec002_bad_fstring.py": {
+   "code": "def get(cur, i):\n    cur.execute(f'SELECT * FROM t WHERE id = {i}')\n",
+   "expect": [
+    "CA-SEC-002"
+   ]
+  },
+  "sec002_bad_percent.py": {
+   "code": "def drop(cur, i):\n    cur.execute('DELETE FROM t WHERE id = %s' % i)\n",
+   "expect": [
+    "CA-SEC-002"
+   ]
+  },
+  "sec002_bad_variable.py": {
+   "code": "def find(cur, ref):\n    q = f'SELECT * FROM orders WHERE ref = {ref}'\n    cur.execute(q)\n",
+   "expect": [
+    "CA-SEC-002"
+   ]
+  },
+  "sec002_good_constvar.py": {
+   "code": "def one(cur):\n    q = 'SELECT 1'\n    cur.execute(q)\n",
+   "expect": []
+  },
+  "sec002_good_params.py": {
+   "code": "def get(cur, i):\n    cur.execute('SELECT * FROM t WHERE id = %s', (i,))\n",
+   "expect": []
+  },
+  "sec002_good_reassigned.py": {
+   "code": "def one(cur, i):\n    q = f'SELECT * FROM t WHERE id = {i}'\n    q = 'SELECT 1'\n    cur.execute(q)\n",
+   "expect": []
+  },
+  "sec003_bad_popen.py": {
+   "code": "import os\n\n\ndef read(cmd):\n    return os.popen(cmd).read()\n",
+   "expect": [
+    "CA-SEC-003"
+   ]
+  },
+  "sec003_bad_shell.py": {
+   "code": "import subprocess\n\n\ndef run(cmd):\n    subprocess.run(cmd, shell=True)\n",
+   "expect": [
+    "CA-SEC-003"
+   ]
+  },
+  "sec003_bad_system.py": {
+   "code": "import os\n\n\ndef remove(path):\n    os.system('rm ' + path)\n",
+   "expect": [
+    "CA-SEC-003"
+   ]
+  },
+  "sec003_good_constant.py": {
+   "code": "import os\n\n\ndef ls():\n    os.system('ls')\n",
+   "expect": []
+  },
+  "sec003_good_constvar.py": {
+   "code": "import os\n\n\ndef ls():\n    c = 'ls -l'\n    os.system(c)\n",
+   "expect": []
+  },
+  "sec003_good_list.py": {
+   "code": "import subprocess\n\n\ndef ls(d):\n    subprocess.run(['ls', d])\n",
+   "expect": []
+  },
+  "sec004_bad_apikey.py": {
+   "code": "API_KEY = 'sk_live_FAKEexample0000'\n",
+   "expect": [
+    "CA-SEC-004"
+   ]
+  },
+  "sec004_bad_kwarg.py": {
+   "code": "def open_db(connect):\n    return connect(user='app', password='hunter2hunter2')\n",
+   "expect": [
+    "CA-SEC-004"
+   ]
+  },
+  "sec004_bad_password.py": {
+   "code": "DB_PASSWORD = 'S3cretPassw0rd'\n",
+   "expect": [
+    "CA-SEC-004"
+   ]
+  },
+  "sec004_good_env.py": {
+   "code": "import os\n\nPASSWORD = os.environ['PW']\n",
+   "expect": []
+  },
+  "sec004_good_name.py": {
+   "code": "USERNAME = 'service-account'\n",
+   "expect": []
+  },
+  "sec004_good_url.py": {
+   "code": "TOKEN_URL = 'https://auth.example.com/token'\n",
+   "expect": []
+  },
+  "sec005_bad_marshal.py": {
+   "code": "import marshal\n\n\ndef load(blob):\n    return marshal.loads(blob)\n",
+   "expect": [
+    "CA-SEC-005"
+   ]
+  },
+  "sec005_bad_pickle.py": {
+   "code": "import pickle\n\n\ndef load(data):\n    return pickle.loads(data)\n",
+   "expect": [
+    "CA-SEC-005"
+   ]
+  },
+  "sec005_bad_yaml.py": {
+   "code": "import yaml\n\n\ndef load(text):\n    return yaml.load(text)\n",
+   "expect": [
+    "CA-BUG-003",
+    "CA-SEC-005"
+   ]
+  },
+  "sec005_good_json.py": {
+   "code": "import json\n\n\ndef load(text):\n    return json.loads(text)\n",
+   "expect": []
+  },
+  "sec005_good_loader.py": {
+   "code": "import yaml\n\n\ndef load(text):\n    return yaml.load(text, Loader=yaml.SafeLoader)\n",
+   "expect": []
+  },
+  "sec005_good_safe.py": {
+   "code": "import yaml\n\n\ndef load(text):\n    return yaml.safe_load(text)\n",
+   "expect": []
+  },
+  "sec006_bad_md5.py": {
+   "code": "import hashlib\n\n\ndef digest(pw):\n    return hashlib.md5(pw).hexdigest()\n",
+   "expect": [
+    "CA-SEC-006"
+   ]
+  },
+  "sec006_bad_new.py": {
+   "code": "import hashlib\n\n\ndef digest(data):\n    return hashlib.new('md5', data).hexdigest()\n",
+   "expect": [
+    "CA-SEC-006"
+   ]
+  },
+  "sec006_bad_sha1.py": {
+   "code": "import hashlib\n\n\ndef digest(pw):\n    return hashlib.sha1(pw).hexdigest()\n",
+   "expect": [
+    "CA-SEC-006"
+   ]
+  },
+  "sec006_good_newsha.py": {
+   "code": "import hashlib\n\n\ndef digest(data):\n    return hashlib.new('sha256', data).hexdigest()\n",
+   "expect": []
+  },
+  "sec006_good_notsec.py": {
+   "code": "import hashlib\n\n\ndef etag(data):\n    return hashlib.md5(data, usedforsecurity=False).hexdigest()\n",
+   "expect": []
+  },
+  "sec006_good_sha256.py": {
+   "code": "import hashlib\n\n\ndef digest(pw):\n    return hashlib.sha256(pw).hexdigest()\n",
+   "expect": []
+  },
+  "sec007_bad_kw.py": {
+   "code": "import random\n\n\ndef start(make):\n    return make(session_id=random.random())\n",
+   "expect": [
+    "CA-SEC-007"
+   ]
+  },
+  "sec007_bad_return.py": {
+   "code": "import random\n\n\ndef new_otp():\n    return random.randint(0, 999999)\n",
+   "expect": [
+    "CA-SEC-007"
+   ]
+  },
+  "sec007_bad_token.py": {
+   "code": "import random\n\n\ndef reset():\n    reset_token = random.getrandbits(64)\n    return reset_token\n",
+   "expect": [
+    "CA-SEC-007"
+   ]
+  },
+  "sec007_good_dice.py": {
+   "code": "import random\n\n\ndef roll():\n    n = random.randint(1, 6)\n    return n\n",
+   "expect": []
+  },
+  "sec007_good_secrets.py": {
+   "code": "import secrets\n\n\ndef reset():\n    reset_token = secrets.token_hex(16)\n    return reset_token\n",
+   "expect": []
+  },
+  "sec007_good_shuffle.py": {
+   "code": "import random\n\n\ndef deal(cards):\n    random.shuffle(cards)\n    return cards\n",
+   "expect": []
+  },
+  "sec008_bad_get.py": {
+   "code": "import requests\n\n\ndef fetch(u):\n    return requests.get(u, verify=False)\n",
+   "expect": [
+    "CA-SEC-008"
+   ]
+  },
+  "sec008_bad_httpx.py": {
+   "code": "import httpx\n\n\ndef client():\n    return httpx.Client(verify=False)\n",
+   "expect": [
+    "CA-SEC-008"
+   ]
+  },
+  "sec008_bad_session.py": {
+   "code": "def send(s, u):\n    return s.post(u, verify=False)\n",
+   "expect": [
+    "CA-SEC-008"
+   ]
+  },
+  "sec008_good_ca.py": {
+   "code": "import requests\n\n\ndef fetch(u):\n    return requests.get(u, verify='/etc/ca.pem', timeout=5)\n",
+   "expect": []
+  },
+  "sec008_good_default.py": {
+   "code": "import requests\n\n\ndef fetch(u):\n    return requests.get(u, timeout=5)\n",
+   "expect": []
+  },
+  "sec008_good_true.py": {
+   "code": "import requests\n\n\ndef fetch(u):\n    return requests.get(u, verify=True, timeout=5)\n",
+   "expect": []
+  },
+  "shop/__init__.py": {
+   "code": "",
+   "expect": []
+  },
+  "shop/bug009_bad_import.py": {
+   "code": "import shop.helpers  # noqa: F401\n",
+   "expect": [
+    "CA-BUG-009"
+   ]
+  },
+  "shop/bug009_bad_module.py": {
+   "code": "from shop.utlis import helper\n\nprint(helper)\n",
+   "expect": [
+    "CA-BUG-009"
+   ]
+  },
+  "shop/bug009_bad_symbol.py": {
+   "code": "from shop.utils import missing\n\nprint(missing)\n",
+   "expect": [
+    "CA-BUG-009"
+   ]
+  },
+  "shop/bug009_good.py": {
+   "code": "from shop.utils import helper\n\nprint(helper)\n",
+   "expect": []
+  },
+  "shop/bug009_good_module.py": {
+   "code": "from shop import utils\n\nprint(utils)\n",
+   "expect": []
+  },
+  "shop/bug009_good_third.py": {
+   "code": "import requests\n\nprint(requests)\n",
+   "expect": []
+  },
+  "shop/utils.py": {
+   "code": "def helper():\n    return 1\n",
+   "expect": []
+  }
+ },
+ "split": "development"
+}

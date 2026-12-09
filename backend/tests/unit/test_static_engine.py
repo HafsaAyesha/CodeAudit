@@ -663,3 +663,98 @@ def test_static_does_not_overlap_architecture_or_se_standards(tmp_path):
     ]
     mutable = [r.id for r in RULES if "mutable" in f"{r.name} {r.description}".lower()]
     assert mutable == ["CA-REL-004"]
+
+
+# Rules owned by CodeAudit's own checks, not by a tool's version ----------------------------
+
+
+def test_hardcoded_secrets_in_keywords_defaults_and_dicts():
+    code = """
+    def login(user, password="admin12345"):
+        return connect(user, password="hunter2hunter2")
+
+    CONFIG = {"password": "pr0dPassw0rd!", "user": "app"}
+    PASSWORD_FIELD = "password"
+    TOKEN_URL = "https://auth.example.com/token"
+    FORM = {"password": ""}
+    """
+    assert rules(code, "CA-SEC-004") == {2, 3, 5}
+
+
+def test_constant_shell_true_is_not_reported(tmp_path):
+    result = analyse(
+        tmp_path,
+        """
+        import subprocess
+
+
+        def uptime(cmd):
+            subprocess.run("uptime", shell=True)
+            subprocess.run(cmd, shell=True)
+        """,
+    )
+    assert ("CA-SEC-003", 6) not in result
+    assert result[("CA-SEC-003", 7)].evidence["sources"] == ["ast", "bandit:B602"]
+
+
+def test_return_in_a_function_defined_in_finally_is_not_lost():
+    code = """
+    def f(job):
+        try:
+            job()
+        finally:
+            def cleanup():
+                return 1
+            cleanup()
+    """
+    assert rules(code, "CA-REL-005") == set()
+
+
+def test_imported_name_missing_from_an_existing_module(tmp_path):
+    write(
+        tmp_path,
+        {
+            "shop/__init__.py": "",
+            "shop/utils.py": "import json as js\nfrom os import path\nhelper = 1\n",
+            "shop/star.py": "from os.path import *\n",
+            "shop/use.py": (
+                "from shop.utils import helper, js, path, missing\n"
+                "from shop.star import anything\n"
+                "from shop import utils\n"
+            ),
+        },
+    )
+    result = found("STATIC", context(tmp_path, architecture={}))
+    hit = result[("CA-BUG-009", "shop/use.py", 1)]
+    assert hit.message == "Import of missing from shop.utils, which defines no such name."
+    assert not [k for k in result if k[0] == "CA-BUG-009" and k[2] != 1]
+
+
+# BO-3 evaluation and PER-5 benchmark scripts ----------------------------------------------
+
+
+def test_evaluation_scores_each_rule_per_file():
+    from app.business.services.evaluation.static_eval import evaluate
+
+    cases = {
+        "sec001_bad.py": {"expect": ["CA-SEC-001"], "code": "def f(x):\n    return eval(x)\n"},
+        "sec001_good_const.py": {"expect": [], "code": "def f():\n    return eval('1')\n"},
+        "rel001_bad.py": {
+            "expect": ["CA-REL-001"],  # also swallowed: an unlabelled CA-REL-002 is an FP
+            "code": "def f(x):\n    try:\n        return int(x)\n    except:\n        pass\n",
+        },
+    }
+    result = evaluate(cases)
+    sec = result["per_rule"]["CA-SEC-001"]
+    assert (sec["tp"], sec["fn"], sec["fp"], sec["tn"]) == (1, 0, 0, 2)
+    assert sec["lookalike_n"] == 1 and sec["lookalike_fp"] == 0
+    assert result["per_rule"]["CA-REL-002"]["fp"] == 1
+    assert {"rule": "CA-REL-002", "file": "rel001_bad.py", "kind": "FP"} in result["errors"]
+
+
+def test_benchmark_repository_matches_per5():
+    from pipeline.bench_static import repository
+
+    files = repository()
+    assert len(files) == 300
+    assert 120 <= sum(c.count("\n") for c in files.values()) / len(files) <= 180

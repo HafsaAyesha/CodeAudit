@@ -69,3 +69,16 @@ def run_module(
 
 def chunks(items: list[str], size: int = 200) -> list[list[str]]:
     return [items[i : i + size] for i in range(0, len(items), size)]
+
+
+def tool_versions(names: tuple[str, ...]) -> dict[str, str | None]:
+    """Installed versions of the analysis tools, recorded with evaluation results."""
+    from importlib import metadata
+
+    out: dict[str, str | None] = {}
+    for name in names:
+        try:
+            out[name] = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            out[name] = None
+    return out

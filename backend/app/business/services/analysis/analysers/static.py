@@ -5,6 +5,7 @@ Combines checks written against the ast with Bandit and detect-secrets (security
 run as separate processes on the snapshot; see app.persistence.static_tools.runner.
 """
 
+import ast
 import json
 import time
 from collections import defaultdict
@@ -48,15 +49,17 @@ BANDIT_RULES = {
     "B311": "CA-SEC-007",
     "B501": "CA-SEC-008",
 }
-# B105-B107 (password strings) are noisy, so they need medium confidence.
-NOISY_BANDIT = {"B105", "B106", "B107"}
-# Bandit reports every exec (B102), every shell call (B605) and every use of random (B311),
-# including exec("print(1)"), os.system("ls") and a dice roll. CA-SEC-001, CA-SEC-003 and
-# CA-SEC-007 are defined by CodeAudit's own checks: a non-constant value, or a random value
-# that flows into a security name. These codes therefore only confirm a finding the AST check
-# already made on the same line; they never create one. That keeps the rules' behaviour the
-# same whatever Bandit version is installed (owner decision, 9 Dec 2026).
-CONFIRM_ONLY_BANDIT = {"B102", "B605", "B311"}
+# Bandit codes that only confirm a finding CodeAudit's own check already made on the same
+# line (or, for B608, on the line its evidence.flow points to). They never create a finding.
+# Bandit reports every exec and eval (B102, B307), every shell call (B602, B605), every use of
+# random (B311), SQL-looking text built anywhere, even in a log message (B608), and any
+# string assigned to a name containing "token" or "pass" (B105 to B107), so on their own they
+# include exec("print(1)"), os.system("ls"), a dice roll and TOKEN_URL = "https://...". The
+# rules are defined by the AST checks (owner decision, 9 Dec 2026: only non-constant input
+# counts), which keeps their behaviour the same whatever Bandit version is installed.
+# B301, B302, B506 (deserialisation), B303, B324 (hashes) and B501 (TLS) still create
+# findings: they cover APIs the AST check does not list, such as pandas.read_pickle.
+CONFIRM_ONLY_BANDIT = {"B102", "B307", "B602", "B605", "B311", "B608", "B105", "B106", "B107"}
 
 PYLINT_RULES = {
     "E0602": "CA-BUG-001",  # undefined-variable
@@ -96,8 +99,6 @@ class StaticAnalyser(Analyser):
             if key in found:
                 found[key].evidence.setdefault("sources", []).append(source)
                 return
-            if source.removeprefix("bandit:") in CONFIRM_ONLY_BANDIT:
-                return
             if source == "bandit:B608":
                 # Bandit reports SQL where the string is built; CodeAudit reports where it is
                 # executed and records the building line in evidence.flow. Same defect.
@@ -106,6 +107,8 @@ class StaticAnalyser(Analyser):
                     if rule == "CA-SEC-002" and other == path and start in flow.get("lines", []):
                         finding.evidence["sources"].append(source)
                         return
+            if source.removeprefix("bandit:") in CONFIRM_ONLY_BANDIT:
+                return
             snippet = ctx.snippet(path, start, end)
             found[key] = RawFinding(
                 rule_id=rule_id,
@@ -205,7 +208,76 @@ def _unresolved_imports(ctx: AnalysisContext, path: str) -> list[tuple[int, str]
         out.append(
             (imp.lineno, f"Import of {imp.module}, which does not exist in this repository.")
         )
+    # `from pkg.mod import name` where pkg.mod exists but binds no such name at top level.
+    for imp in module.imports:
+        if imp.level and not imp.module:
+            continue
+        target = ctx.index.modules.get(imp.module)
+        if target is None or not imp.names or imp.type_only:
+            continue
+        bound = _top_level_names(ctx.index.trees.get(target.path))
+        if bound is None:
+            continue  # star import or module __getattr__: any name may exist
+        for name in imp.names:
+            if name not in bound and f"{imp.module}.{name}" not in ctx.index.modules:
+                out.append(
+                    (
+                        imp.lineno,
+                        f"Import of {name} from {imp.module}, which defines no such name.",
+                    )
+                )
     return out
+
+
+def _top_level_names(tree: ast.Module | None) -> set[str] | None:
+    """Names a module binds at top level (also inside if, try, with and loops), or None when
+    it cannot be known statically."""
+    if tree is None:
+        return None
+    names: set[str] = set()
+
+    def targets(node: ast.AST) -> None:
+        for n in ast.walk(node):
+            if isinstance(n, ast.Name):
+                names.add(n.id)
+
+    stack = list(tree.body)
+    while stack:
+        stmt = stack.pop()
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if stmt.name == "__getattr__":
+                return None
+            names.add(stmt.name)
+            continue
+        if isinstance(stmt, ast.Assign):
+            for t in stmt.targets:
+                targets(t)
+        elif isinstance(stmt, (ast.AnnAssign, ast.AugAssign, ast.For, ast.AsyncFor)):
+            targets(stmt.target)
+        elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+            for item in stmt.items:
+                if item.optional_vars is not None:
+                    targets(item.optional_vars)
+        elif isinstance(stmt, ast.Import):
+            for alias in stmt.names:
+                names.add(alias.asname or alias.name.split(".")[0])
+        elif isinstance(stmt, ast.ImportFrom):
+            for alias in stmt.names:
+                if alias.name == "*":
+                    return None
+                names.add(alias.asname or alias.name)
+        for n in ast.walk(stmt):
+            if isinstance(n, ast.NamedExpr):
+                names.add(n.target.id)
+        for attr in ("body", "orelse", "finalbody"):
+            stack.extend(getattr(stmt, attr, []))
+        for handler in getattr(stmt, "handlers", []):
+            if handler.name:
+                names.add(handler.name)
+            stack.extend(handler.body)
+        for case in getattr(stmt, "cases", []):
+            stack.extend(case.body)
+    return names
 
 
 def _bandit(root: Path, files: list[str], timeout: Callable[[], int]):
@@ -215,8 +287,6 @@ def _bandit(root: Path, files: list[str], timeout: Callable[[], int]):
         for r in data.get("results", []):
             rule = BANDIT_RULES.get(r.get("test_id", ""))
             if not rule:
-                continue
-            if r["test_id"] in NOISY_BANDIT and r.get("issue_confidence") == "LOW":
                 continue
             lines = r.get("line_range") or [r["line_number"]]
             yield (

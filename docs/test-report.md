@@ -301,10 +301,14 @@ Tests: backend test_scans.py.
 
 ### Static Analysis Engine (M8)
 
-Tests: backend test_analysers.py.
+Tests: backend test_analysers.py, test_static_engine.py (each review edge case) and
+test_static_pipeline.py (the real analyser through indexing, the orchestrator and the
+aggregator). Accuracy and performance: see docs/module8-static-analysis.md.
 
 | Requirement | Description | Result |
 | --- | --- | --- |
+| BO-3 | At least 80% recall and at most 10% false positives on labelled cases. | Held-out split (150 files): recall 96.5%, false-positive rate 0.09% (2.8% on clean look-alikes). CA-BUG-008 (50%) and CA-BUG-004 (67%) are below 80% for their rule; 3 to 4 positives per rule, so a larger set is still needed |
+| PER-5 | 300 files, all four analysers, within 10 minutes on the worker. | 300 files analysed in 15.3 s on 2 CPUs of the development container; ML skipped (no model); not yet run on the OE-6 worker |
 | FR13.1 | The system shall analyse Python source with the supported static tools and CodeAudit's own rules, without executing it. | Implemented, tests pass |
 | FR13.2 | The system shall detect unsafe code execution, command and SQL injection patterns, hardcoded secrets and insecure randomness. | Implemented, tests pass |
 | FR13.3 | The system shall detect statically provable API, function, symbol, variable, type, argument, return-path and control-flow defects. | Implemented, tests pass |
