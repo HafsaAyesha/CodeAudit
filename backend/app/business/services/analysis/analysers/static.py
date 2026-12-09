@@ -301,8 +301,14 @@ def _bandit(root: Path, files: list[str], timeout: Callable[[], int]):
 
 def _detect_secrets(ctx: AnalysisContext, files: list[str], timeout: Callable[[], int]):
     for batch in chunks(files):
+        # --no-verify: detect-secrets would otherwise send some secrets it finds (Slack,
+        # Stripe and others) to the provider's API to check them. Nothing leaves the server.
         out = run_module(
-            "detect_secrets", ["scan", *batch], ctx.root, ok_codes=(0,), timeout=timeout()
+            "detect_secrets",
+            ["scan", "--no-verify", *batch],
+            ctx.root,
+            ok_codes=(0,),
+            timeout=timeout(),
         )
         data = json.loads(out or "{}")
         for path, secrets in data.get("results", {}).items():

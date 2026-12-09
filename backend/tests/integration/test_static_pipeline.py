@@ -171,3 +171,50 @@ def test_diff_aware_static_scan_reports_changed_files_and_posts_no_secret(
     posted = json.dumps([repo_gh.reviews, repo_gh.issue_comments])
     assert "CA-SEC-001" in posted
     assert SECRET not in posted
+
+
+def test_exception_text_never_reaches_logs_or_records(
+    user_client, inline_real, db, monkeypatch, caplog
+):
+    # A failure that is not a ToolError (here a crash inside a tool parser) carries a message
+    # quoting source code. It is masked in the run record and the warning, and the log line,
+    # at every level including debug, holds the stack but not the message.
+    def crashing_tool(*args, **kwargs):
+        raise ValueError(f"cannot parse output near DB_PASSWORD = '{SECRET}'")
+
+    monkeypatch.setattr(static, "run_module", crashing_tool)
+    project_id, _ = upload_project(user_client, {"app/a.py": APP})
+    with caplog.at_level("DEBUG"):
+        result = scan(user_client, project_id, ["STATIC", "SE_STANDARDS"])
+    runs = {r["analyser"]: r for r in result["analyser_runs"]}
+    assert runs["STATIC"]["status"] == "FAILED"
+    assert "ValueError at:" in caplog.text  # the stack is still logged
+    assert SECRET not in caplog.text
+    assert SECRET not in json.dumps(result)
+    assert all(SECRET not in json.dumps([f.message, f.evidence]) for f in findings(db))
+
+
+def test_one_mutable_default_gives_one_finding_across_m8_and_m12(user_client, inline_real, db):
+    code = (
+        b'"""Cart helpers."""\n'
+        b"\n"
+        b"\n"
+        b"def add(item, items=[]):\n"
+        b'    """Add an item."""\n'
+        b"    items.append(item)\n"
+        b"    return items\n"
+    )
+    project_id, _ = upload_project(user_client, {"app/cart.py": code})
+    result = scan(user_client, project_id, ["STATIC", "SE_STANDARDS"])
+    runs = {r["analyser"]: r["status"] for r in result["analyser_runs"]}
+    assert runs == {"STATIC": "DONE", "SE_STANDARDS": "DONE"}
+    on_line = [f for f in findings(db) if f.file_path == "app/cart.py" and f.line_start == 4]
+    mutable = [
+        f
+        for f in on_line
+        if f.rule_id == "CA-REL-004"
+        or any(w in f.message.lower() for w in ("mutable", "dangerous default", "w0102"))
+    ]
+    # Exactly one finding, CA-REL-004 from STATIC. Module 12 must never enable Pylint W0102
+    # (dangerous-default-value); if it does, this test fails.
+    assert [(f.rule_id, f.analysers) for f in mutable] == [("CA-REL-004", ["STATIC"])]

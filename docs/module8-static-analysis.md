@@ -84,12 +84,14 @@ All three techniques are intra-procedural (LI-2). Nothing in the repository is i
 
   Anything else is reported. That includes a `close()` without `finally`, a close in a branch or nested function, and any statement between the open and its protection, because an exception there leaks the resource. A whole-function search for `close()` is never used.
 
+  This is a supported-pattern check, not proof of release on every path. It does not follow aliases (`y = x; y.close()` is reported), a resource passed to a constructor or stored in a container (reported), a caller that closes a returned resource, or the `x = None` / `if x is not None: x.close()` form (reported). `tests/unit/test_static_engine.py` pins each of these.
+
 ## 3. Module boundaries
 
 | Pair | Boundary |
 |---|---|
 | M8 and M11 | CA-BUG-009 is a correctness check: the imported module or name does not exist. M11 judges dependency directions between modules that exist. A test checks that neither reports the other's case. |
-| M8 and M12 | Mutable default arguments are CA-REL-004 in Module 8 only. Module 12 has no rule for them and must not enable Pylint W0102. A test checks that CA-REL-004 is the only rule that mentions mutable defaults. |
+| M8 and M12 | Mutable default arguments are CA-REL-004 in Module 8 only. Module 12 has no rule for them and must not enable Pylint W0102. A unit test checks that CA-REL-004 is the only rule that mentions mutable defaults, and an integration scan with STATIC and SE_STANDARDS checks that one mutable default gives exactly one stored finding. |
 | M8 and M13 | Module 8 merges its own sources by (rule, file, line). The aggregator's identity is the fingerprint: rule, file, anchor (enclosing symbol and normalised line) and occurrence. Two analysers' findings merge only when all of these match, so different rules on the same line are never merged. |
 | M8 and M4 | Fix validation runs the same `StaticAnalyser` on a patched copy. `AnalysisContext` needs no scan or database: `deadline` defaults to None. |
 
@@ -152,8 +154,9 @@ The SDS defines `findings.evidence` as JSONB without fixing its keys, so `flow` 
 
 **Diff-aware scans.**
 
-- `target_files` holds only the changed Python files, and only they produce findings and coverage.
-- The index still covers the whole repository, so imports can be resolved.
+- `target_files` holds only the changed Python files, and only they produce findings and ANALYSED coverage.
+- The index still covers the whole repository, so imports and symbols used by the changed files resolve. It is context only: no finding or coverage comes from an unchanged file.
+- If no file in the repository parses, the scan fails at indexing. If only some files fail, they get PARSE_FAILED coverage and the scan continues.
 
 **Redaction.**
 
@@ -166,16 +169,17 @@ The SDS defines `findings.evidence` as JSONB without fixing its keys, so `flow` 
 - Secret lines come from:
   - CA-SEC-004 findings of this run;
   - an AST pass that marks every string assigned, passed, defaulted, used as a dict value or compared with a secret-looking name. This pass runs even when CA-SEC-004 or STATIC is switched off.
-- Tool error text is masked before it is logged or stored.
-- Limitation: a secret in a comment is known only when detect-secrets runs.
+- Tool error text is masked before it is logged or stored. When an analyser or the scan crashes, the log keeps the stack and the exception type but never the exception's message.
+- detect-secrets runs with `--no-verify`, so no secret it finds is sent to a provider's API to check it.
+- The guarantee covers identified secrets only. Secrets in comments and high-entropy strings without a secret-looking name are identified only by detect-secrets, which runs only when CA-SEC-004 is enabled. With CA-SEC-004 off they are not identified and not masked.
 - Changing anchors changes the fingerprints of existing CA-SEC-004 findings once. The next scan marks the old rows Fixed and opens new rows for the same secrets.
 
 ## 5. Tests
 
 | File | What it covers |
 |---|---|
-| `tests/unit/test_static_engine.py` | Each review edge case: reaching values (reassignment, branches, returning branches, loops, nested functions and classes, augmented assignment, module level, handlers), resource release (the review's example and 14 others), unreachable code (8 flagged, 5 not), Bandit confirm-only codes, B608 merging, the deadline, redaction with CA-SEC-004 on and off, the six correctness rules that had no test, and the M8/M11/M12 boundary |
-| `tests/integration/test_static_pipeline.py` | The real STATIC through M5, M7 and M13: parse failures, analyser failure, coverage, Fixed status, diff-aware targets, PR comments, and redaction in the database, API, exports and GitHub |
+| `tests/unit/test_static_engine.py` | Each review edge case: reaching values (reassignment, branches, returning branches, loops, nested functions and classes, augmented assignment, module level, handlers), resource release (the review's example and 14 others), unreachable code (8 flagged, 5 not), Bandit confirm-only codes, B608 merging, the deadline, redaction with CA-SEC-004 on and off, every detect-secrets plugin family (17) in a comment, a fingerprint that does not change when the secret changes, the six tier-2 Bandit codes (finding, severity, location, source), the CA-REL-003 alias, reassignment, acquisition and ownership cases, the six correctness rules that had no test, and the M8/M11/M12 boundary |
+| `tests/integration/test_static_pipeline.py` | The real STATIC through M5, M7 and M13: parse failures, analyser failure, coverage, Fixed status, diff-aware targets, PR comments, redaction in the database, API, exports and GitHub, an analyser crash whose message never reaches the logs at debug level, and one finding for a mutable default with STATIC and SE_STANDARDS |
 | `tests/unit/test_analysers.py` | The fixture repository, plugin isolation and duplicate module names |
 
 ## 6. BO-3 accuracy (measured 9 December 2026)

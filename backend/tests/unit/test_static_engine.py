@@ -758,3 +758,234 @@ def test_benchmark_repository_matches_per5():
     files = repository()
     assert len(files) == 300
     assert 120 <= sum(c.count("\n") for c in files.values()) / len(files) <= 180
+
+
+# Acceptance tests from the owner's verification of 9 Dec 2026 ------------------------------
+
+# Tier 2: Bandit is an independent source for these codes. shelve.open and cryptography's
+# MD5 are not in the AST lists, so Bandit alone creates those findings; the others are found
+# by both and merged into one finding.
+TIER2 = """
+import hashlib
+import marshal
+import shelve
+
+import requests
+import yaml
+from cryptography.hazmat.primitives import hashes
+
+
+def flagged(path, data, url):
+    db = shelve.open(path)
+    obj = marshal.loads(data)
+    cfg = yaml.load(data)
+    digest = hashes.Hash(hashes.MD5())
+    weak = hashlib.md5(data)
+    page = requests.get(url, verify=False)
+    return db, obj, cfg, digest, weak, page
+
+
+def clean(data, url):
+    cfg = yaml.load(data, Loader=yaml.SafeLoader)
+    digest = hashes.Hash(hashes.SHA256())
+    strong = hashlib.sha256(data)
+    page = requests.get(url, timeout=5)
+    return cfg, digest, strong, page
+"""
+TIER2_SECURITY = ("CA-SEC-005", "CA-SEC-006", "CA-SEC-008")
+
+
+@pytest.fixture(scope="module")
+def tier2(tmp_path_factory):
+    return analyse(tmp_path_factory.mktemp("tier2"), TIER2)
+
+
+@pytest.mark.parametrize(
+    ("code", "rule", "line", "sources"),
+    [
+        ("B301", "CA-SEC-005", 12, ["bandit:B301"]),
+        ("B302", "CA-SEC-005", 13, ["ast", "bandit:B302"]),
+        ("B506", "CA-SEC-005", 14, ["ast", "bandit:B506"]),
+        ("B303", "CA-SEC-006", 15, ["bandit:B303"]),
+        ("B324", "CA-SEC-006", 16, ["ast", "bandit:B324"]),
+        ("B501", "CA-SEC-008", 17, ["ast", "bandit:B501"]),
+    ],
+)
+def test_independent_bandit_codes_create_one_normalised_finding(tier2, code, rule, line, sources):
+    from app.business.rules.catalogue import RULES_BY_ID
+    from app.business.services.analysis import aggregator
+
+    raw = tier2[(rule, line)]
+    assert raw.evidence["sources"] == sources
+    assert (raw.file_path, raw.line_start) == ("m.py", line)
+    assert raw.evidence["snippet"]["start_line"] <= line
+    normalised = [
+        n for n in aggregator.normalise({"STATIC": list(tier2.values())}, {}) if n.rule_id == rule
+    ]
+    one = [n for n in normalised if n.line_start == line]
+    assert len(one) == 1
+    assert one[0].severity == RULES_BY_ID[rule].severity
+    assert one[0].category == "Security"
+    assert one[0].file_path == "m.py"
+    assert one[0].analysers == ["STATIC"]
+
+
+def test_independent_bandit_codes_leave_safe_calls_alone(tier2):
+    assert not [k for k in tier2 if k[0] in TIER2_SECURITY and k[1] >= 21]
+
+
+# CA-REL-003 supported patterns: the edge cases the guide promises -------------------------
+
+
+def test_resource_alias_is_a_documented_false_positive():
+    # Release through another name is not followed, so this is reported (Phase 6 limit).
+    code = """
+    def read(path):
+        fh = open(path)
+        alias = fh
+        try:
+            return alias.read()
+        finally:
+            alias.close()
+    """
+    assert rules(code, "CA-REL-003") == {3}
+
+
+def test_reassigned_resource_reports_the_one_that_leaks():
+    code = """
+    def read(path, other, flag):
+        fh = open(path)
+        if flag:
+            fh = open(other)
+        try:
+            return fh.read()
+        finally:
+            fh.close()
+    """
+    # Line 3 leaks when flag is true. Line 5 is closed by the finally, but an open() whose
+    # next statement is not a supported release form is reported (documented limit).
+    assert rules(code, "CA-REL-003") == {3, 5}
+
+
+def test_exception_during_acquisition():
+    # open() inside the try whose finally closes it: nothing was acquired if open() raised.
+    inside = """
+    def read(path):
+        try:
+            fh = open(path)
+            return fh.read()
+        finally:
+            fh.close()
+    """
+    assert rules(inside, "CA-REL-003") == set()
+    # The None-guarded form closes conditionally, which is not a supported pattern.
+    guarded = """
+    def read(path):
+        fh = None
+        try:
+            fh = open(path)
+            return fh.read()
+        finally:
+            if fh is not None:
+                fh.close()
+    """
+    assert rules(guarded, "CA-REL-003") == {5}
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("fh = open(path)\nreturn fh\n", set()),  # the caller owns it
+        ("fh = open(path)\nself.fh = fh\n", set()),  # the object owns it
+        ("fh = open(path)\nreturn Reader(fh)\n", {2}),  # receivers are not followed
+        ("fh = open(path)\nself.handles.append(fh)\n", {2}),  # nor containers
+    ],
+)
+def test_ownership_transfer(body, expected):
+    code = "def read(self, path):\n" + textwrap.indent(body, "    ")
+    assert rules(code, "CA-REL-003") == expected
+
+
+# Redaction: every detect-secrets plugin family, in a comment that only detect-secrets sees ---
+
+# Values are joined at run time so no complete credential-shaped string sits in the source.
+PLUGIN_SECRETS = {
+    "AWS Access Key": "AKIA" + "IOSFODNN7EXAMPLQ",
+    "Azure Storage Account access key": "AccountKey="
+    + "lJzRc1YdHaAA2KCNJJ1tkYwF/+mKK6Ygw0NGe170Xu592euJv2wYUtBlV8z+qnlcNQSnIYVTkLWntUOWLZ4Q4qd==",
+    "Basic Auth Credentials": "https://admin:" + "hunter2pass@db.example.com/x",
+    "Discord Bot Token": "MTk4NjIyNDgzNDcxOTI1MjQ4" + ".Cl2FMQ." + "ZnCjm1XVW7vRze4b7Cq4se7kKWs",
+    "GitHub Token": "ghp_" + "aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789",
+    "GitLab Token": "glpat-" + "aBcDeFgHiJkLmNoPqRsT",
+    "IBM Cloud IAM Key": "ibm_cloud_iam_api_key = '"
+    + "aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789-_aBcDeF'",
+    "JSON Web Token": "eyJhbGciOiJIUzI1NiJ9"
+    + ".eyJzdWIiOiIxMjM0NTY3ODkwIn0"
+    + ".dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+    "NPM tokens": "//registry.npmjs.org/:_authToken="
+    + "npm_"
+    + "aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789",
+    "OpenAI Token": "sk-" + "aBcDeFgHiJkLmNoPqRsT" + "T3BlbkFJ" + "aBcDeFgHiJkLmNoPqRsT",
+    "Private Key": "-----BEGIN RSA " + "PRIVATE KEY-----",
+    "PyPI Token": "pypi-" + "AgEIcHlwaS5vcmc" + "J" * 72,
+    "Secret Keyword": "password = '" + "S3cretPass99'",
+    "Slack Token": "xox" + "b-1234567890-1234567890123-aBcDeFgHiJkLmNoPqRsTuVwX",
+    "Stripe Access Key": "sk_" + "live_" + "aBcDeFgHiJkLmNoPqRsTuVwX",
+    "Telegram Bot Token": "110201543:" + "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawq",
+    "Base64 High Entropy String": "api_token = '" + "Zm9vYmFyYmF6cXV4cXV1eDEyMzQ1Njc4OTBhYmNkZWY='",
+}
+
+
+@pytest.fixture(scope="module")
+def plugin_scan(tmp_path_factory):
+    root = tmp_path_factory.mktemp("plugins")
+    files = {
+        f"s{i:02}.py": f"# {value}\ndef run(x):\n    return eval(x)\n"
+        for i, value in enumerate(PLUGIN_SECRETS.values())
+    }
+    write(root, files)
+    ctx = context(root, architecture={})
+    return found("STATIC", ctx)
+
+
+@pytest.mark.parametrize("plugin", list(PLUGIN_SECRETS))
+def test_each_detect_secrets_family_is_found_and_masked(plugin_scan, plugin):
+    path = f"s{list(PLUGIN_SECRETS).index(plugin):02}.py"
+    secret = PLUGIN_SECRETS[plugin]
+    finding = plugin_scan[("CA-SEC-004", path, 1)]
+    assert "detect-secrets" in finding.evidence["sources"]
+    # The eval finding two lines below shows the comment in its snippet: masked there too.
+    neighbour = plugin_scan[("CA-SEC-001", path, 3)]
+    text = _all_text([finding, neighbour])
+    value = secret.split("= '")[-1].split(":", 1)[-1] if plugin != "Private Key" else secret
+    assert value not in text, plugin
+
+
+def test_detect_secrets_never_verifies_over_the_network(tmp_path, monkeypatch):
+    seen: list[list[str]] = []
+
+    def fake(module, args, cwd, ok_codes=(0, 1), timeout=TOOL_TIMEOUT_SECONDS):
+        seen.append([module, *args])
+        return "[]" if module == "pylint" else "{}"
+
+    monkeypatch.setattr(static, "run_module", fake)
+    static.StaticAnalyser().run(context(write(tmp_path, {"m.py": "x = 1\n"}), architecture={}))
+    calls = [a for a in seen if a[0] == "detect_secrets"]
+    assert calls and all("--no-verify" in a for a in calls)
+
+
+def test_fingerprint_does_not_depend_on_the_secret(tmp_path):
+    from app.business.services.analysis import aggregator, redaction
+
+    def fingerprints(secret: str) -> dict[str, str]:
+        root = tmp_path / secret
+        ctx = context(write(root, {"m.py": f'DB_PASSWORD = "{secret}"\n'}), architecture={})
+        raws = static.StaticAnalyser().run(ctx).findings
+        redaction.redact(ctx.index, {"STATIC": raws})
+        assert all(secret not in r.anchor for r in raws)
+        return {n.rule_id: n.fingerprint for n in aggregator.normalise({"STATIC": raws}, {})}
+
+    first = fingerprints("S3cretPass99")
+    assert "CA-SEC-004" in first
+    # Rotating the secret keeps the identity: the fingerprint input holds no secret.
+    assert fingerprints("An0therPass77") == first
