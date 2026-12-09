@@ -6,7 +6,7 @@ to the user's installation are reachable.
 """
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -431,6 +431,48 @@ def compare(installation_id: int, full_name: str, base: str, head: str) -> list[
             page += 1
 
 
+@dataclass
+class PostedReview:
+    """What GitHub created for one round of PR comments.
+
+    `comment_ids` lines up with the inline comments that were sent; an entry is None when the
+    created comment could not be matched. When GitHub rejected the inline positions, everything
+    went into one plain PR comment instead and only `issue_comment_id` is set."""
+
+    review_id: int | None = None
+    comment_ids: list[int | None] = field(default_factory=list)
+    issue_comment_id: int | None = None
+
+
+def _review_comment_ids(
+    client: httpx.Client, full_name: str, number: int, review_id: int, comments: list[dict]
+) -> list[int | None]:
+    """Match the review's created comments to the ones sent, by path, line and body."""
+    r = client.get(
+        f"/repos/{full_name}/pulls/{number}/reviews/{review_id}/comments",
+        params={"per_page": 100},
+    )
+    if r.status_code != 200:
+        return [None] * len(comments)
+    created = list(r.json())
+    ids: list[int | None] = []
+    for c in comments:
+        match = next(
+            (
+                x
+                for x in created
+                if x.get("path") == c["path"]
+                and c["line"] in (x.get("line"), x.get("original_line"))
+                and x.get("body") == c["body"]
+            ),
+            None,
+        )
+        if match is not None:
+            created.remove(match)
+        ids.append(match["id"] if match else None)
+    return ids
+
+
 def post_review(
     installation_id: int,
     full_name: str,
@@ -438,7 +480,7 @@ def post_review(
     commit_sha: str,
     body: str,
     comments: list[dict],
-) -> None:
+) -> PostedReview:
     """One review with inline comments; falls back to a plain PR comment if GitHub rejects
     the inline positions (for example after the PR moved on)."""
     token = installation_token(installation_id)
@@ -455,7 +497,12 @@ def post_review(
                 f"/repos/{full_name}/issues/{number}/comments",
                 json={"body": f"{body}\n\n{extra}"},
             )
-        _check(r, "post pull request comments")
+            return PostedReview(issue_comment_id=_check(r, "post pull request comments")["id"])
+        review_id = _check(r, "post pull request comments")["id"]
+        ids = (
+            _review_comment_ids(client, full_name, number, review_id, comments) if comments else []
+        )
+        return PostedReview(review_id=review_id, comment_ids=ids)
 
 
 # ---------------------------------------------------------------- fix delivery (FR9.15, FR9.16)

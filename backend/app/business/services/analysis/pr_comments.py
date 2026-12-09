@@ -80,7 +80,7 @@ def post(
     if conn is None or conn.status != "CONNECTED":
         return 0, len(todo)
     try:
-        github.post_review(
+        posted = github.post_review(
             conn.installation_id,
             project.github_repo_full_name or "",
             scan.pr_number or 0,
@@ -91,12 +91,36 @@ def post(
     except Exception:  # noqa: BLE001  never let GitHub fail a finished scan
         log.exception("Posting PR comments for scan %s failed", scan.id)
         return 0, len(todo)
-    for f, _ in todo:
+    for f, comment_id, review_id in _github_ids(posted, [f for f, _ in inline], listed):
         findings_repo.add_pr_comment(
             uow,
             PrComment(
-                project_id=project.id, pr_number=scan.pr_number, finding_id=f.id, scan_id=scan.id
+                project_id=project.id,
+                pr_number=scan.pr_number,
+                finding_id=f.id,
+                scan_id=scan.id,
+                github_comment_id=comment_id,
+                github_review_id=review_id,
             ),
         )
     uow.commit()
     return len(todo), 0
+
+
+def _github_ids(
+    posted: github.PostedReview, inline: list[Finding], listed: list[tuple[Finding, str]]
+) -> list[tuple[Finding, int | None, int | None]]:
+    """(finding, github_comment_id, github_review_id) with exactly one id set (SDS 3.5.17).
+
+    Inline findings get their own review comment's id; findings in the review body share the
+    review's id. If GitHub rejected the inline positions, every finding went into one plain PR
+    comment and shares that comment's id. An inline comment that could not be matched after
+    posting is recorded against its review."""
+    everything = inline + [f for f, _ in listed]
+    if posted.issue_comment_id is not None:
+        return [(f, posted.issue_comment_id, None) for f in everything]
+    out = []
+    for f, comment_id in zip(inline, posted.comment_ids or [None] * len(inline), strict=True):
+        out.append((f, comment_id, None) if comment_id else (f, None, posted.review_id))
+    out += [(f, None, posted.review_id) for f, _ in listed]
+    return out

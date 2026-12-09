@@ -12,6 +12,11 @@ below are enforced by tests (section 14), so the build fails when code breaks th
 ## 1. Strict four-layer architecture
 
 CodeAudit has four horizontal layers. Each layer uses only the layer directly below it.
+Three of them are application code (presentation, business, persistence). The fourth, the
+database layer, is PostgreSQL itself: its tables and constraints, defined by the ORM models and
+Alembic migrations that live in `app/persistence/database/`. It is not a separate Python
+package. The frontend has the three application-code layers only; below its persistence layer
+is the backend API, not a database.
 
 ```
 PRESENTATION        backend: app/presentation     frontend: src/presentation
@@ -171,7 +176,24 @@ Frontend imports allowed:
 | `presentation` | presentation, business, styles |
 | `business` | business, persistence |
 | `persistence` | persistence, and `business/entities` only |
-| `app` | everything |
+| `app` | app, presentation, business, styles |
+
+Frontend `app/` (bootstrap, providers, routes) is the start-up and composition area, not a
+fourth layer. Like presentation it reaches persistence only through business: the theme is
+loaded and saved through `business/services/preferences.ts`.
+
+### Approved exceptions
+
+These are the only exceptions to the rules above. Each is checked by a test.
+
+| Exception | Why | Limit |
+| --- | --- | --- |
+| Backend `app/main.py` imports persistence | Startup: wires the request unit of work and runs migrations | Only `main.py`; routers, schemas and dependencies may not import persistence |
+| Backend persistence imports `business.entities`, `business.enums`, `business.exceptions` | Data mapper: repositories return business entities and raise `DuplicateRecord` | Nothing else from business |
+| Backend workers import `persistence.redis` | Celery tasks register on the Celery app and use its task names | Nothing else from persistence; tasks only call business workflows |
+| Backend `business/transactions.py` imports `persistence.database.unit_of_work` | Names the unit-of-work type for business services | The one business module that touches `persistence.database` |
+| Backend `pipeline/` scripts | Offline M10 entry points | Business and core only |
+| Frontend persistence imports `business/entities` | Endpoints return business entity types | Nothing else from business |
 
 ## 5. Forbidden dependencies
 
@@ -215,21 +237,9 @@ Frontend imports allowed:
 
 ## 7. All 13 module mappings
 
-| Module | Presentation | Business | Persistence |
-| --- | --- | --- | --- |
-| M1 Authentication and Profile | routers `auth`, `me`, `llm_providers`, `github`, `local_repositories`, `uploads`; `dependencies/auth.py`, `cookies.py`; pages `auth/*`, `settings/*` | `authentication/auth.py`, `sessions.py`; `profile/profile.py`, `accounts.py`, `provider_keys.py`; `repositories/github_connections.py`, `local_repositories.py`, `uploads.py` | repositories `users`, `provider_keys`, `github_connections`, `local_repositories`; `security/`, `email/smtp.py`, `github/client.py`, `filesystem/archives.py`, `storage/file_store.py` |
-| M2 Project Configuration | router `projects`; schemas `projects`; pages `projects/*`, `project/settings/*` | `projects/projects.py` | repository `projects` |
-| M3 Analysis Dashboard | router `findings` (dashboard); `DashboardPage`, `FindingsPage`, `ScansPage` | `findings/findings.py` (dashboard, statistics, filters) | repositories `findings`, `scans` |
-| M4 LLM Fix and Validation | router `ai`; schemas `ai`; pages `project/fixes/*` | `fixes/fixes.py`, `validations.py`, `deliveries.py`, `context.py`, `prompt.py`, `apply.py`; workflows `fix_generation.py`, `fix_validation.py` | repositories `fixes`, `validations`, `deliveries`; `llm/`, `github/client.py`, `filesystem/` |
-| M5 Parser and Indexer | none (internal) | `analysis/index.py`, `analysis/exclusions.py` (pure AST parsing and indexing) | `filesystem/workspace.py` (source reading) |
-| M6 Repository Integration | router `github`, `local_repositories` | `analysis/snapshot.py`, `analysis/pr_comments.py`, `repositories/*` | `github/client.py`, `filesystem/archives.py`, `filesystem/workspace.py`, `storage/file_store.py` |
-| M7 Scan Orchestrator | router `scans`; schemas `scans`; `CurrentScanTab`, `ScanHistoryTab`, `StartScanDialog` | `scans/scans.py`; workflow `scan.py` | repository `scans`; `redis/jobs.py`; worker `tasks/scans.py` calls the workflow |
-| M8 Static Analysis | none | `analysis/analysers/static.py`, `_ast_checks.py`; the 24 rules in `rules/catalogue.py` | `static_tools/runner.py` (Bandit, Pylint, mypy, detect-secrets processes) |
-| M9 ML Defect Classifier | none | `analysis/analysers/ml.py`, `analysis/ml_model.py` (manifest rules, predictor, thresholds), `analysis/ml_preprocess.py` | `ml/manifest.py` (file), `ml/model.py` (PyTorch and Hugging Face) |
-| M10 Dataset and Evaluation | `backend/pipeline/` command-line scripts (offline, never run by the API or worker) | `evaluation/dataset.py`, `metrics.py`, `training.py`, `evaluation.py`, `samples.py` | `filesystem/datasets.py`, `ml/training.py`, `ml/model.py` |
-| M11 Architecture Checker | Project Settings Architecture tab | `analysis/analysers/architecture.py` (rules, violation detection, networkx graphs) | `filesystem/workspace.py` via the index |
-| M12 SE Standards Checker | none | `analysis/analysers/se_standards.py` (thresholds and decisions) | `static_tools/libraries.py` (Radon, pycodestyle, Vulture) |
-| M13 Results Aggregator and Reports | router `findings` (exports, status) | `analysis/aggregator.py`, `reports/exports.py`, `findings/findings.py` | repositories `findings`, `scans` |
+Every SRS module is mapped to its files in each layer, backend and frontend, in
+[MODULE_LAYER_MAPPING.md](MODULE_LAYER_MAPPING.md). That file also records the check of the
+database schema against SDS 3.5 and the approved deviations from the SRS.
 
 ## 8. Frontend layering
 
@@ -241,8 +251,9 @@ Frontend imports allowed:
 - `persistence/api/clients/http.ts` is the only axios instance. It turns a 401 into the
   "session expired" signal, which `business/state/AuthProvider` subscribes to through
   `onSessionExpired`.
-- Theme choice is stored by `persistence/storage/preferences.ts`; `app/providers/ThemeProvider`
-  applies it to the document.
+- Theme choice is stored by `persistence/storage/preferences.ts` and reached through
+  `business/services/preferences.ts`; `app/providers/ThemeProvider` applies it to the
+  document.
 - The frontend has no database. It does not repeat backend business rules; its rules are
   display-side checks such as "two selected fixes overlap".
 
@@ -325,9 +336,11 @@ its persistence module.
 | `...::test_migrations_hold_schema_only` | Database revisions import Alembic and SQLAlchemy only |
 | `...::test_worker_tasks_only_hand_over_to_business_workflows` | Every Celery task calls a business workflow and stays small |
 | `...::test_routers_contain_no_request_models` | Bodies live in `api/schemas` |
+| `...::test_schemas_do_not_call_business_services` | Schemas import view types from business services, never service modules or functions; the router calls the service and passes the results in |
+| `...::test_business_does_no_direct_file_io` | Business never calls `open`, `exec`, `eval` or `Path` file methods; files are read and written through persistence modules |
 | `...::test_approved_folders_exist` | The section 3 folders exist |
 | `...::test_the_checker_catches_violations` | Planted violations are reported, so the checker can't pass silently |
-| `frontend/tests/architecture/layers.test.ts` | Frontend imports follow section 4; only `persistence/api` imports axios; presentation never imports persistence; storage only in `persistence/storage`; no dynamic `import()`; a planted-violation self-test |
+| `frontend/tests/architecture/layers.test.ts` | Frontend imports follow section 4; only `persistence/api` imports axios; presentation and `app` never import persistence; storage only in `persistence/storage`; no dynamic `import()`; a planted-violation self-test |
 
 CI (`.github/workflows/ci.yml`) runs both as named "Layered architecture rules" steps before
 the full suites.

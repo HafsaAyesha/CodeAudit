@@ -365,6 +365,106 @@ def test_routers_contain_no_request_models():
     assert not bad, "\n".join(bad)
 
 
+# File operations business code must leave to persistence (filesystem, storage, datasets).
+BUILTIN_IO = {"open", "exec", "eval", "compile", "__import__"}
+PATH_IO = {
+    "read_text",
+    "write_text",
+    "read_bytes",
+    "write_bytes",
+    "unlink",
+    "mkdir",
+    "rmdir",
+    "iterdir",
+    "rglob",
+    "touch",
+    "open",
+}
+
+
+def _direct_io(source: str) -> list[tuple[int, str]]:
+    """Calls that read or write files directly, other than through a persistence module."""
+    tree = ast.parse(source)
+    persistence_names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("app.persistence"):
+            persistence_names.update(a.asname or a.name for a in node.names)
+        elif isinstance(node, ast.Import):
+            persistence_names.update(
+                a.asname or a.name for a in node.names if a.name.startswith("app.persistence")
+            )
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        f = node.func
+        if isinstance(f, ast.Name) and f.id in BUILTIN_IO:
+            found.append((node.lineno, f.id))
+        elif (
+            isinstance(f, ast.Attribute)
+            and f.attr in PATH_IO
+            and not (isinstance(f.value, ast.Name) and f.value.id in persistence_names)
+        ):
+            found.append((node.lineno, ast.unparse(f)))
+    return found
+
+
+def test_business_does_no_direct_file_io():
+    """Business code reads and writes files only through persistence modules."""
+    bad = []
+    for path in sorted((APP / "business").rglob("*.py")):
+        for line, call in _direct_io(path.read_text(encoding="utf-8")):
+            bad.append(f"{path.relative_to(APP.parent)}:{line} calls {call}")
+    assert not bad, "Direct file I/O in business:\n" + "\n".join(bad)
+
+
+def test_direct_io_check_catches_violations():
+    planted = (
+        "from pathlib import Path\n"
+        "from app.persistence.filesystem import workspace as fs\n"
+        "open('x')\n"
+        "Path('y').write_text('z')\n"
+        "fs.write_text(Path('ok'), 'allowed')\n"
+    )
+    assert [call for _, call in _direct_io(planted)] == ["open", "Path('y').write_text"]
+
+
+def _schema_service_imports(source: str) -> list[tuple[int, str]]:
+    """Schemas may import view types from business services, never the service modules."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found += [(node.lineno, a.name) for a in node.names if ".services" in a.name]
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith(
+            "app.business.services"
+        ):
+            for a in node.names:
+                if not a.name[:1].isupper() or _is_module(f"{node.module}.{a.name}"):
+                    found.append((node.lineno, f"{node.module}.{a.name}"))
+    return found
+
+
+def test_schemas_do_not_call_business_services():
+    """Schemas format data; the router calls services and passes the results in."""
+    bad = []
+    for path in sorted((APP / "presentation/api/schemas").glob("*.py")):
+        for line, name in _schema_service_imports(path.read_text(encoding="utf-8")):
+            bad.append(f"{path.name}:{line} imports {name}")
+    assert not bad, "\n".join(bad)
+
+
+def test_schema_check_catches_violations():
+    planted = (
+        "from app.business.services.scans.scans import ScanView\n"
+        "from app.business.services.repositories import github_connections\n"
+        "from app.business.services.scans.scans import start_scan\n"
+    )
+    assert [n for _, n in _schema_service_imports(planted)] == [
+        "app.business.services.repositories.github_connections",
+        "app.business.services.scans.scans.start_scan",
+    ]
+
+
 def test_the_checker_catches_violations(tmp_path, monkeypatch):
     """A planted bad import in each layer is reported (guards against a silent checker)."""
     fake_app = tmp_path / "app"

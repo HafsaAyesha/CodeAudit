@@ -1,4 +1,4 @@
-"""Architecture Conformance module (Module 10, FR15).
+"""Architecture Conformance module (Module 11, FR15).
 
 Maps repository files to the configured layers by path, then checks every repository-internal
 import against the allowed layer dependencies (CA-ARCH-001), looks for cycles between layers

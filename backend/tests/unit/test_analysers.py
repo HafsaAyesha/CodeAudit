@@ -102,6 +102,11 @@ def test_static_merges_tool_and_ast_results(static):
     assert "ast" in sources and "bandit:B307" in sources
 
 
+def test_detect_secrets_reports_the_hardcoded_key(static):
+    """FR13 / SI-6: detect-secrets runs in Module 8 and its hit is merged into CA-SEC-004."""
+    assert "detect-secrets" in static[("CA-SEC-004", V, 11)].evidence["sources"]
+
+
 def test_secret_is_redacted_in_evidence(static):
     code = static[("CA-SEC-004", V, 11)].evidence["snippet"]["code"]
     assert "fake-key-for-tests" not in code

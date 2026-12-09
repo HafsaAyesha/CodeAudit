@@ -22,7 +22,13 @@ STATE_COOKIE = "codeaudit_gh_state"
 
 @router.get("/connection", response_model=ConnectionOut)
 def get_connection(user: User = Depends(current_user), uow: UnitOfWork = Depends(get_uow)):
-    return ConnectionOut.from_connection(github_connections.connection(uow, user))
+    conn = github_connections.connection(uow, user)
+    return ConnectionOut.from_connection(
+        conn,
+        configured=get_settings().github_configured,
+        permissions=github_connections.PERMISSIONS,
+        manage_url=github_connections.manage_url(conn) if conn else None,
+    )
 
 
 @router.post("/connect")

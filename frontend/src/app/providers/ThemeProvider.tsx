@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ThemeContext, type Theme } from '../../business/state/theme'
-import { loadTheme, saveTheme } from '../../persistence/storage/preferences'
+import { loadSavedTheme, saveTheme } from '../../business/services/preferences'
 
 function resolve(theme: Theme): 'light' | 'dark' {
   if (theme !== 'SYSTEM') return theme === 'DARK' ? 'dark' : 'light'
@@ -9,7 +9,7 @@ function resolve(theme: Theme): 'light' | 'dark' {
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<Theme>(
-    () => loadTheme() ?? 'LIGHT',
+    () => loadSavedTheme() ?? 'LIGHT',
   )
   useEffect(() => {
     document.documentElement.dataset.theme = resolve(theme)

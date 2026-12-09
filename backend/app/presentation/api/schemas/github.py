@@ -3,8 +3,6 @@
 from pydantic import BaseModel
 
 from app.business.entities import GitHubConnection
-from app.business.services.repositories import github_connections
-from app.core.config import get_settings
 
 
 class ConnectionOut(BaseModel):
@@ -20,12 +18,16 @@ class ConnectionOut(BaseModel):
     permissions: list[dict]
 
     @classmethod
-    def from_connection(cls, conn: GitHubConnection | None) -> "ConnectionOut":
-        out = cls(
-            configured=get_settings().github_configured,
-            connected=False,
-            permissions=github_connections.PERMISSIONS,
-        )
+    def from_connection(
+        cls,
+        conn: GitHubConnection | None,
+        *,
+        configured: bool,
+        permissions: list[dict],
+        manage_url: str | None,
+    ) -> "ConnectionOut":
+        """Format a connection; the router supplies the values that come from business."""
+        out = cls(configured=configured, connected=False, permissions=permissions)
         if conn is None:
             return out
         return out.model_copy(
@@ -39,7 +41,7 @@ class ConnectionOut(BaseModel):
                 "last_refreshed_at": conn.last_refreshed_at.isoformat()
                 if conn.last_refreshed_at
                 else None,
-                "manage_url": github_connections.manage_url(conn),
+                "manage_url": manage_url,
             }
         )
 
