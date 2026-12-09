@@ -16,12 +16,16 @@ const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '../../src')
 
 type Layer = 'presentation' | 'business' | 'persistence' | 'app' | 'styles'
 
-/** Which layers each layer may import from. `app` wires everything together. */
+/**
+ * Which layers each layer may import from. `app` is the start-up and composition area
+ * (bootstrap, providers, routes), not a fourth layer: it wires presentation and business
+ * together and, like presentation, reaches persistence only through business.
+ */
 const ALLOWED: Record<Layer, Layer[]> = {
   presentation: ['presentation', 'business', 'styles'],
   business: ['business', 'persistence'],
   persistence: ['persistence'],
-  app: ['app', 'presentation', 'business', 'persistence', 'styles'],
+  app: ['app', 'presentation', 'business', 'styles'],
   styles: ['styles'],
 }
 
@@ -105,6 +109,7 @@ describe('frontend layers', () => {
     put('presentation/pages/Bad.tsx', "import axios from 'axios'\nimport { x } from '../../persistence/api/endpoints/x'\n")
     put('business/services/bad.ts', "import { y } from '../../presentation/pages/Bad'\nlocalStorage.clear()\n")
     put('persistence/api/endpoints/bad.ts', "import { z } from '../../../business/services/bad'\n")
+    put('app/providers/Bad.tsx', "import { x } from '../../persistence/api/endpoints/x'\n")
     const found = violations(root).join('\n')
     rmSync(root, { recursive: true })
     expect(found).toContain('presentation/pages/Bad.tsx: only persistence/api may import axios')
@@ -112,6 +117,7 @@ describe('frontend layers', () => {
     expect(found).toContain('business may not import presentation/pages/Bad')
     expect(found).toContain('business/services/bad.ts: browser storage')
     expect(found).toContain('persistence may not import business/services/bad')
+    expect(found).toContain('app may not import persistence/api/endpoints/x')
   })
 
   it('has the approved folders', () => {

@@ -371,7 +371,7 @@ module, with test files). Summary:
 | Migrations on API start under an advisory lock | Vercel has no release step | Manual migrations | `MIGRATE_ON_STARTUP` |
 | Archives stored in Postgres (`STORAGE_BACKEND=database`) | API and worker share no disk | Object storage | Simple; fine at 50 MB limits |
 | Reset email sent in the request | Vercel may freeze the instance after the response | Background task | Slightly slower request |
-| ML preprocessing with `ast` instead of tree-sitter | Same data-flow edges without a native dependency | tree-sitter | Documented deviation from SI-5 |
+| ML preprocessing with `ast` instead of tree-sitter | Same data-flow edges without a native dependency | tree-sitter | Documented deviation from SI-5; owner confirmed keeping it on 9 Dec 2026 |
 | Layered architecture with an import test (P.14) | Owner's request, 8 Dec 2026: routes held queries and engines imported services | Keep the modular layout | Superseded by P.15 |
 | Strict four-layer architecture for the whole codebase (P.15) | Owner's master prompt, 8 Dec 2026 | Module-by-module migration (P.14) | All 13 modules, backend and frontend; business works on entity dataclasses through a unit of work; architecture tests in CI |
 | Business entities as dataclasses, ORM rows mapped in persistence | Business may not import ORM models | Pass ORM rows; Pydantic models | Repositories copy entity fields to rows on `save()` |
@@ -381,7 +381,7 @@ module, with test files). Summary:
 
 - **Commands:** `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` (needs a role that can create databases, for `tests/integration/test_schema.py`);
   `cd frontend && npm run lint && npm run build && npm test`.
-- **Last results:** P.15 local run on `strict-four-layers`: backend 382 passed (unit, integration, architecture, e2e); ruff and format clean; `alembic check` clean; frontend 103 passed (99 + 4 architecture), oxlint, tsc and build clean. P.14 local run on `layered-architecture`: backend 353 passed (349 + 4 architecture tests); ruff and format clean; frontend not changed (API paths unchanged), last result 99 passed. Phase 10 local run on `m1-phase10-acceptance`: backend 349 passed, frontend 99 passed; ruff, format, oxlint, tsc and build clean. Phase 9 run: backend 342, frontend 92. Run on branch `m1-phase8-llm-keys`: backend 334 passed, frontend 92
+- **Last results:** P.15 review fixes (9 Dec 2026) on `strict-four-layers`: backend 387 passed, ruff and format clean; frontend 103 passed, oxlint, tsc and build clean. P.15 local run on `strict-four-layers`: backend 382 passed (unit, integration, architecture, e2e); ruff and format clean; `alembic check` clean; frontend 103 passed (99 + 4 architecture), oxlint, tsc and build clean. P.14 local run on `layered-architecture`: backend 353 passed (349 + 4 architecture tests); ruff and format clean; frontend not changed (API paths unchanged), last result 99 passed. Phase 10 local run on `m1-phase10-acceptance`: backend 349 passed, frontend 99 passed; ruff, format, oxlint, tsc and build clean. Phase 9 run: backend 342, frontend 92. Run on branch `m1-phase8-llm-keys`: backend 334 passed, frontend 92
   passed. Phase 7 run: backend 321 passed, frontend 90 passed. Phase 6 run: backend 305 passed, frontend 90 passed. Phase 5 run: backend 301 passed, frontend 83 passed. Phase 4 run on `m1-phase4-profile`: backend 288 passed, frontend 74
   passed. Phase 3 local run: backend 269 passed, frontend 70 passed. CI on commit `0c5485d` (merged as `59853d2`): backend, frontend and Vercel
   preview checks passed. Earlier full local run: backend 244 passed, frontend 64 passed.
@@ -1105,6 +1105,24 @@ with 3 findings. The three M10 scripts ran end to end on a tiny local model.
 - `business/services/profile/provider_keys.api_key_for` for Module 4.
 - Module 8: rule logic in `business/services/analysis/analysers/static.py` and `_ast_checks.py`;
   tool processes in `persistence/static_tools/runner.py`.
+
+#### P.15 review follow-up (9 Dec 2026)
+
+The owner reviewed the structure document. Changes on the same branch:
+
+- Module numbers corrected in docstrings: Architecture Conformance is M11, SE Standards is M12.
+- `presentation/api/schemas/github.py` no longer imports the GitHub business service; the
+  router passes `configured`, `permissions` and `manage_url` in.
+- Frontend `app/` may no longer import persistence; the theme goes through
+  `business/services/preferences.ts`.
+- New architecture tests: business does no direct file I/O; schemas never import business
+  service modules or functions. Both have planted-violation self-tests.
+- New test that detect-secrets reports the fixture's hardcoded key (CA-SEC-004).
+- New `docs/architecture/MODULE_LAYER_MAPPING.md` (13 modules by layer, SDS 3.5 schema check,
+  recorded deviations) and `AGENTS.md`. `LAYERED_ARCHITECTURE.md` now states that the database
+  layer is PostgreSQL rather than a code package, and lists every approved exception.
+- Open: SDS 3.5.17 `pr_comments.github_comment_id` is not stored (findings outside the diff go
+  in the review body and have no comment id). Needs the owner's decision.
 
 ## O. Next tasks
 
