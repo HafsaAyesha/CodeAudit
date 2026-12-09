@@ -6,10 +6,12 @@ run as separate processes on the snapshot; see app.persistence.static_tools.runn
 """
 
 import json
-import re
+import time
 from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
 
+from app.business.services.analysis import redaction
 from app.business.services.analysis.analysers import _ast_checks
 from app.business.services.analysis.base import (
     Analyser,
@@ -20,7 +22,14 @@ from app.business.services.analysis.base import (
     node_lines,
 )
 from app.persistence.filesystem import workspace as fs
-from app.persistence.static_tools.runner import chunks, empty_config, run_module, write_config
+from app.persistence.static_tools.runner import (
+    TOOL_TIMEOUT_SECONDS,
+    ToolError,
+    chunks,
+    empty_config,
+    run_module,
+    write_config,
+)
 
 BANDIT_RULES = {
     "B102": "CA-SEC-001",  # exec
@@ -39,8 +48,15 @@ BANDIT_RULES = {
     "B311": "CA-SEC-007",
     "B501": "CA-SEC-008",
 }
-# B311 (random) and B105-B107 (password strings) are noisy, so they need medium confidence.
-NOISY_BANDIT = {"B311", "B105", "B106", "B107"}
+# B105-B107 (password strings) are noisy, so they need medium confidence.
+NOISY_BANDIT = {"B105", "B106", "B107"}
+# Bandit reports every exec (B102), every shell call (B605) and every use of random (B311),
+# including exec("print(1)"), os.system("ls") and a dice roll. CA-SEC-001, CA-SEC-003 and
+# CA-SEC-007 are defined by CodeAudit's own checks: a non-constant value, or a random value
+# that flows into a security name. These codes therefore only confirm a finding the AST check
+# already made on the same line; they never create one. That keeps the rules' behaviour the
+# same whatever Bandit version is installed (owner decision, 9 Dec 2026).
+CONFIRM_ONLY_BANDIT = {"B102", "B605", "B311"}
 
 PYLINT_RULES = {
     "E0602": "CA-BUG-001",  # undefined-variable
@@ -55,11 +71,6 @@ PYLINT_RULES = {
 MYPY_CODES = {"arg-type", "return-value", "assignment", "operator", "index", "call-overload"}
 
 ENTROPY_TYPES = {"Base64 High Entropy String", "Hex High Entropy String"}
-STRING_RE = re.compile(r"""(['"])(?:\\.|(?!\1).)*\1""")
-
-
-def _redact(code: str) -> str:
-    return STRING_RE.sub(lambda m: f"{m.group(1)}***{m.group(1)}", code)
 
 
 class StaticAnalyser(Analyser):
@@ -85,9 +96,17 @@ class StaticAnalyser(Analyser):
             if key in found:
                 found[key].evidence.setdefault("sources", []).append(source)
                 return
+            if source.removeprefix("bandit:") in CONFIRM_ONLY_BANDIT:
+                return
+            if source == "bandit:B608":
+                # Bandit reports SQL where the string is built; CodeAudit reports where it is
+                # executed and records the building line in evidence.flow. Same defect.
+                for (rule, other, _), finding in found.items():
+                    flow = finding.evidence.get("flow") or {}
+                    if rule == "CA-SEC-002" and other == path and start in flow.get("lines", []):
+                        finding.evidence["sources"].append(source)
+                        return
             snippet = ctx.snippet(path, start, end)
-            if rule_id == "CA-SEC-004" and snippet:
-                snippet["code"] = _redact(snippet["code"])
             found[key] = RawFinding(
                 rule_id=rule_id,
                 file_path=path,
@@ -107,27 +126,58 @@ class StaticAnalyser(Analyser):
                 start, end = node_lines(hit.node)
                 if hit.rule_id in ("CA-BUG-006",):
                     end = start  # report the def line, not the whole function
-                add(hit.rule_id, path, start, end, hit.message, "ast", hit.extra)
+                add(hit.rule_id, path, start, end, hit.message, "ast", hit.extra, hit.detail)
             for lineno, message in _unresolved_imports(ctx, path):
                 add("CA-BUG-009", path, lineno, lineno, message, "index")
 
+        timeout = _time_limit(ctx)
         with fs.temporary_directory("codeaudit-static-") as config_dir:
             files = sorted(targets)
-            if _any_enabled(ctx, set(BANDIT_RULES.values())):
-                for item in _bandit(ctx.root, files):
+            tools: list[tuple[bool, Callable]] = [
+                (
+                    _any_enabled(ctx, set(BANDIT_RULES.values())),
+                    lambda: _bandit(ctx.root, files, timeout),
+                ),
+                (ctx.rule_enabled("CA-SEC-004"), lambda: _detect_secrets(ctx, files, timeout)),
+                (
+                    _any_enabled(ctx, set(PYLINT_RULES.values())),
+                    lambda: _pylint(ctx.root, files, config_dir, timeout),
+                ),
+                (
+                    ctx.rule_enabled("CA-BUG-005"),
+                    lambda: _mypy(ctx.root, files, config_dir, timeout),
+                ),
+            ]
+            for enabled, tool in tools:
+                if not enabled or not files:
+                    continue
+                timeout()  # fails before starting a tool once the scan is out of time
+                for item in tool():
                     add(*item)
-            if ctx.rule_enabled("CA-SEC-004"):
-                for item in _detect_secrets(ctx, files):
-                    add(*item)
-            if _any_enabled(ctx, set(PYLINT_RULES.values())):
-                for item in _pylint(ctx.root, files, config_dir):
-                    add(*item)
-            if ctx.rule_enabled("CA-BUG-005"):
-                for item in _mypy(ctx.root, files, config_dir):
-                    add(*item)
+                timeout()
 
         findings = [f for f in found.values() if f.file_path in targets]
+        redaction.redact(ctx.index, {self.id: findings})
         return AnalyserResult(findings, list(ctx.target_files))
+
+
+def _time_limit(ctx: AnalysisContext) -> Callable[[], int]:
+    """A function giving the time limit for the next tool call, in seconds.
+
+    Each call gets at most TOOL_TIMEOUT_SECONDS, and never more than the scan has left before
+    its deadline (GAP 6). Once the deadline has passed it raises ToolError, so STATIC is
+    recorded as failed and none of its partial results are used.
+    """
+
+    def remaining() -> int:
+        if ctx.deadline is None:
+            return TOOL_TIMEOUT_SECONDS
+        left = int(ctx.deadline - time.monotonic())
+        if left <= 0:
+            raise ToolError("Scan deadline exceeded")
+        return min(TOOL_TIMEOUT_SECONDS, left)
+
+    return remaining
 
 
 def _any_enabled(ctx: AnalysisContext, rules: set[str]) -> bool:
@@ -158,9 +208,9 @@ def _unresolved_imports(ctx: AnalysisContext, path: str) -> list[tuple[int, str]
     return out
 
 
-def _bandit(root: Path, files: list[str]):
+def _bandit(root: Path, files: list[str], timeout: Callable[[], int]):
     for batch in chunks(files):
-        out = run_module("bandit", ["-f", "json", "-q", *batch], root)
+        out = run_module("bandit", ["-f", "json", "-q", *batch], root, timeout=timeout())
         data = json.loads(out or "{}")
         for r in data.get("results", []):
             rule = BANDIT_RULES.get(r.get("test_id", ""))
@@ -179,9 +229,11 @@ def _bandit(root: Path, files: list[str]):
             )
 
 
-def _detect_secrets(ctx: AnalysisContext, files: list[str]):
+def _detect_secrets(ctx: AnalysisContext, files: list[str], timeout: Callable[[], int]):
     for batch in chunks(files):
-        out = run_module("detect_secrets", ["scan", *batch], ctx.root, ok_codes=(0,))
+        out = run_module(
+            "detect_secrets", ["scan", *batch], ctx.root, ok_codes=(0,), timeout=timeout()
+        )
         data = json.loads(out or "{}")
         for path, secrets in data.get("results", {}).items():
             for s in secrets:
@@ -200,7 +252,7 @@ def _detect_secrets(ctx: AnalysisContext, files: list[str]):
                 )
 
 
-def _pylint(root: Path, files: list[str], config_dir: Path):
+def _pylint(root: Path, files: list[str], config_dir: Path, timeout: Callable[[], int]):
     rcfile = empty_config(config_dir, "pylintrc")
     for batch in chunks(files):
         out = run_module(
@@ -217,6 +269,7 @@ def _pylint(root: Path, files: list[str], config_dir: Path):
             root,
             # Pylint's exit status is a bit mask of message kinds; 32 means a usage error.
             ok_codes=tuple(c for c in range(64) if not c & 32),
+            timeout=timeout(),
         )
         for m in json.loads(out or "[]"):
             rule = PYLINT_RULES.get(m.get("message-id", ""))
@@ -257,7 +310,7 @@ def _mypy_groups(root: Path, files: list[str]) -> list[list[str]]:
     return groups
 
 
-def _mypy(root: Path, files: list[str], config_dir: Path):
+def _mypy(root: Path, files: list[str], config_dir: Path, timeout: Callable[[], int]):
     config = write_config(config_dir, "mypy.ini", "[mypy]\n")
     for group in _mypy_groups(root, files):
         out = run_module(
@@ -276,6 +329,7 @@ def _mypy(root: Path, files: list[str], config_dir: Path):
                 *group,
             ],
             root,
+            timeout=timeout(),
         )
         for line in out.splitlines():
             if not line.startswith("{"):

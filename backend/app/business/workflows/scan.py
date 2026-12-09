@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 
 from app.business.entities import Project, Scan, ScanAnalyserCoverage
 from app.business.rules.registry import get_analyser
-from app.business.services.analysis import aggregator, pr_comments
+from app.business.services.analysis import aggregator, pr_comments, redaction
 from app.business.services.analysis.base import AnalysisContext, config_hash
 from app.business.services.analysis.index import build_index
 from app.business.services.analysis.snapshot import Snapshot, SnapshotError, prepare
@@ -21,6 +21,7 @@ from app.persistence.github import client as github
 from app.persistence.repositories import github_connections
 from app.persistence.repositories import projects as projects_repo
 from app.persistence.repositories import scans as scans_repo
+from app.persistence.static_tools.runner import ToolError
 
 log = logging.getLogger(__name__)
 
@@ -149,6 +150,7 @@ def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> No
             rule_settings=config["rule_settings"],
             thresholds=config["thresholds"],
             architecture=config["architecture"],
+            deadline=deadline,
         )
         rule_hash = config_hash(config["rule_settings"])
         results = {}
@@ -168,9 +170,18 @@ def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> No
             except ScanTimeout:
                 raise
             except Exception as exc:  # FR12.6: record and carry on with the others
-                log.exception("Analyser %s failed on scan %s", run.analyser, scan.id)
+                # Tool output can quote source code, so string literals are masked before the
+                # message is logged, stored or shown.
+                message = redaction.mask_strings(str(exc))
+                log.error(
+                    "Analyser %s failed on scan %s: %s",
+                    run.analyser,
+                    scan.id,
+                    message,
+                    exc_info=not isinstance(exc, ToolError),
+                )
                 run.status = "FAILED"
-                run.error_message = str(exc)[:500] or type(exc).__name__
+                run.error_message = message[:500] or type(exc).__name__
                 run.duration_ms = int((time.monotonic() - started) * 1000)
                 failed += 1
                 warnings.append(
@@ -221,6 +232,7 @@ def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> No
             return
 
         _stage(uow, scan, "AGGREGATING")
+        redaction.redact(index, results)  # before fingerprints, storage, export or GitHub
         normalised = aggregator.normalise(results, config["rule_settings"])
         summary = aggregator.apply(uow, scan, normalised, config["rule_settings"])
         summary["parsed_files"] = len(index.by_path)

@@ -1,0 +1,621 @@
+"""Module 8 detection logic: the review's edge cases for each corrected gap.
+
+Most tests run only the ast checks (fast and independent of tool versions). Tests that need
+Bandit, Pylint or detect-secrets run the whole StaticAnalyser on a temporary repository.
+"""
+
+import ast
+import textwrap
+import time
+
+import pytest
+
+from app.business.services.analysis.analysers import _ast_checks, static
+from app.business.services.analysis.analysers._flow import reaching_values
+from app.persistence.static_tools.runner import TOOL_TIMEOUT_SECONDS, ToolError
+from tests.unit.test_analysers import context, found, write
+
+
+def hits(code: str) -> dict[tuple[str, int], _ast_checks.Hit]:
+    tree = ast.parse(textwrap.dedent(code))
+    return {(h.rule_id, h.node.lineno): h for h in _ast_checks.check(tree)}
+
+
+def rules(code: str, rule: str) -> set[int]:
+    return {line for r, line in hits(code) if r == rule}
+
+
+def analyse(tmp_path, code: str, **ctx_args):
+    write(tmp_path, {"m.py": textwrap.dedent(code)})
+    return {
+        (r, line): f
+        for (r, _, line), f in found(
+            "STATIC", context(tmp_path, architecture={}, **ctx_args)
+        ).items()
+    }
+
+
+# GAP 1: reaching values respect scope, order and branches ---------------------------------
+
+
+def test_sql_built_in_a_variable_is_reported_on_the_execute_line():
+    found_hits = hits(
+        """
+        def get(cur, ref):
+            q = f"SELECT * FROM orders WHERE ref = {ref}"
+            cur.execute(q)
+        """
+    )
+    hit = found_hits[("CA-SEC-002", 4)]
+    assert hit.detail == {"flow": {"name": "q", "line": 3, "lines": [3]}}
+    assert "in q (line 3)" in hit.message
+
+
+def test_reassignment_replaces_the_earlier_value():
+    code = """
+    def get(cur, ref):
+        q = f"SELECT * FROM t WHERE id = {ref}"
+        q = "SELECT 1"
+        cur.execute(q)
+    """
+    assert rules(code, "CA-SEC-002") == set()
+    code = """
+    def get(cur, ref):
+        q = "SELECT 1"
+        q = f"SELECT * FROM t WHERE id = {ref}"
+        cur.execute(q)
+    """
+    assert hits(code)[("CA-SEC-002", 5)].detail["flow"]["line"] == 4
+
+
+def test_a_branch_assignment_that_may_reach_is_reported():
+    code = """
+    def get(cur, ref, safe):
+        if safe:
+            q = "SELECT 1"
+        else:
+            q = f"SELECT * FROM t WHERE id = {ref}"
+        cur.execute(q)
+    """
+    assert hits(code)[("CA-SEC-002", 7)].detail["flow"] == {
+        "name": "q",
+        "line": 6,
+        "lines": [6],
+    }
+
+
+def test_a_branch_that_returns_does_not_reach():
+    code = """
+    def get(cur, ref, preview):
+        q = "SELECT 1"
+        if preview:
+            q = f"SELECT * FROM t WHERE id = {ref}"
+            return q
+        cur.execute(q)
+    """
+    assert rules(code, "CA-SEC-002") == set()
+
+
+def test_an_assignment_after_the_use_does_not_reach_unless_a_loop_carries_it():
+    after = """
+    def get(cur, ref):
+        q = "SELECT 1"
+        cur.execute(q)
+        q = f"SELECT * FROM t WHERE id = {ref}"
+    """
+    assert rules(after, "CA-SEC-002") == set()
+    loop = """
+    def get(cur, refs):
+        q = "SELECT 1"
+        for ref in refs:
+            cur.execute(q)
+            q = f"SELECT * FROM t WHERE id = {ref}"
+    """
+    assert rules(loop, "CA-SEC-002") == {5}
+
+
+def test_nested_function_and_class_bodies_are_other_scopes():
+    code = """
+    def outer(cur, ref):
+        q = "SELECT 1"
+
+        def inner():
+            q = f"SELECT * FROM t WHERE id = {ref}"
+            return q
+
+        class Holder:
+            q = f"SELECT * FROM t WHERE id = {ref}"
+
+        cur.execute(q)
+
+    def own(cur, ref):
+        def inner():
+            q = f"SELECT * FROM t WHERE id = {ref}"
+            cur.execute(q)
+        return inner
+    """
+    assert rules(code, "CA-SEC-002") == {17}
+
+
+def test_augmented_assignment_extends_the_earlier_value():
+    code = """
+    def get(cur, ref):
+        q = "SELECT * FROM t"
+        q += f" WHERE id = {ref}"
+        cur.execute(q)
+    """
+    assert hits(code)[("CA-SEC-002", 5)].detail["flow"]["line"] == 4
+    constant = """
+    import os
+    def ls(extra):
+        c = "ls"
+        c += " -l"
+        os.system(c)
+        d = "ls "
+        d += extra
+        os.system(d)
+    """
+    assert rules(constant, "CA-SEC-003") == {9}
+
+
+def test_module_level_code_is_its_own_scope():
+    code = """
+    import os
+    TABLE = input()
+    q = f"SELECT * FROM {TABLE}"
+    cur.execute(q)
+    CMD = "ls"
+    os.system(CMD)
+
+    def later(cur):
+        cur.execute(q)  # a global: not followed into the function (LI-2)
+    """
+    assert rules(code, "CA-SEC-002") == {5}
+    assert rules(code, "CA-SEC-003") == set()
+
+
+def test_constant_variables_are_not_unsafe_execution():
+    code = """
+    import os, subprocess
+    def run(user_code, cmd):
+        expr = "1 + 1"
+        eval(expr)
+        eval(user_code)
+        c = "ls -l"
+        os.system(c)
+        subprocess.run(c, shell=True)
+        os.system(cmd)
+        subprocess.getoutput(cmd)
+        subprocess.getoutput("uptime")
+    """
+    assert rules(code, "CA-SEC-001") == {6}
+    assert rules(code, "CA-SEC-003") == {10, 11}
+
+
+def test_exception_handlers_see_every_value_from_the_try_body():
+    code = """
+    def get(cur, ref):
+        q = "SELECT 1"
+        try:
+            q = f"SELECT * FROM t WHERE id = {ref}"
+            check(q)
+            q = "SELECT 2"
+        except ValueError:
+            cur.execute(q)
+    """
+    assert rules(code, "CA-SEC-002") == {9}
+
+
+def test_reaching_values_reports_outside_for_parameters():
+    tree = ast.parse("def f(cmd):\n    run(cmd)\n")
+    parents = {id(c): p for p in ast.walk(tree) for c in ast.iter_child_nodes(p)}
+    use = next(n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "cmd")
+    (only,) = reaching_values(use, parents)
+    assert only.value is None and only.line is None
+
+
+# GAP 3: a resource counts as released only on every path ---------------------------------
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # The review's example: closed in finally, but only when should_close is true.
+        """
+        fh = open(path)
+        if should_close:
+            try:
+                pass
+            finally:
+                fh.close()
+        return fh.read()
+        """,
+        # Closed by hand without finally: an exception in read() leaks it.
+        """
+        fh = open(path)
+        data = fh.read()
+        fh.close()
+        return data
+        """,
+        # Something runs between open and the try that would close it.
+        """
+        fh = open(path)
+        header = fh.readline()
+        try:
+            return fh.read()
+        finally:
+            fh.close()
+        """,
+        # The close is in a nested function that may never run.
+        """
+        fh = open(path)
+        def cleanup():
+            fh.close()
+        try:
+            return fh.read()
+        finally:
+            pass
+        """,
+        # The finally closes something else, or closes conditionally.
+        """
+        fh = open(path)
+        try:
+            return fh.read()
+        finally:
+            if fh:
+                fh.close()
+        """,
+        # Closed before it is even opened again.
+        """
+        fh = open(path)
+        fh.close()
+        fh = open(path)
+        return fh.read()
+        """,
+    ],
+)
+def test_resource_not_released_on_every_path_is_reported(body):
+    code = "def read(path, should_close=False):\n" + textwrap.indent(textwrap.dedent(body), "    ")
+    assert rules(code, "CA-REL-003")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        """
+        fh = open(path)
+        try:
+            return fh.read()
+        finally:
+            fh.close()
+        """,
+        """
+        try:
+            fh = open(path)
+            return fh.read()
+        finally:
+            fh.close()
+        """,
+        """
+        fh = open(path)
+        return fh
+        """,
+        """
+        fh = open(path)
+        self.fh = fh
+        """,
+        """
+        self.fh = open(path)
+        """,
+        """
+        fh = open(path)
+        with contextlib.closing(fh):
+            return fh.read()
+        """,
+        """
+        fh = open(path)
+        with fh:
+            return fh.read()
+        """,
+        """
+        return open(path).read()
+        """,
+    ],
+)
+def test_resource_released_or_handed_over_is_not_reported(body):
+    code = "def read(self, path):\n" + textwrap.indent(textwrap.dedent(body), "    ")
+    assert not rules(code, "CA-REL-003")
+
+
+def test_same_name_in_another_function_does_not_release_it():
+    code = """
+    def leaks(p):
+        fh = open(p)
+        return fh.read()
+
+    def safe(p):
+        fh = open(p)
+        try:
+            return fh.read()
+        finally:
+            fh.close()
+    """
+    assert rules(code, "CA-REL-003") == {3}
+
+
+# GAP 2: code after a statement that never completes -------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("code", "line"),
+    [
+        ("def f(x):\n    if x:\n        return 1\n    else:\n        return 2\n    print(x)\n", 6),
+        ("def f():\n    try:\n        g()\n    finally:\n        return 1\n    print()\n", 6),
+        (
+            "def f():\n    try:\n        return g()\n    except ValueError:\n        raise\n"
+            "    print()\n",
+            6,
+        ),
+        (
+            "def f(rows):\n    while True:\n        for r in rows:\n            break\n"
+            "    print()\n",
+            5,
+        ),
+        (
+            "def f(x):\n    match x:\n        case 1:\n            return 'a'\n"
+            "        case _:\n            return 'b'\n    print()\n",
+            7,
+        ),
+        (
+            "def f(rows):\n    for r in rows:\n        if r:\n            break\n"
+            "        else:\n            continue\n        print(r)\n",
+            7,
+        ),
+        ("def f(rows):\n    for r in rows:\n        continue\n        print(r)\n", 4),
+        ("def f(p):\n    with open(p) as fh:\n        return fh.read()\n    print()\n", 4),
+    ],
+)
+def test_unreachable_after_compound_statements(code, line):
+    assert line in rules(code, "CA-BUG-007")
+    assert not rules(code, "CA-BUG-006")
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "def f(x):\n    if x:\n        return 1\n    print(x)\n    return 2\n",
+        "def f():\n    try:\n        return g()\n    except ValueError:\n        pass\n"
+        "    return 0\n",
+        "def f(rows):\n    while True:\n        if rows:\n            break\n    return 1\n",
+        "def f(x):\n    match x:\n        case 1:\n            return 'a'\n    return 'b'\n",
+        "def f(x):\n    match x:\n        case _ if x:\n            return 'a'\n    return 'b'\n",
+    ],
+)
+def test_reachable_code_after_compound_statements(code):
+    assert not rules(code, "CA-BUG-007")
+
+
+def test_dead_code_does_not_cause_an_inconsistent_return():
+    code = "def f(x):\n    if x:\n        return 1\n    else:\n        return 2\n    print()\n"
+    assert rules(code, "CA-BUG-007") == {6}
+    assert rules(code, "CA-BUG-006") == set()
+
+
+# Bandit B102, B605 and B311 only confirm the AST checks ------------------------------------
+
+
+def test_bandit_codes_only_confirm_ast_findings(tmp_path):
+    result = analyse(
+        tmp_path,
+        """
+        import os
+        import random
+
+
+        def run(code, cmd):
+            exec("print(1)")
+            os.system("ls")
+            n = random.randint(1, 6)
+            exec(code)
+            os.system(cmd)
+            reset_token = random.getrandbits(64)
+            return n, reset_token
+        """,
+    )
+    assert ("CA-SEC-001", 7) not in result
+    assert ("CA-SEC-003", 8) not in result
+    assert ("CA-SEC-007", 9) not in result
+    assert result[("CA-SEC-001", 10)].evidence["sources"] == ["ast", "bandit:B102"]
+    assert result[("CA-SEC-003", 11)].evidence["sources"] == ["ast", "bandit:B605"]
+    assert result[("CA-SEC-007", 12)].evidence["sources"] == ["ast", "bandit:B311"]
+
+
+def test_bandit_sql_line_merges_into_the_execute_finding(tmp_path):
+    result = analyse(
+        tmp_path,
+        """
+        def get(cur, ref):
+            q = "SELECT * FROM orders WHERE ref = '%s'" % ref
+            cur.execute(q)
+            cur.execute("SELECT * FROM t WHERE id = %s" % ref)
+        """,
+    )
+    separate = result[("CA-SEC-002", 4)]
+    assert separate.evidence["flow"]["line"] == 3
+    assert "bandit:B608" in separate.evidence["sources"]
+    assert ("CA-SEC-002", 3) not in result
+    assert result[("CA-SEC-002", 5)].evidence["sources"] == ["ast", "bandit:B608"]
+
+
+# GAP 6: tools never run past the scan's deadline ------------------------------------------
+
+
+def test_tool_timeouts_are_bounded_by_the_deadline(tmp_path, monkeypatch):
+    write(tmp_path, {"m.py": "x = 1\n"})
+    seen: list[int] = []
+
+    def fake(module, args, cwd, ok_codes=(0, 1), timeout=TOOL_TIMEOUT_SECONDS):
+        seen.append(timeout)
+        return "[]" if module == "pylint" else "{}"
+
+    monkeypatch.setattr(static, "run_module", fake)
+    ctx = context(tmp_path, architecture={})
+    ctx.deadline = time.monotonic() + 100
+    static.StaticAnalyser().run(ctx)
+    assert seen and all(0 < t <= 100 for t in seen)
+
+    ctx.deadline = None
+    seen.clear()
+    static.StaticAnalyser().run(ctx)
+    assert seen and all(t == TOOL_TIMEOUT_SECONDS for t in seen)
+
+
+def test_no_tool_starts_after_the_deadline(tmp_path, monkeypatch):
+    write(tmp_path, {"m.py": "x = 1\n"})
+    monkeypatch.setattr(static, "run_module", lambda *a, **k: pytest.fail("tool started"))
+    ctx = context(tmp_path, architecture={})
+    ctx.deadline = time.monotonic() - 1
+    with pytest.raises(ToolError, match="deadline"):
+        static.StaticAnalyser().run(ctx)
+
+
+# Redaction: no field of any finding keeps a secret ---------------------------------------
+
+SECRETS = ("S3cretPass99", "ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789", "MIIEowIBAAKCAQEA")
+SECRET_CODE = '''
+import hashlib
+
+password = "S3cretPass99"
+# deploy token: ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789
+PRIVATE_KEY = """-----BEGIN RSA PRIVATE KEY-----
+MIIEowIBAAKCAQEAxyz
+-----END RSA PRIVATE KEY-----"""
+hashlib.md5(password)
+connect(password="S3cretPass99")
+'''
+
+
+def _all_text(findings) -> str:
+    import json
+
+    return json.dumps(
+        [[f.message, f.anchor, f.evidence] for f in findings], default=str, ensure_ascii=False
+    )
+
+
+@pytest.mark.parametrize("secret_rule_enabled", [True, False])
+def test_secrets_are_redacted_from_every_field(tmp_path, secret_rule_enabled):
+    settings = {} if secret_rule_enabled else {"CA-SEC-004": {"enabled": False}}
+    result = analyse(tmp_path, SECRET_CODE, rule_settings=settings)
+    assert ("CA-SEC-006", 9) in result  # its snippet covers the key and the password
+    text = _all_text(result.values())
+    for secret in SECRETS:
+        assert secret not in text
+    if secret_rule_enabled:
+        assert ("CA-SEC-004", 4) in result
+        assert "***" in result[("CA-SEC-004", 4)].evidence["snippet"]["code"]
+
+
+def test_redaction_covers_other_analysers_and_tool_errors(tmp_path):
+    from app.business.services.analysis import redaction
+    from app.business.services.analysis.base import RawFinding
+
+    ctx = context(write(tmp_path, {"m.py": SECRET_CODE}), architecture={})
+    other = RawFinding(
+        rule_id="CA-SE-001",
+        file_path="m.py",
+        line_start=4,
+        line_end=10,
+        message="Long block mentions S3cretPass99",
+        anchor='|password = "S3cretPass99"|',
+        evidence={"snippet": ctx.snippet("m.py", 4, 10), "nested": [{"text": "S3cretPass99"}]},
+    )
+    # Without Module 8's results only assignments, keywords and defaults are known secrets.
+    redaction.redact(ctx.index, {"SE_STANDARDS": [other]})
+    assert "S3cretPass99" not in _all_text([other])
+    assert "MIIEowIBAAKCAQEA" not in _all_text([other])
+    # With them (as in a scan), detect-secrets also marks the token in the comment.
+    other.evidence = {"snippet": ctx.snippet("m.py", 4, 10)}
+    statics = static.StaticAnalyser().run(ctx).findings
+    redaction.redact(ctx.index, {"STATIC": statics, "SE_STANDARDS": [other]})
+    for secret in SECRETS:
+        assert secret not in _all_text([other])
+    assert redaction.HIDDEN_LINE in other.evidence["snippet"]["code"]
+    assert redaction.mask_strings("pylint crashed on: key = 'abc123'") == (
+        "pylint crashed on: key = '***'"
+    )
+
+
+# GAP 4: the six correctness rules that had no test ---------------------------------------
+
+CODE_DEFECTS = """\
+def f(a, b):
+    return a + b
+
+
+def g(a):
+    return a
+
+
+def h(**kw):
+    return kw
+
+
+def bad(flag):
+    x = "abc"
+    x.uppercase()
+    f(1)
+    g(a=1, c=2)
+    if flag:
+        v = 1
+    print(v)
+    if 0:
+        pass
+    return 1
+    y = 2
+
+
+def good(flag):
+    x = "abc"
+    x.upper()
+    f(1, 2)
+    h(c=2)
+    if flag:
+        w = 1
+    else:
+        w = 2
+    print(w)
+    while True:
+        break
+    if flag:
+        return 1
+    z = 2
+    return z
+"""
+
+
+@pytest.mark.parametrize(
+    ("rule", "line"),
+    [
+        ("CA-BUG-002", 15),
+        ("CA-BUG-003", 16),
+        ("CA-BUG-004", 17),
+        ("CA-BUG-008", 20),
+        ("CA-BUG-011", 21),
+        ("CA-BUG-007", 24),
+    ],
+)
+def test_code_defect_rules(tmp_path_factory, rule, line):
+    result = _code_defects(tmp_path_factory)
+    assert (rule, line) in result
+    # Nothing of these rules in good(), lines 27 to 43.
+    assert not [k for k in result if k[0] == rule and k[1] >= 27]
+
+
+_CODE_DEFECTS_RESULT: dict = {}
+
+
+def _code_defects(tmp_path_factory):
+    if not _CODE_DEFECTS_RESULT:
+        _CODE_DEFECTS_RESULT.update(analyse(tmp_path_factory.mktemp("defects"), CODE_DEFECTS))
+    return _CODE_DEFECTS_RESULT

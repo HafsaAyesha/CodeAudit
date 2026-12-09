@@ -16,6 +16,7 @@ from pathlib import Path
 from app.business.entities import Scan, Validation, ValidationFix
 from app.business.rules.catalogue import RULES_BY_ID
 from app.business.rules.registry import get_analyser
+from app.business.services.analysis import redaction
 from app.business.services.analysis.aggregator import Normalised, normalise
 from app.business.services.analysis.base import AnalysisContext
 from app.business.services.analysis.index import RepositoryIndex, build_index
@@ -96,8 +97,10 @@ def _analyse(
         try:
             results[name] = analyser.run(ctx).findings
         except Exception as exc:
-            log.exception("Analyser %s failed during validation", name)
-            raise AnalyserFailed(f"{name} failed: {exc}") from exc
+            message = redaction.mask_strings(str(exc))
+            log.error("Analyser %s failed during validation: %s", name, message)
+            raise AnalyserFailed(f"{name} failed: {message}") from exc
+    redaction.redact(index, results)
     return [n for n in normalise(results, config["rule_settings"]) if n.file_path in targets]
 
 

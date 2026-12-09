@@ -4,13 +4,36 @@ import ast
 from collections.abc import Iterator
 from dataclasses import dataclass
 
+from app.business.services.analysis.analysers._flow import (
+    Definition,
+    lineage,
+    reaching_values,
+)
+
 SQL_WORDS = ("select ", "insert ", "update ", "delete ", "create ", "drop ", "alter ", " where ")
 SECRET_NAMES = ("password", "passwd", "secret", "token", "api_key", "apikey", "private_key")
 NOT_SECRET_SUFFIXES = ("_url", "_name", "_field", "_header", "_env", "_path", "_file", "_type")
 SECURITY_NAMES = ("token", "password", "secret", "key", "nonce", "salt", "otp", "session")
-RANDOM_FUNCS = {"random", "randint", "choice", "choices", "randrange", "getrandbits", "sample"}
+RANDOM_FUNCS = {
+    "random",
+    "randint",
+    "choice",
+    "choices",
+    "randrange",
+    "getrandbits",
+    "sample",
+    "uniform",
+    "triangular",
+    "randbytes",
+    "Random",
+}
 EXEC_FUNCS = {"eval", "exec", "compile"}
 SUBPROCESS_FUNCS = {"run", "call", "check_call", "check_output", "Popen"}
+# These always run their argument through a shell.
+SHELL_FUNCS = {"os.system", "os.popen", "subprocess.getoutput", "subprocess.getstatusoutput"}
+RESOURCE_FUNCS = {"open", "io.open", "socket.socket", "sqlite3.connect"}
+CLOSING_FUNCS = {"contextlib.closing", "closing"}
+JUMPS = (ast.Return, ast.Raise, ast.Break, ast.Continue)
 HTTP_FUNCS = {"get", "post", "put", "patch", "delete", "request", "head", "options"}
 
 
@@ -20,6 +43,7 @@ class Hit:
     node: ast.AST
     message: str
     extra: str = ""
+    detail: dict | None = None  # extra evidence fields, such as flow
 
 
 def dotted(node: ast.AST) -> str:
@@ -75,7 +99,69 @@ def _is_false(node: ast.AST | None) -> bool:
     return isinstance(node, ast.Constant) and node.value is False
 
 
+def _own_breaks(loop: ast.For | ast.AsyncFor | ast.While) -> bool:
+    """A break that leaves this loop (not one of an inner loop or nested function)."""
+    stack: list[ast.AST] = list(loop.body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.Break):
+            return True
+        if isinstance(
+            node,
+            (ast.For, ast.AsyncFor, ast.While, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef),
+        ):
+            continue
+        stack.extend(ast.iter_child_nodes(node))
+    return False
+
+
+def _loops_forever(node: ast.While) -> bool:
+    return isinstance(node.test, ast.Constant) and bool(node.test.value) and not _own_breaks(node)
+
+
+def _ends(stmt: ast.stmt) -> bool:
+    """Control never reaches the statement after this one: every path through it returns,
+    raises, breaks, continues or loops forever."""
+    if isinstance(stmt, JUMPS):
+        return True
+    if isinstance(stmt, ast.If):
+        return _ends_block(stmt.body) and _ends_block(stmt.orelse)
+    if isinstance(stmt, (ast.With, ast.AsyncWith)):
+        return _ends_block(stmt.body)
+    if isinstance(stmt, (ast.Try, ast.TryStar)):
+        if _ends_block(stmt.finalbody):
+            return True
+        through = _ends_block(stmt.body) or _ends_block(stmt.orelse)
+        return through and all(_ends_block(h.body) for h in stmt.handlers)
+    if isinstance(stmt, ast.While):
+        return _loops_forever(stmt)
+    if isinstance(stmt, ast.Match):
+        return _has_default(stmt) and all(_ends_block(c.body) for c in stmt.cases)
+    return False
+
+
+def _ends_block(body: list[ast.stmt]) -> bool:
+    return any(_ends(s) for s in body)
+
+
+def _has_default(node: ast.Match) -> bool:
+    return any(
+        isinstance(c.pattern, ast.MatchAs) and c.pattern.pattern is None and c.guard is None
+        for c in node.cases
+    )
+
+
+def _live_prefix(body: list[ast.stmt]) -> list[ast.stmt]:
+    """The statements up to and including the first one after which nothing runs."""
+    for i, stmt in enumerate(body):
+        if _ends(stmt):
+            return body[: i + 1]
+    return body
+
+
 def _always_returns(body: list[ast.stmt]) -> bool:
+    """Every path through body leaves the function by return or raise (dead code ignored)."""
+    body = _live_prefix(body)
     if not body:
         return False
     last = body[-1]
@@ -85,19 +171,16 @@ def _always_returns(body: list[ast.stmt]) -> bool:
         return _always_returns(last.body) and _always_returns(last.orelse)
     if isinstance(last, (ast.With, ast.AsyncWith)):
         return _always_returns(last.body)
-    if isinstance(last, ast.Try):
+    if isinstance(last, (ast.Try, ast.TryStar)):
         if last.finalbody and _always_returns(last.finalbody):
             return True
         return _always_returns(last.body + last.orelse) and all(
             _always_returns(h.body) for h in last.handlers
         )
-    if isinstance(last, ast.While) and isinstance(last.test, ast.Constant) and last.test.value:
-        return not any(isinstance(n, ast.Break) for n in ast.walk(last))
+    if isinstance(last, ast.While):
+        return _loops_forever(last)
     if isinstance(last, ast.Match):
-        has_default = any(
-            isinstance(c.pattern, ast.MatchAs) and c.pattern.pattern is None for c in last.cases
-        )
-        return has_default and all(_always_returns(c.body) for c in last.cases)
+        return _has_default(last) and all(_always_returns(c.body) for c in last.cases)
     return False
 
 
@@ -209,6 +292,8 @@ def _loop_between(node: ast.AST, stop: ast.AST, parents: dict[int, ast.AST]) -> 
 
 
 def _blocks(node: ast.AST) -> list[list[ast.stmt]]:
+    """Statement lists directly inside node. Handler and case bodies are reached through their
+    own ExceptHandler and match_case nodes, which ast.walk also visits."""
     out = []
     for name in ("body", "orelse", "finalbody"):
         block = getattr(node, name, None)
@@ -217,11 +302,29 @@ def _blocks(node: ast.AST) -> list[list[ast.stmt]]:
     return out
 
 
+COMPOUND_NAMES = {
+    ast.If: "if/else",
+    ast.Try: "try",
+    ast.TryStar: "try",
+    ast.With: "with",
+    ast.AsyncWith: "with",
+    ast.Match: "match",
+    ast.While: "while True",
+}
+
+
 def _unreachable(block: list[ast.stmt]) -> list[Hit]:
     for i, stmt in enumerate(block[:-1]):
-        if isinstance(stmt, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
-            kind = type(stmt).__name__.lower()
-            return [Hit("CA-BUG-007", block[i + 1], f"Unreachable code after {kind}.")]
+        if not _ends(stmt):
+            continue
+        if isinstance(stmt, JUMPS):
+            message = f"Unreachable code after {type(stmt).__name__.lower()}."
+        else:
+            message = (
+                f"Unreachable code: every path through the {COMPOUND_NAMES[type(stmt)]} "
+                f"above (line {stmt.lineno}) returns, raises, breaks or continues."
+            )
+        return [Hit("CA-BUG-007", block[i + 1], message)]
     return []
 
 
@@ -256,6 +359,58 @@ def _check_function(func: ast.FunctionDef | ast.AsyncFunctionDef) -> list[Hit]:
     return hits
 
 
+def _secret_name(name: str) -> bool:
+    name = name.lower().rsplit(".", 1)[-1]
+    return (
+        bool(name)
+        and any(s in name for s in SECRET_NAMES)
+        and not name.endswith(NOT_SECRET_SUFFIXES)
+    )
+
+
+def possible_secrets(tree: ast.Module) -> list[ast.Constant]:
+    """String literals assigned, passed as a keyword or used as a default for a name that looks
+    like a secret. Used to redact evidence even when CA-SEC-004 is off; deliberately broader
+    than the rule itself (no length or placeholder filter)."""
+    out: list[ast.Constant] = []
+
+    def literal(node: ast.AST | None) -> ast.Constant | None:
+        if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)) and node.value:
+            return node
+        return None
+
+    for node in ast.walk(tree):
+        pairs: list[tuple[str, ast.AST | None]] = []
+        if isinstance(node, ast.Assign):
+            pairs = [(dotted(t), node.value) for t in node.targets]
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+            pairs = [(dotted(node.target), node.value)]
+        elif isinstance(node, ast.keyword) and node.arg:
+            pairs = [(node.arg, node.value)]
+        elif isinstance(node, ast.Dict):
+            pairs = [
+                (k.value, v)
+                for k, v in zip(node.keys, node.values, strict=False)
+                if isinstance(k, ast.Constant) and isinstance(k.value, str)
+            ]
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            args = node.args
+            positional = [*args.posonlyargs, *args.args]
+            pairs = [
+                (a.arg, d)
+                for a, d in zip(
+                    positional[len(positional) - len(args.defaults) :], args.defaults, strict=False
+                )
+            ] + [(a.arg, d) for a, d in zip(args.kwonlyargs, args.kw_defaults, strict=False)]
+        elif isinstance(node, ast.Compare) and len(node.comparators) == 1:
+            pairs = [(dotted(node.left), node.comparators[0])]
+        for name, value in pairs:
+            found = literal(value)
+            if found is not None and _secret_name(name):
+                out.append(found)
+    return out
+
+
 def _check_secret_assign(node: ast.Assign) -> list[Hit]:
     if not (isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)):
         return []
@@ -264,7 +419,7 @@ def _check_secret_assign(node: ast.Assign) -> list[Hit]:
         return []
     for target in node.targets:
         name = dotted(target).lower().rsplit(".", 1)[-1]
-        if name and any(s in name for s in SECRET_NAMES) and not name.endswith(NOT_SECRET_SUFFIXES):
+        if _secret_name(name):
             return [Hit("CA-SEC-004", node, f"Hardcoded secret assigned to {name}.", extra=name)]
     return []
 
@@ -274,25 +429,21 @@ def _check_call(call: ast.Call, in_with: set[int], parents: dict[int, ast.AST]) 
     short = name.rsplit(".", 1)[-1]
     hits: list[Hit] = []
 
-    if name in EXEC_FUNCS and call.args and not is_constant(call.args[0]):
+    if name in EXEC_FUNCS and call.args and _may_vary(call.args[0], parents):
         hits.append(Hit("CA-SEC-001", call, f"{name}() runs code built from a non-constant value."))
 
     if short in ("execute", "executemany", "executescript", "raw", "text") and call.args:
-        sql = call.args[0]
-        if is_formatted_string(sql) and any(w in f" {string_text(sql)} " for w in SQL_WORDS):
-            hits.append(
-                Hit("CA-SEC-002", call, f"SQL built with string formatting is passed to {short}().")
-            )
+        hits.extend(_check_sql(call, short, parents))
 
-    if name in ("os.system", "os.popen"):
-        if call.args and not is_constant(call.args[0]):
+    if name in SHELL_FUNCS:
+        if call.args and _may_vary(call.args[0], parents):
             hits.append(
                 Hit("CA-SEC-003", call, f"{name}() runs a shell command built from a variable.")
             )
     elif name.startswith("subprocess.") and short in SUBPROCESS_FUNCS:
         shell = keyword(call, "shell")
         shell_on = isinstance(shell, ast.Constant) and shell.value is True
-        if shell_on and call.args and not is_constant(call.args[0]):
+        if shell_on and call.args and _may_vary(call.args[0], parents):
             hits.append(
                 Hit(
                     "CA-SEC-003",
@@ -338,14 +489,160 @@ def _check_call(call: ast.Call, in_with: set[int], parents: dict[int, ast.AST]) 
     ):
         hits.append(Hit("CA-SEC-008", call, f"{name}() disables TLS certificate verification."))
 
-    # Only `x = open(...)` is reported; chains like open(p).read() are left alone.
-    if (
-        name in ("open", "io.open", "socket.socket", "sqlite3.connect")
-        and id(call) not in in_with
-        and isinstance(parents.get(id(call)), (ast.Assign, ast.AnnAssign))
-    ):
-        hits.append(Hit("CA-REL-003", call, f"{name}() result is not closed by a with block."))
+    # Only `x = open(...)` is reported; chains like open(p).read() are left alone, and a
+    # resource stored on an attribute or in a container has been handed to its owner.
+    if name in RESOURCE_FUNCS and id(call) not in in_with:
+        stmt = parents.get(id(call))
+        var = _resource_name(stmt, call)
+        if var and not _released(stmt, var, parents):
+            hits.append(
+                Hit(
+                    "CA-REL-003",
+                    call,
+                    f"{name}() result {var} is not closed on every path; "
+                    "use a with block or close it in finally.",
+                )
+            )
     return hits
+
+
+def _sql_words(node: ast.AST) -> bool:
+    return any(w in f" {string_text(node)} " for w in SQL_WORDS)
+
+
+def _formatted_sql(definition: Definition) -> bool:
+    """The value is built with string formatting, and it or any value it extends has SQL."""
+    if definition.value is None or not is_formatted_string(definition.value):
+        return False
+    return any(d.value is not None and _sql_words(d.value) for d in lineage(definition))
+
+
+def _check_sql(call: ast.Call, short: str, parents: dict[int, ast.AST]) -> list[Hit]:
+    sql = call.args[0]
+    if is_formatted_string(sql) and _sql_words(sql):
+        return [
+            Hit("CA-SEC-002", call, f"SQL built with string formatting is passed to {short}().")
+        ]
+    if not isinstance(sql, ast.Name):
+        return []
+    # One step back: an assignment to this name that can reach the call (GAP 1).
+    unsafe = sorted(
+        (d.line for d in reaching_values(sql, parents) if d.line and _formatted_sql(d)),
+    )
+    if not unsafe:
+        return []
+    return [
+        Hit(
+            "CA-SEC-002",
+            call,
+            f"SQL built with string formatting in {sql.id} (line {unsafe[0]}) is passed to "
+            f"{short}().",
+            detail={"flow": {"name": sql.id, "line": unsafe[0], "lines": unsafe}},
+        )
+    ]
+
+
+def _may_vary(arg: ast.expr, parents: dict[int, ast.AST]) -> bool:
+    """False only when arg is a constant, or a name that holds a constant on every path."""
+    if is_constant(arg):
+        return False
+    if not isinstance(arg, ast.Name):
+        return True
+    values = reaching_values(arg, parents)
+    if not values:
+        return True
+    return not all(_constant_lineage(d) for d in values)
+
+
+def _constant_lineage(definition: Definition) -> bool:
+    """The value is constant, and so is every part a `c += "..."` chain added to it."""
+    for d in lineage(definition):
+        if d.value is None:
+            return False
+        parts = [d.value.right] if d.priors else [d.value]
+        if not all(is_constant(p) for p in parts):
+            return False
+    return True
+
+
+def _resource_name(stmt: ast.AST | None, call: ast.Call) -> str:
+    if isinstance(stmt, ast.Assign) and stmt.value is call:
+        names = [t.id for t in stmt.targets if isinstance(t, ast.Name)]
+        return names[0] if len(names) == len(stmt.targets) else ""
+    if isinstance(stmt, ast.AnnAssign) and stmt.value is call and isinstance(stmt.target, ast.Name):
+        return stmt.target.id
+    return ""
+
+
+def _is_var(node: ast.AST | None, var: str) -> bool:
+    return isinstance(node, ast.Name) and node.id == var
+
+
+def _closes(finalbody: list[ast.stmt], var: str) -> bool:
+    """finally calls var.close() unconditionally (as one of its own statements)."""
+    return any(
+        isinstance(s, ast.Expr)
+        and isinstance(s.value, ast.Call)
+        and dotted(s.value.func) == f"{var}.close"
+        for s in finalbody
+    )
+
+
+def _position(stmt: ast.stmt, parents: dict[int, ast.AST]) -> tuple[ast.AST | None, list, int]:
+    parent = parents.get(id(stmt))
+    for block in _blocks(parent) if parent is not None else []:
+        for i, s in enumerate(block):
+            if s is stmt:
+                return parent, block, i
+    return parent, [], -1
+
+
+def _released(stmt: ast.stmt, var: str, parents: dict[int, ast.AST]) -> bool:
+    """True only when the resource is released on every path, or clearly handed over.
+
+    The check is deliberately conservative (GAP 3). Nothing else may run between opening the
+    resource and the statement that protects it, because anything that raises there leaks it.
+    Accepted:
+    * `x = open(p)` inside a try body whose finally calls x.close() unconditionally;
+    * `x = open(p)` directly followed by such a try, by `with x:` or `with closing(x):`;
+    * `x = open(p)` directly followed by `return x`, `yield x` or `obj.attr = x`.
+    A close() elsewhere (after other statements, in a branch, in a nested function or
+    without finally) does not count.
+    """
+    parent, block, i = _position(stmt, parents)
+    if i < 0:
+        return False
+    if (
+        isinstance(parent, (ast.Try, ast.TryStar))
+        and block is parent.body
+        and _closes(parent.finalbody, var)
+    ):
+        return True
+    if i + 1 >= len(block):
+        return False
+    nxt = block[i + 1]
+    if isinstance(nxt, (ast.Try, ast.TryStar)):
+        return _closes(nxt.finalbody, var)
+    if isinstance(nxt, (ast.With, ast.AsyncWith)):
+        return any(
+            _is_var(item.context_expr, var)
+            or (
+                isinstance(item.context_expr, ast.Call)
+                and dotted(item.context_expr.func) in CLOSING_FUNCS
+                and bool(item.context_expr.args)
+                and _is_var(item.context_expr.args[0], var)
+            )
+            for item in nxt.items
+        )
+    if isinstance(nxt, ast.Return):
+        return _is_var(nxt.value, var)
+    if isinstance(nxt, ast.Expr) and isinstance(nxt.value, ast.Yield):
+        return _is_var(nxt.value.value, var)
+    if isinstance(nxt, ast.Assign):
+        return _is_var(nxt.value, var) and all(
+            isinstance(t, (ast.Attribute, ast.Subscript)) for t in nxt.targets
+        )
+    return False
 
 
 def _assigned_name(call: ast.Call, parents: dict[int, ast.AST]) -> str:
