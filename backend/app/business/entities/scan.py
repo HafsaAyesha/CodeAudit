@@ -91,4 +91,8 @@ class PrComment:
     pr_number: int | None = None
     finding_id: UUID | None = None
     scan_id: int | None = None
+    # Exactly one is set: the inline review comment's id, or the id of the review whose
+    # body lists the finding (SDS 3.5.17).
+    github_comment_id: int | None = None
+    github_review_id: int | None = None
     posted_at: datetime | None = None

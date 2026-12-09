@@ -63,7 +63,7 @@ exist.
 | fix_suggestions | Adds `project_id`, `edit`, `generation`, `failure_kind`, `updated_at` |
 | validations | Adds `started_at` |
 | deliveries | Adds `patch` (the generated patch file) |
-| pr_comments | No `github_comment_id`; adds `project_id`, unique on (project, PR, finding). Findings outside the diff are listed in the review body, so they have no comment id of their own |
+| pr_comments | `github_comment_id` (inline review comment) and `github_review_id` (finding listed in the review body), both nullable, exactly one set (`ck_pr_comments_one_github_id`), as in the SDS 3.5.17 update of 2026-12-09. Adds `project_id`; unique on (project, PR, finding) |
 | stored_files | Not in the SDS: holds uploaded archives when no private file store is configured (open item in `CODEAUDIT_CONTEXT.md`) |
 
 `project_configurations` keeps the thresholds in one JSONB column, as SDS 3.5.9 specifies.
@@ -73,4 +73,3 @@ exist.
 | Requirement | Implementation | Decision |
 | --- | --- | --- |
 | SI-5: Tree-sitter data-flow preprocessing for GraphCodeBERT | `ml_preprocess.py` builds the same data-flow edges with Python's `ast` and `tokenize` | Kept by the owner on 2026-12-09; see `docs/ml-classifier.md` |
-| SDS 3.5.17 `pr_comments.github_comment_id` | Not stored (see the table above) | Open: needs the owner's decision before the SDS or the schema changes |

@@ -1121,8 +1121,12 @@ The owner reviewed the structure document. Changes on the same branch:
 - New `docs/architecture/MODULE_LAYER_MAPPING.md` (13 modules by layer, SDS 3.5 schema check,
   recorded deviations) and `AGENTS.md`. `LAYERED_ARCHITECTURE.md` now states that the database
   layer is PostgreSQL rather than a code package, and lists every approved exception.
-- Open: SDS 3.5.17 `pr_comments.github_comment_id` is not stored (findings outside the diff go
-  in the review body and have no comment id). Needs the owner's decision.
+- `pr_comments` (owner's decision, 9 Dec 2026): nullable `github_comment_id` for an inline
+  review comment and nullable `github_review_id` for a finding listed in the review body;
+  exactly one is set (check constraint, `NOT VALID` so rows from before the migration are
+  kept). If GitHub rejects the inline positions, all findings go into one plain PR comment
+  and store that comment's id. The SDS update (3.5.17, the Figure 3.16 text and diagram
+  source) is in `SDS/Update 2026-12-09 pr_comments/` in the project files.
 
 ## O. Next tasks
 
