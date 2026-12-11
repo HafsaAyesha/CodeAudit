@@ -168,7 +168,9 @@ def _scrub(value: object, secrets: list[str]) -> object:
             value = value.replace(secret, MASK)
         return value
     if isinstance(value, dict):
-        return {k: _scrub(v, secrets) for k, v in value.items()}
+        # "sources" names the tools ("detect-secrets", "bandit:B105"), never source text; a
+        # literal such as "secret" must not turn it into "detect-***s".
+        return {k: v if k == "sources" else _scrub(v, secrets) for k, v in value.items()}
     if isinstance(value, list):
         return [_scrub(v, secrets) for v in value]
     return value
