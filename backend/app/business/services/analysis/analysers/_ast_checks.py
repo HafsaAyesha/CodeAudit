@@ -32,7 +32,6 @@ SUBPROCESS_FUNCS = {"run", "call", "check_call", "check_output", "Popen"}
 # These always run their argument through a shell.
 SHELL_FUNCS = {"os.system", "os.popen", "subprocess.getoutput", "subprocess.getstatusoutput"}
 RESOURCE_FUNCS = {"open", "io.open", "socket.socket", "sqlite3.connect"}
-CLOSING_FUNCS = {"contextlib.closing", "closing"}
 JUMPS = (ast.Return, ast.Raise, ast.Break, ast.Continue)
 HTTP_FUNCS = {"get", "post", "put", "patch", "delete", "request", "head", "options"}
 
@@ -56,6 +55,38 @@ def dotted(node: ast.AST) -> str:
         parts.append(node.id)
         return ".".join(reversed(parts))
     return ""
+
+
+def import_aliases(tree: ast.Module) -> dict[str, str]:
+    """Local names bound by absolute imports anywhere in the file, mapped to the dotted name
+    they stand for: `import subprocess as sp` gives sp -> subprocess and `from os import
+    system` gives system -> os.system. A name bound to two different targets is left out,
+    because which one a call uses cannot be known without running the code. Relative imports
+    name the repository's own modules and are not mapped."""
+    seen: dict[str, set[str]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname:
+                    seen.setdefault(alias.asname, set()).add(alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for alias in node.names:
+                if alias.name != "*":
+                    local = alias.asname or alias.name
+                    seen.setdefault(local, set()).add(f"{node.module}.{alias.name}")
+    return {local: next(iter(t)) for local, t in seen.items() if len(t) == 1}
+
+
+def resolve(name: str, aliases: dict[str, str]) -> str:
+    """The normalised dotted name of a call target: its first part replaced by what an
+    import bound it to ('sp.run' -> 'subprocess.run'), or name unchanged."""
+    if not name:
+        return name
+    head, _, rest = name.partition(".")
+    target = aliases.get(head)
+    if target is None:
+        return name
+    return f"{target}.{rest}" if rest else target
 
 
 def is_constant(node: ast.AST | None) -> bool:
@@ -204,6 +235,7 @@ def check(tree: ast.Module) -> list[Hit]:
         for item in node.items
     }
     hits.extend(_check_secrets(tree))
+    aliases = import_aliases(tree)
     parents: dict[int, ast.AST] = {}
     for parent in ast.walk(tree):
         for child in ast.iter_child_nodes(parent):
@@ -211,7 +243,7 @@ def check(tree: ast.Module) -> list[Hit]:
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
-            hits.extend(_check_call(node, in_with, parents))
+            hits.extend(_check_call(node, in_with, parents, aliases))
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             hits.extend(_check_function(node))
         elif isinstance(node, ast.ExceptHandler):
@@ -434,8 +466,10 @@ def _check_secrets(tree: ast.Module) -> list[Hit]:
     return hits
 
 
-def _check_call(call: ast.Call, in_with: set[int], parents: dict[int, ast.AST]) -> list[Hit]:
-    name = dotted(call.func)
+def _check_call(
+    call: ast.Call, in_with: set[int], parents: dict[int, ast.AST], aliases: dict[str, str]
+) -> list[Hit]:
+    name = resolve(dotted(call.func), aliases)
     short = name.rsplit(".", 1)[-1]
     hits: list[Hit] = []
 
@@ -638,7 +672,7 @@ def _released(stmt: ast.stmt, var: str, parents: dict[int, ast.AST]) -> bool:
             _is_var(item.context_expr, var)
             or (
                 isinstance(item.context_expr, ast.Call)
-                and dotted(item.context_expr.func) in CLOSING_FUNCS
+                and dotted(item.context_expr.func).rsplit(".", 1)[-1] == "closing"
                 and bool(item.context_expr.args)
                 and _is_var(item.context_expr.args[0], var)
             )
