@@ -82,3 +82,26 @@ def tool_versions(names: tuple[str, ...]) -> dict[str, str | None]:
         except metadata.PackageNotFoundError:
             out[name] = None
     return out
+
+
+CGROUP_MEMORY_FILES = (
+    "/sys/fs/cgroup/memory.max",  # cgroup v2
+    "/sys/fs/cgroup/memory/memory.limit_in_bytes",  # cgroup v1
+)
+
+
+def memory_limit_mb(paths: tuple[str, ...] = CGROUP_MEMORY_FILES) -> int | None:
+    """The cgroup memory limit of this process (the worker's RAM cap), or None if unlimited.
+
+    The first file that exists decides; "max" or a huge number means no limit.
+    """
+    for path in paths:
+        try:
+            with open(path) as fh:
+                raw = fh.read().strip()
+        except OSError:
+            continue
+        if raw.isdigit() and int(raw) < 1 << 60:
+            return int(raw) // (1024 * 1024)
+        return None
+    return None

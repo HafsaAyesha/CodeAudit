@@ -31,6 +31,7 @@ from app.business.services.analysis.index import build_index
 from app.business.services.analysis.redaction import mask_strings
 from app.persistence.filesystem import datasets
 from app.persistence.filesystem import workspace as fs
+from app.persistence.static_tools import runner
 from app.persistence.static_tools.runner import tool_versions
 
 TOOLS = ("bandit", "detect-secrets", "pylint", "mypy")
@@ -46,6 +47,11 @@ def versions(cases: dict) -> dict:
         "rule_settings": "defaults (every STATIC rule enabled, default severities)",
         "dataset_sha256": hashlib.sha256(json.dumps(cases, sort_keys=True).encode()).hexdigest(),
     }
+
+
+def memory_limit_mb() -> int | None:
+    """The worker's memory limit in MB (None if unlimited), recorded by the PER-5 run."""
+    return runner.memory_limit_mb()
 
 
 def load_cases(path: str | Path) -> dict:

@@ -23,7 +23,12 @@ import platform
 import resource
 
 from app.business.rules.registry import get_analyser
-from app.business.services.evaluation.static_eval import benchmark, save_result, versions
+from app.business.services.evaluation.static_eval import (
+    benchmark,
+    memory_limit_mb,
+    save_result,
+    versions,
+)
 
 PACKAGES = 10
 MODULES = 30
@@ -146,20 +151,6 @@ def main(argv: list[str] | None = None) -> None:
     print(json.dumps(result, indent=2))
     if args.acceptance and not result["per5_met"]:
         raise SystemExit(1)
-
-
-def memory_limit_mb() -> int | None:
-    """The cgroup memory limit of this process (the worker's RAM cap), or None if unlimited."""
-    for path in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
-        try:
-            with open(path) as fh:
-                raw = fh.read().strip()
-        except OSError:
-            continue
-        if raw.isdigit() and int(raw) < 1 << 60:
-            return int(raw) // (1024 * 1024)
-        return None
-    return None
 
 
 def deviations(result: dict) -> list[str]:
