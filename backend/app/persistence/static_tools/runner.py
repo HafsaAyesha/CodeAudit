@@ -5,7 +5,9 @@ secrets), a time limit, and explicit empty configuration files so that configura
 inside the analysed repository can never load plugins or run code.
 """
 
+import importlib.util
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -47,7 +49,14 @@ def run_module(
     ok_codes: tuple[int, ...] = (0, 1),
     timeout: int = TOOL_TIMEOUT_SECONDS,
 ) -> str:
-    """Run `python -I -m module args` in cwd and return stdout."""
+    """Run `python -I -m module args` in cwd and return stdout.
+
+    Raises ToolError if the tool is not installed, times out or exits with a code outside
+    ok_codes. The error never quotes the tool's output, which can contain analysed source
+    code or secrets; it names only the tool, the exit code and, if the tool crashed, the
+    exception type."""
+    if not installed(module):
+        raise ToolError(f"{module} is not installed on this server")
     with tempfile.TemporaryDirectory(prefix="codeaudit-tool-") as home:
         try:
             proc = subprocess.run(
@@ -62,10 +71,59 @@ def run_module(
         except subprocess.TimeoutExpired as exc:
             raise ToolError(f"{module} timed out") from exc
     if proc.returncode not in ok_codes:
-        detail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["no output"]
-        raise ToolError(f"{module} exited with code {proc.returncode}: {detail[0][:200]}")
+        crashes = _ERROR_TYPE.findall(proc.stderr or "")
+        kind = f" ({crashes[-1]})" if crashes else ""
+        raise ToolError(f"{module} exited with code {proc.returncode}{kind}")
     return proc.stdout
+
+
+# The exception type on the last "SomeError:" line of a traceback, without its message.
+_ERROR_TYPE = re.compile(r"^(\w*(?:Error|Exception))\b", re.MULTILINE)
+
+
+def installed(module: str) -> bool:
+    """Whether the tool's module can be found by this interpreter (nothing is imported)."""
+    try:
+        return importlib.util.find_spec(module) is not None
+    except (ImportError, ValueError):
+        return False
 
 
 def chunks(items: list[str], size: int = 200) -> list[list[str]]:
     return [items[i : i + size] for i in range(0, len(items), size)]
+
+
+def tool_versions(names: tuple[str, ...]) -> dict[str, str | None]:
+    """Installed versions of the analysis tools, recorded with evaluation results."""
+    from importlib import metadata
+
+    out: dict[str, str | None] = {}
+    for name in names:
+        try:
+            out[name] = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            out[name] = None
+    return out
+
+
+CGROUP_MEMORY_FILES = (
+    "/sys/fs/cgroup/memory.max",  # cgroup v2
+    "/sys/fs/cgroup/memory/memory.limit_in_bytes",  # cgroup v1
+)
+
+
+def memory_limit_mb(paths: tuple[str, ...] = CGROUP_MEMORY_FILES) -> int | None:
+    """The cgroup memory limit of this process (the worker's RAM cap), or None if unlimited.
+
+    The first file that exists decides; "max" or a huge number means no limit.
+    """
+    for path in paths:
+        try:
+            with open(path) as fh:
+                raw = fh.read().strip()
+        except OSError:
+            continue
+        if raw.isdigit() and int(raw) < 1 << 60:
+            return int(raw) // (1024 * 1024)
+        return None
+    return None

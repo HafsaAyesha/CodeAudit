@@ -418,6 +418,28 @@ def test_business_does_no_direct_file_io():
     assert not bad, "Direct file I/O in business:\n" + "\n".join(bad)
 
 
+def test_pipeline_scripts_do_no_direct_io_and_import_no_persistence():
+    """Command-line scripts are entry points: system facts and files come through business."""
+    bad = []
+    for path in sorted(PIPELINE.rglob("*.py")):
+        source = path.read_text(encoding="utf-8")
+        bad += [f"{path.relative_to(PIPELINE.parent)}:{n} calls {c}" for n, c in _direct_io(source)]
+        for node in ast.walk(ast.parse(source)):
+            names = (
+                [node.module or ""]
+                if isinstance(node, ast.ImportFrom)
+                else [a.name for a in node.names]
+                if isinstance(node, ast.Import)
+                else []
+            )
+            bad += [
+                f"{path.relative_to(PIPELINE.parent)}:{node.lineno} imports {n}"
+                for n in names
+                if n.startswith("app.persistence")
+            ]
+    assert not bad, "Pipeline scripts bypass business:\n" + "\n".join(bad)
+
+
 def test_direct_io_check_catches_violations():
     planted = (
         "from pathlib import Path\n"

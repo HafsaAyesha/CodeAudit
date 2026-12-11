@@ -40,6 +40,9 @@ class AnalysisContext:
     rule_settings: dict
     thresholds: dict
     architecture: dict  # {"layers": [{"name", "paths"}], "allowed": [[from, to]]}
+    # time.monotonic() value after which the scan is out of time, or None for no limit (fix
+    # validation and offline evaluation). Analysers that start tools bound them by it.
+    deadline: float | None = None
 
     def rule_enabled(self, rule_id: str) -> bool:
         return effective_rule(rule_id, self.rule_settings)[0]

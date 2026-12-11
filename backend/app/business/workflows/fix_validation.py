@@ -16,6 +16,7 @@ from pathlib import Path
 from app.business.entities import Scan, Validation, ValidationFix
 from app.business.rules.catalogue import RULES_BY_ID
 from app.business.rules.registry import get_analyser
+from app.business.services.analysis import redaction
 from app.business.services.analysis.aggregator import Normalised, normalise
 from app.business.services.analysis.base import AnalysisContext
 from app.business.services.analysis.index import RepositoryIndex, build_index
@@ -29,6 +30,7 @@ from app.persistence.repositories import fixes as fixes_repo
 from app.persistence.repositories import projects as projects_repo
 from app.persistence.repositories import scans as scans_repo
 from app.persistence.repositories import validations as validations_repo
+from app.persistence.static_tools.runner import ToolError
 
 log = logging.getLogger(__name__)
 CANCELLED = "Cancelled because a new version was uploaded."
@@ -56,6 +58,18 @@ def _stage(uow: UnitOfWork, v: Validation, stage: str) -> None:
 def _save_verdicts(uow: UnitOfWork, fixes: list[ValidationFix]) -> None:
     for vf in fixes:
         validations_repo.save_fix(uow, vf)
+
+
+def crashed(uow: UnitOfWork, validation_id: int, exc: BaseException) -> None:
+    """An unexpected failure of the whole run. The log keeps the stack and the exception type
+    but not its message, which may quote source code; the stored reason names only the type."""
+    log.error(
+        "Validation %s crashed: %s%s",
+        validation_id,
+        redaction.mask_strings(str(exc)),
+        redaction.frames(exc),
+    )
+    fail(uow, validation_id, f"Internal error: {type(exc).__name__}")
 
 
 def fail(uow: UnitOfWork, validation_id: int, reason: str) -> None:
@@ -96,8 +110,15 @@ def _analyse(
         try:
             results[name] = analyser.run(ctx).findings
         except Exception as exc:
-            log.exception("Analyser %s failed during validation", name)
-            raise AnalyserFailed(f"{name} failed: {exc}") from exc
+            message = redaction.redact_text(index, str(exc))
+            log.error(
+                "Analyser %s failed during validation: %s%s",
+                name,
+                message,
+                "" if isinstance(exc, ToolError) else redaction.frames(exc),
+            )
+            raise AnalyserFailed(f"{name} failed: {message}") from exc
+    redaction.redact(index, results)
     return [n for n in normalise(results, config["rule_settings"]) if n.file_path in targets]
 
 

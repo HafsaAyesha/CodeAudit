@@ -90,6 +90,7 @@ V = "app/api/views.py"
         ("CA-BUG-001", 37),
         ("CA-BUG-005", 41),
         ("CA-REL-005", 48),
+        ("CA-BUG-007", 49),
     ],
 )
 def test_static_rules(static, rule, line):

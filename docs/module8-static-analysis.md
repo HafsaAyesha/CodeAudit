@@ -1,0 +1,275 @@
+# Module 8: Static Analysis Engine
+
+This page records how Module 8 behaves after the owner's review of 9 December 2026. It covers
+what each rule detects, what it does not, how Module 8 connects to the other modules, and
+the measured results for BO-3 and PER-5. The rule-to-tool table is in [analysers.md](analysers.md).
+
+Code:
+
+| File | What it holds |
+|---|---|
+| `backend/app/business/services/analysis/analysers/static.py` | The analyser: it runs the checks and tools and merges their results |
+| `backend/app/business/services/analysis/analysers/_ast_checks.py` | CodeAudit's own AST and control-flow checks |
+| `backend/app/business/services/analysis/analysers/_flow.py` | Limited reaching-value analysis |
+| `backend/app/business/services/analysis/redaction.py` | The redaction boundary |
+| `backend/app/persistence/static_tools/runner.py` | Runs the tools as separate processes |
+
+## 1. Scope: 24 rules, not 79 detectors
+
+The 79-pattern bug list maps concrete examples to the 24 approved rules. Several patterns
+share one check, some come only from a tool, and some are only partly covered. The patterns
+below were considered and are **not** detected. They are outside the approved 24-rule scope,
+and no claim is made that they are found:
+
+| Pattern | Why it is excluded | Owner if ever added |
+|---|---|---|
+| HTTP request without a timeout (Bandit B113) | Not one of the 24 rules | M8, only if the SRS adds it |
+| `assert` used in production code (Bandit B101) | Not one of the 24 rules | M8, only if the SRS adds it |
+| Path traversal (CWE-22) | Needs source-to-sink reasoning across functions. Checking `open()` alone would not find it | Future, would need taint analysis |
+| XSS and unescaped template rendering | Needs framework-aware taint analysis | Future |
+| Unused variables and parameters | Maintainability | M12 (CA-SE-008 covers unused code) |
+| Redefined built-ins and shadowed names | Maintainability and convention | M12 |
+| Duplicate branches | Maintainability | M12 |
+| Late-binding closures, mutation during iteration | Not in the 24 rules | Future rules, not current coverage |
+
+### Claims that need qualifying
+
+- **CA-SEC-001.** The rule reports only non-constant input (owner decision, 9 Dec 2026). Constant `eval("1+1")` and `exec("print(1)")` are not reported, and neither is a name that holds a constant on every path. Bandit B102 and B307 only confirm an AST finding.
+- **CA-SEC-002.** It reports where the SQL is executed. If the SQL was built in a variable first, `evidence.flow` gives the line where it was built. Bandit B608 reports the building line; it is merged into the execute-line finding (separate-line case) or joins it (same-line case). B608 never creates a finding on its own, because it also reports SQL-like text in log messages. SQL built in one function and executed in another is not followed (LI-2).
+- **CA-SEC-003.** This covers `os.system`, `os.popen`, `subprocess.getoutput` and `getstatusoutput`, and the `subprocess` calls with `shell=True`, but only for non-constant commands. Bandit B602 and B605 only confirm. `os.popen2` to `popen4` are Python 2 and are not claimed.
+- **CA-SEC-004.**
+  - The AST check covers a string of 8 or more characters, with no spaces and not a placeholder, used with a secret-looking name in an assignment, keyword argument, default, dict value or comparison.
+  - detect-secrets runs every plugin. Its high-entropy plugins count only on a line that has a secret word.
+  - Bandit B105 to B107 only confirm.
+  - The tests and the evaluation show that the AST check and the GitHub-token, AWS-key and keyword plugins work. No test proves that every detect-secrets plugin family is detected.
+- **CA-SEC-005.**
+  - The AST check covers `pickle.load(s)`, `marshal.load(s)`, `dill.loads`, and `yaml.load` / `yaml.load_all` without a safe Loader.
+  - Bandit B301, B302 and B506 still create findings, so `pandas.read_pickle`, `shelve.open`, `jsonpickle.decode`, `dill.load` and `pickle.Unpickler` are found only through Bandit.
+- **CA-SEC-007.**
+  - The AST check covers `random.random`, `randint`, `choice`, `choices`, `randrange`, `getrandbits`, `sample`, `uniform`, `triangular`, `randbytes` and `Random`, but only when the value flows (within 4 parent nodes) into a name containing token, password, secret, key, nonce, salt, otp or session.
+  - Bandit B311 only confirms.
+  - A name such as `sort_key` is a known false positive (see section 6).
+- **CA-BUG-006.** It is a warning heuristic, not proof of a defect. A function that returns a value on some paths and falls off the end on others is often a bug, but sometimes it is intended.
+- **CA-BUG-007.**
+  - It reports the first statement after `return`, `raise`, `break` or `continue`.
+  - It also reports the first statement after an `if`/`else`, `try`, `with`, `match` (with an unguarded `case _`) or `while True` (with no `break` of its own) when every path through that statement leaves the block.
+  - Tests cover `try`/`finally`, `try`/`except` re-raise, nested loops, `match`, and `break`/`continue`.
+  - It is not a full control-flow graph: loops other than `while True` are assumed to finish.
+- **CA-BUG-009.**
+  - It reports imports of modules inside the repository's own packages that do not exist.
+  - It also reports `from pkg.mod import name` when `pkg.mod` exists but binds no such name at top level. A module with `import *` or a module-level `__getattr__` is skipped.
+  - It never checks dependency direction or layers. That is Module 11's job (see section 3).
+
+## 2. Detection techniques
+
+All three techniques are intra-procedural (LI-2). Nothing in the repository is imported or run.
+
+- **AST rules.** These are checks on single nodes, matched by dotted name. An aliased import such as `import subprocess as sp` is matched only where a tool resolves it.
+- **Control-flow rules.**
+  - `_ends(stmt)` answers "can control reach the next statement?" for `if`, `try`, `with`, `match` and `while True`.
+  - `_always_returns(body)` answers "does every path leave the function by return or raise?". It ignores dead code, so code that cannot run never causes a CA-BUG-006.
+- **Limited one-step reaching-value analysis** (`_flow.py`). This is not a taint analysis. For a plain name used at a sink, it finds the assignments in the same scope that can reach that use:
+  - Statements are followed in order, and a plain assignment replaces earlier values.
+  - `if`, `match` and `try` merge every branch that can fall through. A branch that returns or raises adds nothing.
+  - Loops are iterated to a fixed point, so a value assigned late in a loop reaches an earlier use.
+  - A `try` handler sees every value from the `try` body.
+  - Nested function and class bodies are never entered.
+  - Module-level code is its own scope. A global used inside a function is not followed.
+  - `q += x` extends each value `q` may hold.
+  - The answer is "may": a sink is unsafe if any reaching value is unsafe, and constant only if every reaching value is constant. `evidence.flow.line` names the unsafe assignment that actually reaches the sink.
+- **Resource release (CA-REL-003).** `x = open(...)` is not reported only when one of these holds:
+  - it is inside a `try` body whose `finally` calls `x.close()` unconditionally;
+  - it is directly followed by such a `try`, by `with x:` or by `with closing(x):`;
+  - it is directly followed by `return x`, `yield x` or `obj.attr = x` (ownership moves to the caller or the object).
+
+  Anything else is reported. That includes a `close()` without `finally`, a close in a branch or nested function, and any statement between the open and its protection, because an exception there leaks the resource. A whole-function search for `close()` is never used.
+
+  This is a supported-pattern check, not proof of release on every path. It does not follow aliases (`y = x; y.close()` is reported), a resource passed to a constructor or stored in a container (reported), a caller that closes a returned resource, or the `x = None` / `if x is not None: x.close()` form (reported). `tests/unit/test_static_engine.py` pins each of these.
+
+## 3. Module boundaries
+
+| Pair | Boundary |
+|---|---|
+| M8 and M11 | CA-BUG-009 is a correctness check: the imported module or name does not exist. M11 judges dependency directions between modules that exist. A test checks that neither reports the other's case. |
+| M8 and M12 | Mutable default arguments are CA-REL-004 in Module 8 only. Module 12 has no rule for them and must not enable Pylint W0102. A unit test checks that CA-REL-004 is the only rule that mentions mutable defaults, and an integration scan with STATIC and SE_STANDARDS checks that one mutable default gives exactly one stored finding. |
+| M8 and M13 | Module 8 merges its own sources by (rule, file, line). The aggregator's identity is the fingerprint: rule, file, anchor (enclosing symbol and normalised line) and occurrence. Two analysers' findings merge only when all of these match, so different rules on the same line are never merged. |
+| M8 and M4 | Fix validation runs the same `StaticAnalyser` on a patched copy. `AnalysisContext` needs no scan or database: `deadline` defaults to None. |
+
+## 4. Interface and behaviour (SDS 3.4.1 extension notes)
+
+**`AnalysisContext`.** Required fields:
+
+| Field | Meaning |
+|---|---|
+| `root` | The snapshot folder |
+| `index` | The M5 `RepositoryIndex` |
+| `target_files` | The files to report on |
+| `rule_settings` | Per-rule enabled flag and severity override |
+| `thresholds` | Quality thresholds (used by M12) |
+| `architecture` | Layer configuration (used by M11) |
+
+Optional: `deadline`, a `time.monotonic()` value, or None for no limit.
+
+**`AnalyserResult`.** `findings` is a list of `RawFinding`. `covered_files` lists the files actually analysed.
+
+**`RawFinding`.**
+
+| Field | Required | Meaning |
+|---|---|---|
+| `rule_id` | Yes | |
+| `file_path` | Yes | |
+| `line_start`, `line_end` | Yes (may be None) | |
+| `message` | Yes | |
+| `anchor` | Yes | |
+| `evidence` | Yes (dict) | |
+| `confidence` | No (always None for STATIC) | |
+| `default_severity` | No (ML only) | |
+
+**Evidence.**
+
+- `snippet` is `{start_line, code}`.
+- `sources` lists every engine that reported the finding, for example `ast`, `bandit:B608` or `pylint:no-member`.
+- `flow` is `{name, line, lines}`, for CA-SEC-002 found through a variable.
+
+The SDS defines `findings.evidence` as JSONB without fixing its keys, so `flow` is a CodeAudit extension of the evidence structure, not an SDS-required field.
+
+**Tool failure.**
+
+- A tool that exits with an unexpected code, prints invalid JSON or times out raises out of `run()`. STATIC is then recorded as Failed with the message, other analysers continue, and the scan ends Completed with Warnings.
+- Partial STATIC results are never returned as a success.
+- STATIC records no coverage in that scan, so its earlier findings stay Open and are not marked Fixed.
+
+**Deadline.**
+
+- Each tool call gets `min(TOOL_TIMEOUT_SECONDS, remaining)` seconds, where `remaining = int(deadline - time.monotonic())`.
+- If `remaining <= 0`, the analyser raises `ToolError("Scan deadline exceeded")`.
+- The deadline is checked before each tool starts and after it finishes.
+- The orchestrator still enforces the 30-minute limit and discards partial results (FR12.7).
+
+**Coverage.**
+
+- Every target file is recorded as ANALYSED, or as SKIPPED if the analyser did not cover it.
+- Files that failed to parse are recorded as PARSE_FAILED. They have no tree and are not sent to the tools.
+- Findings in PARSE_FAILED or SKIPPED files are never marked Fixed.
+
+**Diff-aware scans.**
+
+- `target_files` holds only the changed Python files, and only they produce findings and ANALYSED coverage.
+- The index still covers the whole repository, so imports and symbols used by the changed files resolve. It is context only: no finding or coverage comes from an unchanged file.
+- If no file in the repository parses, the scan fails at indexing. If only some files fail, they get PARSE_FAILED coverage and the scan continues.
+
+**Redaction.**
+
+- `redaction.redact()` is the single boundary. It runs inside `StaticAnalyser.run()`, again over every analyser's results before aggregation, and in fix validation. That is before fingerprints, storage, API responses, exports and PR comments.
+- It masks:
+  - string literals in the message and anchor of findings on secret lines;
+  - the secret lines inside every snippet in the evidence, at any depth. A secret line with a string literal keeps its shape, with each literal shown as `"***"` and any trailing comment as `# ***`. Any other secret line (a comment, or a line inside a multi-line string such as a key block) is hidden completely;
+  - each secret value wherever else it appears in the finding: every literal on a secret line, the text of a secret line with no literal, and every word of 12 or more characters in a secret line's comment. The last covers a token repeated on another line, because detect-secrets reports each value only once per file.
+- Redaction is idempotent. `StaticAnalyser.run()` redacts its own results and the scan redacts every analyser's results again, so a masked line must stay masked, not become hidden.
+- Secret lines come from two detectors:
+  - **Always on (AST):** every string literal that is assigned, passed as a keyword, used as a default, used as a dict value or compared with a secret-looking name (`password`, `passwd`, `secret`, `token`, `api_key`, `apikey`, `private_key`, but not names ending `_url`, `_name`, `_field`, `_header`, `_env`, `_path`, `_file` or `_type`). It runs even when CA-SEC-004 or STATIC is switched off, and it marks every such literal, including short values and placeholders that CA-SEC-004 itself does not report.
+  - **detect-secrets, only when CA-SEC-004 is enabled:** the lines it reports as CA-SEC-004, including secrets in comments and every plugin family tested (17). Its high-entropy results (`Base64 High Entropy String`, `Hex High Entropy String`) count only on a line that also contains a secret-looking name.
+- Error text is redacted before it is logged or stored. `redaction.redact_text()` masks every quoted string and every value the AST detector identifies anywhere in the repository, quoted or not. It is used for analyser failures in scans and in fix validation. Tool errors no longer quote tool output at all (Phase 2).
+- When an analyser, a scan or a fix validation crashes, the log keeps the stack and the exception type (`redaction.frames()`) but never the exception's message. The stored reason names only the type.
+- detect-secrets runs with `--no-verify`, so no secret it finds is sent to a provider's API to check it.
+- **What is not identified, and so not masked.** The guarantee covers identified secrets only; no detector can promise to find every secret. Not identified are:
+  - with CA-SEC-004 disabled: secrets in comments, and any secret held by a name that does not look secret (for example `CHECKSUM = "9f8e..."` or `DSN = "postgres://user:pw@host/db"`);
+  - with CA-SEC-004 enabled: a high-entropy string with no secret-looking name on its line (filtered to keep false positives down), and any secret that matches neither a detect-secrets plugin nor a secret-looking name;
+  - a secret in a file that did not parse: the AST detector needs a tree, and M7 gives the file to no analyser, so no finding or snippet of it is produced.
+  `tests/unit/test_redaction.py` pins these limits, so a change to them fails a test.
+- Changing anchors changes the fingerprints of existing CA-SEC-004 findings once. The next scan marks the old rows Fixed and opens new rows for the same secrets.
+
+## 5. Tests
+
+| File | What it covers |
+|---|---|
+| `tests/unit/test_static_engine.py` | Each review edge case: reaching values (reassignment, branches, returning branches, loops, nested functions and classes, augmented assignment, module level, handlers), resource release (the review's example and 14 others), unreachable code (8 flagged, 5 not), Bandit confirm-only codes, B608 merging, the deadline, redaction with CA-SEC-004 on and off, every detect-secrets plugin family (17) in a comment, a fingerprint that does not change when the secret changes, the six tier-2 Bandit codes (finding, severity, location, source), the CA-REL-003 alias, reassignment, acquisition and ownership cases, the six correctness rules that had no test, and the M8/M11/M12 boundary |
+| `tests/unit/test_redaction.py` | Phase 4: redaction of message, anchor, snippet and nested evidence; error text quoted or not; crash frames without the message; CA-SEC-004 on and off with the documented limits; tokens in comments beside a literal and repeated on another line; idempotency; fix validation findings, analyser failures and crashes |
+| `tests/integration/test_static_pipeline.py` | The real STATIC through M5, M7 and M13: parse failures, analyser failure, coverage, Fixed status, diff-aware targets, PR comments, redaction in the database, API (list and detail), CSV and JSON exports and GitHub, with CA-SEC-004 on and off, an unquoted secret in a tool error masked in the run record, warning and debug log, an analyser crash whose message never reaches the logs at debug level, and one finding for a mutable default with STATIC and SE_STANDARDS |
+| `tests/unit/test_analysers.py` | The fixture repository, plugin isolation and duplicate module names |
+
+## 6. BO-3 accuracy (measured 9 December 2026)
+
+**Method.** `uv run python -m pipeline.eval_static --split heldout` runs STATIC on labelled files in `backend/pipeline/data/static_eval/`.
+
+- Each file lists every rule it must trigger, so one file can be a positive for several rules.
+- A file is scored for every rule: it is a positive if it is labelled with the rule, otherwise a negative.
+- Rates are reported per rule and overall (summed counts).
+- "Look-alike" FPR counts only the clean files written to resemble that rule.
+
+The splits:
+
+| Split | Files | Positives | Clean files | When written | Use |
+|---|---|---|---|---|---|
+| Development | 146 | 76 | 74 | From the specification's examples | Rules were fixed against it |
+| Held-out | 150 | 85 | 75 | After the rule logic was frozen, using other idioms | Not used to tune the rules |
+
+The held-out split also includes three realistic multi-defect modules (`billing/`). Full results, with versions, are in `backend/pipeline/results/`.
+
+**Versions.** Python 3.13.18; Bandit 1.9.4, detect-secrets 1.5.0, Pylint 4.1.4, mypy 2.4.1; STATIC 1.0 with every rule enabled at its default severity. The dataset SHA-256 is recorded in each result file.
+
+| Run | Recall | FP rate (all negatives) | Look-alike FP rate | Clean files with any finding |
+|---|---|---|---|---|
+| Held-out, first run | 96.3% (78/81) | 0.26% (9/3,519) | 5.6% | 4 of 75 |
+| Held-out, after the fixes below | 96.5% (82/85) | 0.09% (3/3,515) | 2.8% | 2 of 75 |
+| Development | 98.7% (75/76) | 0% | 0% | 0 of 74 |
+
+What changed between the two held-out runs, so the second is not a blind result:
+
+- **Labels corrected.** Four labels were wrong: each file held a second real defect that was reported correctly. These were an undefined attribute, a missing argument on two calls (one of them PyYAML's required `Loader`), and a swallowed exception. The four "false positives" became true positives.
+- **Rule bug fixed.** CA-REL-005 reported a `return` inside a function defined in a `finally` block.
+- **Decision applied in full.** Bandit B602 was added to the confirm-only codes, which the owner's decision on constant shell commands already required.
+
+**Rules below target on the held-out split.** None is averaged away.
+
+| Rule | Result | Cause |
+|---|---|---|
+| CA-BUG-008 | 2 of 4 (50%) | Pylint does not report a variable assigned only inside a `while` loop, or one possibly unbound in `finally` after a failed `open`. The development split has the same gap (a variable assigned only in `try`). This is a tool limitation, not fixed. |
+| CA-BUG-004 | 2 of 3 (67%) | `sorted(xs, reversed=True)` is reported by mypy as CA-BUG-005, not by Pylint as CA-BUG-004. The defect is found, but under another rule. |
+
+**Remaining false positives:**
+
+- `PASSWORD_FIELD = "password"`: detect-secrets' keyword plugin.
+- `sort_key = random.random()`: the CA-SEC-007 name match on "key".
+
+**Limits of this evidence.**
+
+- There are 3 to 4 positives per rule, so one miss moves a rule's recall by 25 to 33 points.
+- The "all negatives" FPR is low partly because most negatives are unrelated files.
+- Both splits were written by the same team as the rules.
+
+These figures meet BO-3 overall. They are not a final benchmark: before submission, add more varied cases per rule (especially for CA-SEC-007, CA-SEC-004 and the Pylint-based rules), and write a fresh held-out split that nobody looks at until the final run.
+
+**Recall investigation (11 December 2026).** CA-BUG-004 (held-out 2/3) and CA-BUG-008 (held-out 2/4, development 2/3) stay below acceptance; the threshold is not lowered. All four misses are outside the documented scope: keywords of a built-in function (`sorted(xs, reversed=True)`, which mypy reports as CA-BUG-005), a name assigned only in a `while` body, a name assigned in `try` and read in `finally`, and a name assigned in `try` and read after a handler that does not exit. Pylint does not model these paths. Possible fixes, not applied: map mypy's "Unexpected keyword argument" errors to CA-BUG-004; an AST check on `_flow.py` reaching values for CA-BUG-008. Either must be judged on a fresh held-out split, because these examples have now been inspected. Owner decision (11 December 2026): both rules stay unchanged and their documented limits are accepted. This is a scope and risk decision, not a claim that the missed cases are unimportant. BO-3 reports for these rules give both overall and in-scope recall and name every out-of-scope miss.
+
+## 7. PER-5 performance (measured 9 December 2026)
+
+**Command.** `taskset -c 0,1 uv run python -m pipeline.bench_static`
+
+**Repository.** 300 generated files (10 packages of 30 modules) with 45,301 lines, about 151 per file. The files import each other, and about one function in ten has a Module 8 defect.
+
+**Results:**
+
+| Step | Time |
+|---|---|
+| Index | 0.4 s |
+| STATIC (all four tools) | 11.1 s |
+| ARCHITECTURE | under 0.1 s |
+| SE_STANDARDS | 3.7 s |
+| **Total** | **15.3 s** |
+
+The 10-minute limit is 600 s. Peak memory was 131 MB for the largest tool process and 119 MB for the benchmark process.
+
+**Limits:**
+
+- **CPU:** the run was pinned to 2 CPUs of the development container, not the OE-6 worker itself.
+- **Memory:** it was not capped at 4 GB.
+- **ML:** the analyser was skipped because no trained model is installed, so "all four analysers" is not yet shown.
+
+The margin is large, so running the tools in parallel is not needed. These runs are development evidence only and do not meet PER-5.
+
+**Acceptance run (still to do).** On the OE-6 worker itself, with the ML model installed:
+
+    uv run python -m pipeline.bench_static --acceptance --out results/per5_oe6.json
+
+It runs all four analysers and records the CPU count, cgroup memory limit, Python and tool versions, each analyser's time, peak memory and any failure. Every deviation from PER-5 (an analyser skipped or failed, CPUs not 2, memory limit not 4 GB, Python not 3.12, over 600 s) is listed under `deviations`, `per5_met` is set, and the command exits 1 unless PER-5 is met. Commit the result file and record it in the test report.
