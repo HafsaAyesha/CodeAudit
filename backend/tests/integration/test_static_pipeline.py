@@ -67,21 +67,66 @@ def test_static_findings_are_aggregated_once_and_redacted_everywhere(user_client
     assert all(f.file_path == "app/a.py" for f in findings(db))
 
     # The secret is in no stored field, API response or export.
+    assert_not_exposed(user_client, project_id, db)
+
+
+def assert_not_exposed(user_client, project_id, db) -> None:
     stored = json.dumps(
-        [[f.message, f.evidence] for f in findings(db)], default=str, ensure_ascii=False
+        [[f.message, f.evidence, f.fingerprint] for f in findings(db)],
+        default=str,
+        ensure_ascii=False,
     )
     assert SECRET not in stored
-    listing = user_client.get(f"/api/projects/{project_id}/findings").text
-    assert SECRET not in listing
-    for item in user_client.get(f"/api/projects/{project_id}/findings").json()["items"]:
+    listing = user_client.get(f"/api/projects/{project_id}/findings")
+    assert listing.json()["items"] and SECRET not in listing.text
+    for item in listing.json()["items"]:
         detail = user_client.get(f"/api/projects/{project_id}/findings/{item['id']}")
-        assert SECRET not in detail.text
+        assert detail.status_code == 200 and SECRET not in detail.text
     for fmt in ("csv", "json"):
         exported = user_client.get(
             f"/api/projects/{project_id}/exports", params={"content": "findings", "format": fmt}
         )
         assert exported.status_code == 200
         assert SECRET not in exported.text
+
+
+def test_secret_is_not_exposed_with_ca_sec_004_disabled(user_client, inline_real, db):
+    # detect-secrets does not run, but the always-on AST detector still finds DB_PASSWORD,
+    # so the md5 snippet, which shows line 3, is masked.
+    code = APP.replace(b"\ndef run(x):", b"hashlib.md5(DB_PASSWORD.encode())\n\n\ndef run(x):")
+    project_id, _ = upload_project(user_client, {"app/a.py": code})
+    response = user_client.put(
+        f"/api/projects/{project_id}/settings/rules",
+        json={"enabled_analysers": ["STATIC"], "rule_settings": {"CA-SEC-004": {"enabled": False}}},
+    )
+    assert response.status_code == 200, response.text
+    result = scan(user_client, project_id, ["STATIC"])
+    assert result["status"] == "COMPLETED", result
+    rules = {f.rule_id for f in findings(db)}
+    assert "CA-SEC-004" not in rules and {"CA-SEC-001", "CA-SEC-006"} <= rules
+    md5 = next(f for f in findings(db) if f.rule_id == "CA-SEC-006" and f.line_start == 4)
+    assert 'DB_PASSWORD = "***"' in md5.evidence["snippet"]["code"]
+    assert_not_exposed(user_client, project_id, db)
+
+
+def test_unquoted_secret_in_a_tool_error_is_masked_everywhere(
+    user_client, inline_real, db, monkeypatch, caplog
+):
+    def broken_tool(*args, **kwargs):
+        raise ToolError(f"bandit exited with code 2 near {SECRET}")
+
+    monkeypatch.setattr(static, "run_module", broken_tool)
+    project_id, _ = upload_project(user_client, {"app/a.py": APP})
+    with caplog.at_level("DEBUG"):
+        result = scan(user_client, project_id, ["STATIC", "SE_STANDARDS"])
+    runs = {r["analyser"]: r for r in result["analyser_runs"]}
+    assert runs["STATIC"]["status"] == "FAILED"
+    assert runs["STATIC"]["error_message"] == "bandit exited with code 2 near ***"
+    warning = next(w for w in result["warnings"] if w["type"] == "ANALYSER_FAILED")
+    assert "near ***" in warning["message"]
+    assert "bandit exited with code 2 near ***" in caplog.text
+    assert SECRET not in caplog.text
+    assert SECRET not in json.dumps(result)
 
 
 def test_parse_failure_keeps_static_findings_open(user_client, inline_real, db):

@@ -25,3 +25,5 @@ def validate_fixes_task(validation_id: int) -> None:
             fix_validation.run_validation(uow, validation_id, deadline=deadline)
         except SoftTimeLimitExceeded:
             fix_validation.fail(uow, validation_id, fix_validation.TIMED_OUT)
+        except Exception as exc:
+            fix_validation.crashed(uow, validation_id, exc)

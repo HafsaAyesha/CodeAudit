@@ -163,15 +163,20 @@ The SDS defines `findings.evidence` as JSONB without fixing its keys, so `flow` 
 - `redaction.redact()` is the single boundary. It runs inside `StaticAnalyser.run()`, again over every analyser's results before aggregation, and in fix validation. That is before fingerprints, storage, API responses, exports and PR comments.
 - It masks:
   - string literals in the message and anchor of findings on secret lines;
-  - the secret lines inside every snippet in the evidence, at any depth;
-  - each secret value wherever else it appears in the finding.
-- A secret line with no literal, such as a token in a comment, is hidden completely.
-- Secret lines come from:
-  - CA-SEC-004 findings of this run;
-  - an AST pass that marks every string assigned, passed, defaulted, used as a dict value or compared with a secret-looking name. This pass runs even when CA-SEC-004 or STATIC is switched off.
-- Tool error text is masked before it is logged or stored. When an analyser or the scan crashes, the log keeps the stack and the exception type but never the exception's message.
+  - the secret lines inside every snippet in the evidence, at any depth. A secret line with a string literal keeps its shape, with each literal shown as `"***"` and any trailing comment as `# ***`. Any other secret line (a comment, or a line inside a multi-line string such as a key block) is hidden completely;
+  - each secret value wherever else it appears in the finding: every literal on a secret line, the text of a secret line with no literal, and every word of 12 or more characters in a secret line's comment. The last covers a token repeated on another line, because detect-secrets reports each value only once per file.
+- Redaction is idempotent. `StaticAnalyser.run()` redacts its own results and the scan redacts every analyser's results again, so a masked line must stay masked, not become hidden.
+- Secret lines come from two detectors:
+  - **Always on (AST):** every string literal that is assigned, passed as a keyword, used as a default, used as a dict value or compared with a secret-looking name (`password`, `passwd`, `secret`, `token`, `api_key`, `apikey`, `private_key`, but not names ending `_url`, `_name`, `_field`, `_header`, `_env`, `_path`, `_file` or `_type`). It runs even when CA-SEC-004 or STATIC is switched off, and it marks every such literal, including short values and placeholders that CA-SEC-004 itself does not report.
+  - **detect-secrets, only when CA-SEC-004 is enabled:** the lines it reports as CA-SEC-004, including secrets in comments and every plugin family tested (17). Its high-entropy results (`Base64 High Entropy String`, `Hex High Entropy String`) count only on a line that also contains a secret-looking name.
+- Error text is redacted before it is logged or stored. `redaction.redact_text()` masks every quoted string and every value the AST detector identifies anywhere in the repository, quoted or not. It is used for analyser failures in scans and in fix validation. Tool errors no longer quote tool output at all (Phase 2).
+- When an analyser, a scan or a fix validation crashes, the log keeps the stack and the exception type (`redaction.frames()`) but never the exception's message. The stored reason names only the type.
 - detect-secrets runs with `--no-verify`, so no secret it finds is sent to a provider's API to check it.
-- The guarantee covers identified secrets only. Secrets in comments and high-entropy strings without a secret-looking name are identified only by detect-secrets, which runs only when CA-SEC-004 is enabled. With CA-SEC-004 off they are not identified and not masked.
+- **What is not identified, and so not masked.** The guarantee covers identified secrets only; no detector can promise to find every secret. Not identified are:
+  - with CA-SEC-004 disabled: secrets in comments, and any secret held by a name that does not look secret (for example `CHECKSUM = "9f8e..."` or `DSN = "postgres://user:pw@host/db"`);
+  - with CA-SEC-004 enabled: a high-entropy string with no secret-looking name on its line (filtered to keep false positives down), and any secret that matches neither a detect-secrets plugin nor a secret-looking name;
+  - a secret in a file that did not parse: the AST detector needs a tree, and M7 gives the file to no analyser, so no finding or snippet of it is produced.
+  `tests/unit/test_redaction.py` pins these limits, so a change to them fails a test.
 - Changing anchors changes the fingerprints of existing CA-SEC-004 findings once. The next scan marks the old rows Fixed and opens new rows for the same secrets.
 
 ## 5. Tests
@@ -179,7 +184,8 @@ The SDS defines `findings.evidence` as JSONB without fixing its keys, so `flow` 
 | File | What it covers |
 |---|---|
 | `tests/unit/test_static_engine.py` | Each review edge case: reaching values (reassignment, branches, returning branches, loops, nested functions and classes, augmented assignment, module level, handlers), resource release (the review's example and 14 others), unreachable code (8 flagged, 5 not), Bandit confirm-only codes, B608 merging, the deadline, redaction with CA-SEC-004 on and off, every detect-secrets plugin family (17) in a comment, a fingerprint that does not change when the secret changes, the six tier-2 Bandit codes (finding, severity, location, source), the CA-REL-003 alias, reassignment, acquisition and ownership cases, the six correctness rules that had no test, and the M8/M11/M12 boundary |
-| `tests/integration/test_static_pipeline.py` | The real STATIC through M5, M7 and M13: parse failures, analyser failure, coverage, Fixed status, diff-aware targets, PR comments, redaction in the database, API, exports and GitHub, an analyser crash whose message never reaches the logs at debug level, and one finding for a mutable default with STATIC and SE_STANDARDS |
+| `tests/unit/test_redaction.py` | Phase 4: redaction of message, anchor, snippet and nested evidence; error text quoted or not; crash frames without the message; CA-SEC-004 on and off with the documented limits; tokens in comments beside a literal and repeated on another line; idempotency; fix validation findings, analyser failures and crashes |
+| `tests/integration/test_static_pipeline.py` | The real STATIC through M5, M7 and M13: parse failures, analyser failure, coverage, Fixed status, diff-aware targets, PR comments, redaction in the database, API (list and detail), CSV and JSON exports and GitHub, with CA-SEC-004 on and off, an unquoted secret in a tool error masked in the run record, warning and debug log, an analyser crash whose message never reaches the logs at debug level, and one finding for a mutable default with STATIC and SE_STANDARDS |
 | `tests/unit/test_analysers.py` | The fixture repository, plugin isolation and duplicate module names |
 
 ## 6. BO-3 accuracy (measured 9 December 2026)

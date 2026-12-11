@@ -8,7 +8,6 @@ times out never changes finding statuses (FR12.7).
 
 import logging
 import time
-import traceback
 from datetime import UTC, datetime
 
 from app.business.entities import Project, Scan, ScanAnalyserCoverage
@@ -25,11 +24,6 @@ from app.persistence.repositories import scans as scans_repo
 from app.persistence.static_tools.runner import ToolError
 
 log = logging.getLogger(__name__)
-
-
-def _frames(exc: BaseException) -> str:
-    """The stack of a failure, naming the exception type but not repeating its message."""
-    return f"\n{type(exc).__name__} at:\n" + "".join(traceback.format_tb(exc.__traceback__))
 
 
 TIMED_OUT = "Exceeded the 30-minute limit."
@@ -178,7 +172,7 @@ def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> No
             except Exception as exc:  # FR12.6: record and carry on with the others
                 # Tool output can quote source code, so string literals are masked before the
                 # message is logged, stored or shown.
-                message = redaction.mask_strings(str(exc))
+                message = redaction.redact_text(index, str(exc))
                 # The traceback is logged without the exception's own text, which may quote
                 # source code that the redaction boundary has not seen.
                 log.error(
@@ -186,7 +180,7 @@ def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> No
                     run.analyser,
                     scan.id,
                     message,
-                    "" if isinstance(exc, ToolError) else _frames(exc),
+                    "" if isinstance(exc, ToolError) else redaction.frames(exc),
                 )
                 run.status = "FAILED"
                 run.error_message = message[:500] or type(exc).__name__
@@ -268,7 +262,12 @@ def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> No
     except ScanTimeout:
         fail(uow, scan.id, TIMED_OUT)
     except Exception as exc:
-        log.error("Scan %s crashed: %s%s", scan_id, redaction.mask_strings(str(exc)), _frames(exc))
+        log.error(
+            "Scan %s crashed: %s%s",
+            scan_id,
+            redaction.mask_strings(str(exc)),
+            redaction.frames(exc),
+        )
         fail(uow, scan.id, f"Internal error: {type(exc).__name__}")
     finally:
         if snapshot is not None:

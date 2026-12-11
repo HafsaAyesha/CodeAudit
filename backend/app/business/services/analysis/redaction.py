@@ -20,6 +20,7 @@ replaced wherever else it appears in the finding.
 
 import ast
 import re
+import traceback
 from collections import defaultdict
 from collections.abc import Iterable
 
@@ -34,6 +35,8 @@ STRING_RE = re.compile(
     r"""(?P<prefix>[rbuRBUfF]{0,2})(?P<q>'''|\"\"\"|'|")(?:\\.|(?!(?P=q)).)*(?P=q)"""
 )
 MIN_SECRET_LENGTH = 4
+# A word in a secret line's comment long enough to be a token or key (not "deploy", "token").
+COMMENT_WORD_RE = re.compile(r"[^\s'\"`,;()\[\]{}<>]{12,}")
 
 
 def mask_strings(text: str) -> str:
@@ -41,12 +44,60 @@ def mask_strings(text: str) -> str:
     return STRING_RE.sub(lambda m: f"{m.group('prefix')}{m.group('q')}{MASK}{m.group('q')}", text)
 
 
-def _mask_line(line: str) -> str:
-    masked = mask_strings(line)
-    if masked != line:
+def frames(exc: BaseException) -> str:
+    """The stack of a failure for a log line, naming the exception type but never repeating
+    its message, which may quote source code the boundary has not seen."""
+    return f"\n{type(exc).__name__} at:\n" + "".join(traceback.format_tb(exc.__traceback__))
+
+
+def redact_text(index: RepositoryIndex | None, text: str) -> str:
+    """Error text (a tool error, an analyser or scan crash) made safe to log or store: every
+    quoted string is masked, and so is every value the AST detector identifies as a secret
+    anywhere in the repository, quoted or not."""
+    text = mask_strings(text)
+    if index is None:
+        return text
+    secrets: set[str] = set()
+    for path, tree in index.trees.items():
+        lines = {
+            n
+            for node in possible_secrets(tree)
+            for n in range(node.lineno, (node.end_lineno or node.lineno) + 1)
+        }
+        secrets.update(_secret_values(index, path, lines))
+    return str(_scrub(text, sorted(secrets, key=len, reverse=True)))
+
+
+def _mask_line(line: str, has_literal: bool) -> str:
+    """A secret line made safe to show.
+
+    A line on which the AST has a string literal that starts and ends there keeps its shape:
+    every literal becomes "***" and any trailing comment becomes "# ***", since a token in
+    the comment would not be a literal. Every other secret line (a comment, a line inside a
+    multi-line string such as a key block) is hidden completely. Deciding by the AST, not by
+    whether masking changed the text, keeps redaction idempotent (STATIC redacts its own
+    results and the scan redacts them again) and stops an apostrophe pair in a comment from
+    passing for a literal."""
+    if has_literal and STRING_RE.search(line):
+        masked = mask_strings(line)
+        if "#" in masked:  # literals are masked, so any "#" left starts a comment
+            masked = masked[: masked.index("#")] + "# " + MASK
         return masked
     indent = line[: len(line) - len(line.lstrip())]
     return f"{indent}{HIDDEN_LINE}"
+
+
+def _literal_lines(index: RepositoryIndex, path: str) -> set[int]:
+    """Lines spanned by a string literal in the file's AST."""
+    tree = index.trees.get(path)
+    if tree is None:
+        return set()
+    return {
+        n
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes))
+        for n in range(node.lineno, (node.end_lineno or node.lineno) + 1)
+    }
 
 
 def secret_lines(index: RepositoryIndex, findings: Iterable[RawFinding]) -> dict[str, set[int]]:
@@ -98,6 +149,16 @@ def _secret_values(index: RepositoryIndex, path: str, lines: set[int]) -> list[s
     for n in lines - covered:
         if 0 < n <= len(source) and len(source[n - 1].strip()) >= MIN_SECRET_LENGTH:
             values.add(source[n - 1].strip())
+    # detect-secrets reports a value once per file, and a token in a comment is no literal, so
+    # each long word in the comment of a secret line is a value too: masked wherever else it
+    # appears (another line, the anchor).
+    for n in lines:
+        if 0 < n <= len(source):
+            masked = mask_strings(source[n - 1])
+            comment = masked[masked.index("#") + 1 :] if "#" in masked else ""
+            if n not in covered:
+                comment = masked
+            values.update(w for w in COMMENT_WORD_RE.findall(comment) if MASK not in w)
     return sorted(values, key=len, reverse=True)
 
 
@@ -113,26 +174,29 @@ def _scrub(value: object, secrets: list[str]) -> object:
     return value
 
 
-def _mask_snippets(value: object, lines: set[int]) -> object:
+def _mask_snippets(value: object, lines: set[int], literal: set[int]) -> object:
     """Mask the secret lines of every {start_line, code} snippet inside evidence."""
     if isinstance(value, dict):
-        out = {k: _mask_snippets(v, lines) for k, v in value.items()}
+        out = {k: _mask_snippets(v, lines, literal) for k, v in value.items()}
         if isinstance(out.get("code"), str) and isinstance(out.get("start_line"), int):
             code = out["code"].split("\n")
             first = out["start_line"]
             out["code"] = "\n".join(
-                _mask_line(text) if first + i in lines else text for i, text in enumerate(code)
+                _mask_line(text, first + i in literal) if first + i in lines else text
+                for i, text in enumerate(code)
             )
         return out
     if isinstance(value, list):
-        return [_mask_snippets(v, lines) for v in value]
+        return [_mask_snippets(v, lines, literal) for v in value]
     return value
 
 
-def redact_finding(finding: RawFinding, lines: set[int], secrets: list[str]) -> None:
+def redact_finding(
+    finding: RawFinding, lines: set[int], secrets: list[str], literal: set[int]
+) -> None:
     own = set(range(finding.line_start or 0, (finding.line_end or finding.line_start or 0) + 1))
     on_secret = bool(own & lines) or finding.rule_id == SECRET_RULE
-    finding.evidence = _scrub(_mask_snippets(finding.evidence, lines), secrets)  # type: ignore[assignment]
+    finding.evidence = _scrub(_mask_snippets(finding.evidence, lines, literal), secrets)  # type: ignore[assignment]
     finding.message = _scrub(finding.message, secrets)  # type: ignore[assignment]
     finding.anchor = _scrub(finding.anchor, secrets)  # type: ignore[assignment]
     if on_secret:
@@ -145,8 +209,10 @@ def redact(index: RepositoryIndex, results: dict[str, list[RawFinding]]) -> None
     every = [f for findings in results.values() for f in findings]
     by_file = secret_lines(index, every)
     values: dict[str, list[str]] = {}
+    literal: dict[str, set[int]] = {}
     for f in every:
         lines = by_file.get(f.file_path, set())
         if f.file_path not in values:
             values[f.file_path] = _secret_values(index, f.file_path, lines) if lines else []
-        redact_finding(f, lines, values[f.file_path])
+            literal[f.file_path] = _literal_lines(index, f.file_path) if lines else set()
+        redact_finding(f, lines, values[f.file_path], literal[f.file_path])
