@@ -41,7 +41,7 @@ and no claim is made that they are found:
   - The AST check covers a string of 8 or more characters, with no spaces and not a placeholder, used with a secret-looking name in an assignment, keyword argument, default, dict value or comparison.
   - detect-secrets runs every plugin. Its high-entropy plugins count only on a line that has a secret word.
   - Bandit B105 to B107 only confirm.
-  - The tests and the evaluation show that the AST check and the GitHub-token, AWS-key and keyword plugins work. No test proves that every detect-secrets plugin family is detected.
+  - A test plants one secret for each of the 17 detect-secrets plugin families and checks that each is found and masked.
 - **CA-SEC-005.**
   - The AST check covers `pickle.load(s)`, `marshal.load(s)`, `dill.loads`, and `yaml.load` / `yaml.load_all` without a safe Loader.
   - Bandit B301, B302 and B506 still create findings, so `pandas.read_pickle`, `shelve.open`, `jsonpickle.decode`, `dill.load` and `pickle.Unpickler` are found only through Bandit.
@@ -60,11 +60,53 @@ and no claim is made that they are found:
   - It also reports `from pkg.mod import name` when `pkg.mod` exists but binds no such name at top level. A module with `import *` or a module-level `__getattr__` is skipped.
   - It never checks dependency direction or layers. That is Module 11's job (see section 3).
 
+### Bandit roles
+
+CodeAudit's own checks define each security rule; Bandit cannot change a rule's meaning by
+changing version (owner decision, 9 Dec 2026). Every Bandit code Module 8 runs has exactly one
+role (`CONFIRM_ONLY_BANDIT` and `INDEPENDENT_BANDIT` in `static.py`). Other Bandit codes,
+such as B404 and B607, are ignored.
+
+| Code | Rule | Role | What it does |
+|---|---|---|---|
+| B102 | CA-SEC-001 | Confirm-only | `exec`. Adds `bandit:B102` to the AST finding on a non-constant argument. |
+| B307 | CA-SEC-001 | Confirm-only | `eval`. As B102. |
+| B602 | CA-SEC-003 | Confirm-only | `subprocess` with `shell=True`. Constant commands are not reported. |
+| B605 | CA-SEC-003 | Confirm-only | `os.system`, `os.popen` and other shell starters. Constant commands are not reported. |
+| B311 | CA-SEC-007 | Confirm-only | Any `random` call. Only values flowing into a security name are reported. |
+| B608 | CA-SEC-002 | Confirm-only | SQL-like text built with formatting. Joins the execute-line finding, including through `evidence.flow`; text in a log message is not reported. |
+| B105 | CA-SEC-004 | Confirm-only | Password-like assignment or comparison. Placeholders and names such as `TOKEN_URL` are not reported. |
+| B106 | CA-SEC-004 | Confirm-only | Password-like keyword argument. As B105. |
+| B107 | CA-SEC-004 | Confirm-only | Password-like default. As B105. |
+| B301 | CA-SEC-005 | Independent | pickle, `dill.load`, `pickle.Unpickler`, `shelve.open`, `jsonpickle.decode`, `pandas.read_pickle`. |
+| B302 | CA-SEC-005 | Independent | `marshal`. |
+| B506 | CA-SEC-005 | Independent | `yaml.load` without a safe loader. |
+| B303 | CA-SEC-006 | Independent | MD2, MD4, MD5 and SHA1 in PyCrypto, Cryptodome and `cryptography`. |
+| B324 | CA-SEC-006 | Independent | `hashlib` MD4, MD5 and SHA1 unless `usedforsecurity=False`. |
+| B501 | CA-SEC-008 | Independent | `verify=False` on requests and httpx calls. |
+
+- A confirm-only code adds its source to the CodeAudit finding on the same line (or, for
+  B608, the line in that finding's `evidence.flow`). With no such finding, it is dropped.
+- An independent code creates a finding with the catalogue's rule and severity, and merges
+  with the AST finding on the same line when there is one, so one defect gives one finding.
+- The AST checks were widened so the confirm-only change lost no coverage: `subprocess.getoutput`
+  and `getstatusoutput`; `random.uniform`, `triangular`, `randbytes` and `Random`; secrets in
+  keywords, defaults, dict values and comparisons. The tier-2 APIs were not added to the AST
+  checks; Bandit remains their source.
+- **Version control.** Bandit is pinned at `bandit==1.9.4` in `pyproject.toml`. An upgrade
+  fails `test_bandit_is_pinned_and_matches_the_recorded_bo3_evaluation` until the tier-2 tests
+  pass on the new version and BO-3 is run again with its results committed under
+  `backend/pipeline/results`.
+- `tests/unit/test_bandit_roles.py` checks this table against the code, and for each
+  confirm-only code: Bandit reports both forms, the unsafe form gives exactly one finding
+  with the right rule, severity, location, snippet and `bandit:<code>` source, and the safe
+  form gives none. The tier-2 cases are in `tests/unit/test_static_engine.py`.
+
 ## 2. Detection techniques
 
 All three techniques are intra-procedural (LI-2). Nothing in the repository is imported or run.
 
-- **AST rules.** These are checks on single nodes, matched by dotted name. An aliased import such as `import subprocess as sp` is matched only where a tool resolves it.
+- **AST rules.** These are checks on single nodes, matched by dotted name. Names bound by absolute imports are normalised first (`import subprocess as sp` makes `sp.run` match as `subprocess.run`; `from pickle import loads` makes `loads` match as `pickle.loads`). A name bound to two different modules in one file is not normalised.
 - **Control-flow rules.**
   - `_ends(stmt)` answers "can control reach the next statement?" for `if`, `try`, `with`, `match` and `while True`.
   - `_always_returns(body)` answers "does every path leave the function by return or raise?". It ignores dead code, so code that cannot run never causes a CA-BUG-006.

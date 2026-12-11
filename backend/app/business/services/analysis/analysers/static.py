@@ -61,6 +61,9 @@ BANDIT_RULES = {
 # B301, B302, B506 (deserialisation), B303, B324 (hashes) and B501 (TLS) still create
 # findings: they cover APIs the AST check does not list, such as pandas.read_pickle.
 CONFIRM_ONLY_BANDIT = {"B102", "B307", "B602", "B605", "B311", "B608", "B105", "B106", "B107"}
+# Tier 2: independent sources. Each may create a finding for its rule on its own.
+INDEPENDENT_BANDIT = {"B301", "B302", "B506", "B303", "B324", "B501"}
+# Every code in BANDIT_RULES is in exactly one tier (tests/unit/test_bandit_roles.py).
 
 PYLINT_RULES = {
     "E0602": "CA-BUG-001",  # undefined-variable

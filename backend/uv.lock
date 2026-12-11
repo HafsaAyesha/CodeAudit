@@ -580,7 +580,7 @@ requires-dist = [
     { name = "alembic", specifier = ">=1.14" },
     { name = "anthropic", specifier = ">=2.14.0" },
     { name = "argon2-cffi", specifier = ">=23.1" },
-    { name = "bandit", specifier = ">=1.9.4" },
+    { name = "bandit", specifier = "==1.9.4" },
     { name = "celery", extras = ["redis"], specifier = ">=5.4" },
     { name = "cryptography", specifier = ">=44.0" },
     { name = "detect-secrets", specifier = ">=1.5.0" },
