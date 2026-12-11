@@ -38,40 +38,49 @@ def _r(id: str, analyser: str, category: str, name: str, description: str, sever
 RULES: list[Rule] = [
     # --- Static Analysis Engine: security (FR13.2) ---
     _r("CA-SEC-001", "STATIC", "Security", "Unsafe code execution",
-       "eval, exec or compile called on a value that is not a constant", "CRITICAL"),
+       "eval, exec or compile called on a value that may not be constant", "CRITICAL"),
     _r("CA-SEC-002", "STATIC", "Security", "SQL injection pattern",
-       "String-formatted SQL passed to a database call", "HIGH"),
+       "String-formatted SQL passed to a database call, directly or through a variable", "HIGH"),
     _r("CA-SEC-003", "STATIC", "Security", "Command injection pattern",
-       "Shell command built from a non-constant value", "HIGH"),
+       "Shell command built from a value that may not be constant", "HIGH"),
     _r("CA-SEC-004", "STATIC", "Security", "Hardcoded secret",
-       "Credential or API key written in source code", "CRITICAL"),
+       "Credential or API key written in source code, found by its name or a known key "
+       "format", "CRITICAL"),
     _r("CA-SEC-005", "STATIC", "Security", "Unsafe deserialization",
-       "pickle, marshal or yaml.load used on data that may be untrusted", "HIGH"),
+       "pickle, marshal, shelve or yaml.load without a safe loader used on data that may "
+       "be untrusted", "HIGH"),
     _r("CA-SEC-006", "STATIC", "Security", "Weak hash function",
-       "MD5 or SHA-1 used where a strong hash is expected", "MEDIUM"),
+       "MD5 or SHA-1 used without usedforsecurity=False", "MEDIUM"),
     _r("CA-SEC-007", "STATIC", "Security", "Insecure randomness",
-       "random module used for security-sensitive values", "MEDIUM"),
+       "random module value stored in a security-named variable, such as a token or "
+       "password", "MEDIUM"),
     _r("CA-SEC-008", "STATIC", "Security", "TLS verification disabled",
        "HTTPS request made with certificate verification turned off", "HIGH"),
     # --- Static Analysis Engine: code defects (FR13.3) ---
     _r("CA-BUG-001", "STATIC", "Code defect", "Undefined name",
        "A name is used that is never defined or imported", "HIGH"),
     _r("CA-BUG-002", "STATIC", "Code defect", "Unknown attribute",
-       "An attribute is accessed that the object's type does not have", "HIGH"),
+       "An attribute is accessed that the object's type does not have, when the type is "
+       "known", "HIGH"),
     _r("CA-BUG-003", "STATIC", "Code defect", "Wrong number of arguments",
        "A function is called with too many or too few arguments", "HIGH"),
     _r("CA-BUG-004", "STATIC", "Code defect", "Unexpected keyword argument",
-       "A function is called with a keyword it does not accept", "HIGH"),
+       "A function is called with a keyword it does not accept (built-ins are reported as "
+       "type mismatches)", "HIGH"),
     _r("CA-BUG-005", "STATIC", "Code defect", "Type mismatch",
        "A value of the wrong type is passed, returned or combined", "MEDIUM"),
     _r("CA-BUG-006", "STATIC", "Code defect", "Inconsistent return",
-       "Some paths return a value and others fall through and return None", "MEDIUM"),
+       "Some paths return a value and others fall through and return None (a warning, not "
+       "proof)", "MEDIUM"),
     _r("CA-BUG-007", "STATIC", "Code defect", "Unreachable code",
-       "Statements after return, raise, break or continue never run", "LOW"),
+       "Statements after return, raise, break, continue or a block that never completes "
+       "never run", "LOW"),
     _r("CA-BUG-008", "STATIC", "Code defect", "Used before assignment",
-       "A variable may be read before any value is assigned to it", "HIGH"),
+       "A variable may be read before any value is assigned to it (names set only in a "
+       "while loop or try body are not checked)", "HIGH"),
     _r("CA-BUG-009", "STATIC", "Code defect", "Unresolved local import",
-       "An import refers to a module of this repository that does not exist", "MEDIUM"),
+       "An import refers to a module of this repository, or a name in it, that does not "
+       "exist", "MEDIUM"),
     _r("CA-BUG-010", "STATIC", "Code defect", "Identity comparison with literal",
        "is or is not used to compare with a string or number literal", "MEDIUM"),
     _r("CA-BUG-011", "STATIC", "Code defect", "Constant condition",
@@ -82,7 +91,8 @@ RULES: list[Rule] = [
     _r("CA-REL-002", "STATIC", "Reliability", "Swallowed exception",
        "An exception is caught and silently ignored", "MEDIUM"),
     _r("CA-REL-003", "STATIC", "Reliability", "Resource not closed",
-       "A file or connection is opened without a with block", "MEDIUM"),
+       "A file, socket or database connection is not released by with, try/finally close "
+       "or a hand-over", "MEDIUM"),
     _r("CA-REL-004", "STATIC", "Reliability", "Mutable default argument",
        "A list, dict or set is used as a default argument value", "MEDIUM"),
     _r("CA-REL-005", "STATIC", "Reliability", "Exception lost in finally",

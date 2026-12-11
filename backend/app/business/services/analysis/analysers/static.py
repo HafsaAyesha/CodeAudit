@@ -12,6 +12,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
 
+from app.business.rules.catalogue import RULES
 from app.business.services.analysis import redaction
 from app.business.services.analysis.analysers import _ast_checks
 from app.business.services.analysis.base import (
@@ -93,6 +94,7 @@ class StaticAnalyser(Analyser):
             extra: str = "",
             detail: dict | None = None,
         ) -> None:
+            _validate(rule_id, path, start, end, message)
             if not ctx.rule_enabled(rule_id):
                 return
             key = (rule_id, path, start)
@@ -120,11 +122,12 @@ class StaticAnalyser(Analyser):
                 evidence={"snippet": snippet, "sources": [source], **(detail or {})},
             )
 
-        targets = set(ctx.target_files)
-        for path in ctx.target_files:
-            tree = ctx.index.trees.get(path)
-            if tree is None:
-                continue
+        # Only Python targets with a syntax tree are analysed: a file that failed to parse
+        # (or is not Python) is never reported as covered.
+        covered = [p for p in ctx.target_files if p.endswith(".py") and p in ctx.index.trees]
+        targets = set(covered)
+        for path in covered:
+            tree = ctx.index.trees[path]
             for hit in _ast_checks.check(tree):
                 start, end = node_lines(hit.node)
                 if hit.rule_id in ("CA-BUG-006",):
@@ -161,7 +164,26 @@ class StaticAnalyser(Analyser):
 
         findings = [f for f in found.values() if f.file_path in targets]
         redaction.redact(ctx.index, {self.id: findings})
-        return AnalyserResult(findings, list(ctx.target_files))
+        return AnalyserResult(findings, covered)
+
+
+STATIC_RULES = frozenset(r.id for r in RULES if r.analyser == "STATIC")
+
+
+def _validate(rule_id: str, path: str, start: int | None, end: int | None, message: str) -> None:
+    """Every finding carries a canonical STATIC rule ID, a file, a valid line range and a
+    message. A violation is a defect in Module 8 itself, so the run fails rather than store a
+    malformed finding."""
+    if rule_id not in STATIC_RULES:
+        raise ValueError(f"{rule_id!r} is not a STATIC rule ID")
+    if not path:
+        raise ValueError(f"{rule_id} finding has no file path")
+    if start is not None and start < 1:
+        raise ValueError(f"{rule_id} finding in {path} has line {start}")
+    if end is not None and (start is None or end < start):
+        raise ValueError(f"{rule_id} finding in {path} has lines {start} to {end}")
+    if not message:
+        raise ValueError(f"{rule_id} finding in {path} has no message")
 
 
 def _time_limit(ctx: AnalysisContext) -> Callable[[], int]:
