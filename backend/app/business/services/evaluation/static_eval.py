@@ -28,6 +28,7 @@ from app.business.rules.catalogue import DEFAULT_THRESHOLDS, RULES
 from app.business.services.analysis.analysers.static import StaticAnalyser
 from app.business.services.analysis.base import AnalysisContext
 from app.business.services.analysis.index import build_index
+from app.business.services.analysis.redaction import mask_strings
 from app.persistence.filesystem import datasets
 from app.persistence.filesystem import workspace as fs
 from app.persistence.static_tools.runner import tool_versions
@@ -154,9 +155,15 @@ def benchmark(files: dict[str, str], analysers: list) -> dict:
             architecture={},
         )
         counts: dict = {}
+        failures: dict[str, str] = {}
         for analyser in analysers:
             started = time.monotonic()
-            result = analyser.run(ctx)
+            try:
+                result = analyser.run(ctx)
+            except Exception as exc:  # recorded as evidence; PER-5 is then not met
+                timings[analyser.id] = round(time.monotonic() - started, 2)
+                failures[analyser.id] = f"{type(exc).__name__}: {mask_strings(str(exc))}"
+                continue
             timings[analyser.id] = round(time.monotonic() - started, 2)
             counts[analyser.id] = len(result.findings)
             if analyser.id == "STATIC":
@@ -170,4 +177,5 @@ def benchmark(files: dict[str, str], analysers: list) -> dict:
         "seconds": timings,
         "total_seconds": round(sum(timings.values()), 2),
         "findings": counts,
+        "failures": failures,
     }

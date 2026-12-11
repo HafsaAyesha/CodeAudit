@@ -234,6 +234,8 @@ What changed between the two held-out runs, so the second is not a blind result:
 
 These figures meet BO-3 overall. They are not a final benchmark: before submission, add more varied cases per rule (especially for CA-SEC-007, CA-SEC-004 and the Pylint-based rules), and write a fresh held-out split that nobody looks at until the final run.
 
+**Recall investigation (11 December 2026).** CA-BUG-004 (held-out 2/3) and CA-BUG-008 (held-out 2/4, development 2/3) stay below acceptance; the threshold is not lowered. All four misses are outside the documented scope: keywords of a built-in function (`sorted(xs, reversed=True)`, which mypy reports as CA-BUG-005), a name assigned only in a `while` body, a name assigned in `try` and read in `finally`, and a name assigned in `try` and read after a handler that does not exit. Pylint does not model these paths. Possible fixes, not applied: map mypy's "Unexpected keyword argument" errors to CA-BUG-004; an AST check on `_flow.py` reaching values for CA-BUG-008. Either must be judged on a fresh held-out split, because these examples have now been inspected. The guide records the owner's acceptance decision for each rule.
+
 ## 7. PER-5 performance (measured 9 December 2026)
 
 **Command.** `taskset -c 0,1 uv run python -m pipeline.bench_static`
@@ -258,4 +260,10 @@ The 10-minute limit is 600 s. Peak memory was 131 MB for the largest tool proces
 - **Memory:** it was not capped at 4 GB.
 - **ML:** the analyser was skipped because no trained model is installed, so "all four analysers" is not yet shown.
 
-The margin is large, so running the tools in parallel is not needed. Repeat the run on the deployed worker with the ML model installed before claiming PER-5.
+The margin is large, so running the tools in parallel is not needed. These runs are development evidence only and do not meet PER-5.
+
+**Acceptance run (still to do).** On the OE-6 worker itself, with the ML model installed:
+
+    uv run python -m pipeline.bench_static --acceptance --out results/per5_oe6.json
+
+It runs all four analysers and records the CPU count, cgroup memory limit, Python and tool versions, each analyser's time, peak memory and any failure. Every deviation from PER-5 (an analyser skipped or failed, CPUs not 2, memory limit not 4 GB, Python not 3.12, over 600 s) is listed under `deviations`, `per5_met` is set, and the command exits 1 unless PER-5 is met. Commit the result file and record it in the test report.

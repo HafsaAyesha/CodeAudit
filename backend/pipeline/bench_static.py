@@ -7,6 +7,13 @@ worker (2 vCPUs, 4 GB). The repository is generated: 10 packages of 30 modules, 
 150 lines of ordinary code with some of the defects Module 8 looks for, and imports between
 modules. Run it pinned to two CPUs (taskset) to match the worker. The ML analyser runs only
 when its model is installed; otherwise the result says it was skipped.
+
+For the PER-5 acceptance run on the OE-6 worker itself, add --acceptance. The result then
+records the worker's CPU count and memory limit, the Python and tool versions and any analyser
+failure, sets "per5_met", lists every way the run differs from PER-5 under "deviations", and
+the command exits with status 1 unless PER-5 is met:
+
+    uv run python -m pipeline.bench_static --acceptance --out results/per5_oe6.json
 """
 
 import argparse
@@ -16,10 +23,14 @@ import platform
 import resource
 
 from app.business.rules.registry import get_analyser
-from app.business.services.evaluation.static_eval import benchmark, save_result
+from app.business.services.evaluation.static_eval import benchmark, save_result, versions
 
 PACKAGES = 10
 MODULES = 30
+ALL_ANALYSERS = ("STATIC", "ML", "ARCHITECTURE", "SE_STANDARDS")
+LIMIT_SECONDS = 600
+OE6_CPUS = 2
+OE6_MEMORY_MB = 4096
 
 CLEAN = '''
 
@@ -99,9 +110,14 @@ def repository() -> dict[str, str]:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", help="write the result as JSON here")
+    parser.add_argument(
+        "--acceptance",
+        action="store_true",
+        help="PER-5 acceptance run: record the environment and exit 1 unless PER-5 is met",
+    )
     args = parser.parse_args(argv)
     analysers, skipped = [], {}
-    for name in ("STATIC", "ML", "ARCHITECTURE", "SE_STANDARDS"):
+    for name in ALL_ANALYSERS:
         analyser = get_analyser(name)
         ok, why = analyser.available() if analyser else (False, "not installed")
         if ok:
@@ -119,10 +135,49 @@ def main(argv: list[str] | None = None) -> None:
         "benchmark_process": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024,
         "largest_tool_process": resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024,
     }
-    result["per5_limit_seconds"] = 600
+    result["per5_limit_seconds"] = LIMIT_SECONDS
+    if args.acceptance:
+        result["machine"]["memory_limit_mb"] = memory_limit_mb()
+        result["versions"] = versions({})["tools"]
+        result["deviations"] = deviations(result)
+        result["per5_met"] = not result["deviations"]
     if args.out:
         save_result(args.out, result)
     print(json.dumps(result, indent=2))
+    if args.acceptance and not result["per5_met"]:
+        raise SystemExit(1)
+
+
+def memory_limit_mb() -> int | None:
+    """The cgroup memory limit of this process (the worker's RAM cap), or None if unlimited."""
+    for path in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+        try:
+            with open(path) as fh:
+                raw = fh.read().strip()
+        except OSError:
+            continue
+        if raw.isdigit() and int(raw) < 1 << 60:
+            return int(raw) // (1024 * 1024)
+        return None
+    return None
+
+
+def deviations(result: dict) -> list[str]:
+    """Every way this run falls short of PER-5 or differs from the OE-6 worker."""
+    found = [f"{name} skipped: {why}" for name, why in result["skipped"].items()]
+    found += [f"{name} failed: {why}" for name, why in result["failures"].items()]
+    if result["files"] != 300:
+        found.append(f"{result['files']} files instead of 300")
+    if result["total_seconds"] > LIMIT_SECONDS:
+        found.append(f"took {result['total_seconds']} s, over {LIMIT_SECONDS} s")
+    machine = result["machine"]
+    if machine["cpus_available"] != OE6_CPUS:
+        found.append(f"{machine['cpus_available']} CPUs instead of {OE6_CPUS}")
+    if machine.get("memory_limit_mb") != OE6_MEMORY_MB:
+        found.append(f"memory limit {machine.get('memory_limit_mb')} MB, not {OE6_MEMORY_MB} MB")
+    if not machine["python"].startswith("3.12"):
+        found.append(f"Python {machine['python']}, not 3.12")
+    return found
 
 
 if __name__ == "__main__":

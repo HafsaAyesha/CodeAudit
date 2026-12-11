@@ -989,3 +989,25 @@ def test_fingerprint_does_not_depend_on_the_secret(tmp_path):
     assert "CA-SEC-004" in first
     # Rotating the secret keeps the identity: the fingerprint input holds no secret.
     assert fingerprints("An0therPass77") == first
+
+
+def test_per5_acceptance_lists_every_deviation():
+    from pipeline.bench_static import deviations
+
+    run = {
+        "files": 300,
+        "total_seconds": 16.5,
+        "skipped": {"ML": "No trained model is installed on this server."},
+        "failures": {},
+        "machine": {"cpus_available": 2, "memory_limit_mb": None, "python": "3.12.3"},
+    }
+    assert deviations(run) == [
+        "ML skipped: No trained model is installed on this server.",
+        "memory limit None MB, not 4096 MB",
+    ]
+    run["skipped"] = {}
+    run["machine"]["memory_limit_mb"] = 4096
+    assert deviations(run) == []
+    run["failures"] = {"ML": "MemoryError: "}
+    run["total_seconds"] = 601
+    assert deviations(run) == ["ML failed: MemoryError: ", "took 601 s, over 600 s"]

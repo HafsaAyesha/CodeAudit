@@ -16,12 +16,14 @@ Of the 192 functional requirements (FR1.1 to FR19.9):
 
 | Result | Requirements |
 | --- | --- |
-| Implemented, automated tests pass | 188 |
-| Partial | 2 (FR19.1, FR19.2) |
+| Implemented, automated tests pass | 187 |
+| Partial | 3 (FR11.4, FR19.1, FR19.2) |
 | Not implemented | 2 (FR19.8, FR19.9) |
 
-All 192 come from the SRS; the four that are not complete belong to the offline evaluation
-pipeline (Module 10), which the SDS places outside the deployed system.
+All 192 come from the SRS. FR11.4 (Module 5) has no saved index to update incrementally yet
+([issue 31](https://github.com/HafsaAyesha/CodeAudit/issues/31)). The other four that are not
+complete belong to the offline evaluation pipeline (Module 10), which the SDS places outside the
+deployed system.
 
 ## How the system was tested
 
@@ -281,7 +283,7 @@ Tests: backend test_analysers.py, test_diff_scans.py, test_scans.py.
 | FR11.1 | The system shall discover and parse the Python files of a snapshot, skipping excluded paths, without executing repository code. | Implemented, tests pass |
 | FR11.2 | The system shall record each file's modules, classes, functions, methods, symbols, imports and source locations, and the module dependency graph, in the shared Repository Index. | Implemented, tests pass |
 | FR11.3 | The system shall record files that cannot be parsed and continue indexing the other files. | Implemented, tests pass |
-| FR11.4 | The system shall update only the affected index entries for a diff-aware scan while keeping repository-wide context. | Implemented, tests pass |
+| FR11.4 | The system shall update only the affected index entries for a diff-aware scan while keeping repository-wide context. | Partially implemented: changed files are detected and the whole repository is indexed for context, but no saved index is written, so nothing is updated incrementally ([issue 31](https://github.com/HafsaAyesha/CodeAudit/issues/31)) |
 | FR11.5 | The system shall make the completed Repository Index available to all analysers of the scan. | Implemented, tests pass |
 
 ### Analysis Orchestrator (M7)
@@ -308,7 +310,7 @@ aggregator). Accuracy and performance: see docs/module8-static-analysis.md.
 | Requirement | Description | Result |
 | --- | --- | --- |
 | BO-3 | At least 80% recall and at most 10% false positives on labelled cases. | Held-out split (150 files): recall 96.5%, false-positive rate 0.09% (2.8% on clean look-alikes). CA-BUG-008 (50%) and CA-BUG-004 (67%) are below 80% for their rule; 3 to 4 positives per rule, so a larger set is still needed |
-| PER-5 | 300 files, all four analysers, within 10 minutes on the worker. | 300 files analysed in 15.3 s on 2 CPUs of the development container; ML skipped (no model); not yet run on the OE-6 worker |
+| PER-5 | 300 files, all four analysers, within 10 minutes on the worker. | 300 files analysed in 15.3 s on 2 CPUs of the development container; ML skipped (no model); not yet run on the OE-6 worker; the acceptance run is `pipeline.bench_static --acceptance` on the worker |
 | FR13.1 | The system shall analyse Python source with the supported static tools and CodeAudit's own rules, without executing it. | Implemented, tests pass |
 | FR13.2 | The system shall detect unsafe code execution, command and SQL injection patterns, hardcoded secrets and insecure randomness. | Implemented, tests pass |
 | FR13.3 | The system shall detect statically provable API, function, symbol, variable, type, argument, return-path and control-flow defects. | Implemented, tests pass |
