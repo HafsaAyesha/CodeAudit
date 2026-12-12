@@ -102,7 +102,7 @@ class StaticAnalyser(Analyser):
                 return
             key = (rule_id, path, start)
             if key in found:
-                found[key].evidence.setdefault("sources", []).append(source)
+                _add_source(found[key].evidence, source)
                 return
             if source == "bandit:B608":
                 # Bandit reports SQL where the string is built; CodeAudit reports where it is
@@ -110,7 +110,7 @@ class StaticAnalyser(Analyser):
                 for (rule, other, _), finding in found.items():
                     flow = finding.evidence.get("flow") or {}
                     if rule == "CA-SEC-002" and other == path and start in flow.get("lines", []):
-                        finding.evidence["sources"].append(source)
+                        _add_source(finding.evidence, source)
                         return
             if source.removeprefix("bandit:") in CONFIRM_ONLY_BANDIT:
                 return
@@ -178,6 +178,16 @@ class StaticAnalyser(Analyser):
 
 
 STATIC_RULES = frozenset(r.id for r in RULES if r.analyser == "STATIC")
+
+
+def _add_source(evidence: dict, source: str) -> None:
+    """Record that one more detector found this finding. evidence["sources"] names detection
+    mechanisms ("ast", "bandit:B307"), not occurrences, so each is listed once, in the order
+    first seen. A second occurrence of the same rule on the same line is already part of the
+    one finding for that line and adds no new source."""
+    sources = evidence.setdefault("sources", [])
+    if source not in sources:
+        sources.append(source)
 
 
 def _validate(rule_id: str, path: str, start: int | None, end: int | None, message: str) -> None:
