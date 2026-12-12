@@ -263,3 +263,46 @@ def test_one_mutable_default_gives_one_finding_across_m8_and_m12(user_client, in
     # Exactly one finding, CA-REL-004 from STATIC. Module 12 must never enable Pylint W0102
     # (dangerous-default-value); if it does, this test fails.
     assert [(f.rule_id, f.analysers) for f in mutable] == [("CA-REL-004", ["STATIC"])]
+
+
+def test_every_rule_through_the_pipeline_and_api(user_client, inline_real, db):
+    """Phase 9: the 24-rule matrix scanned end to end. Each positive file gives one stored
+    finding with the catalogue category and severity, its location, message and evidence, and
+    the API shows the same; no negative file gives anything."""
+    from app.business.rules.catalogue import RULES_BY_ID
+    from tests.unit.test_static_rule_matrix import CASES, STATIC_RULES, neg, pos
+
+    files = {"pkg/__init__.py": b""}
+    for rule, c in CASES.items():
+        files[pos(rule)] = c["positive"].encode()
+        files[neg(rule)] = c["negative"].encode()
+    project_id, _ = upload_project(user_client, files)
+    result = scan(user_client, project_id, ["STATIC"])
+    assert result["status"] == "COMPLETED", result
+    assert set(coverage(db, "STATIC").values()) == {"ANALYSED"}
+
+    stored = findings(db)
+    assert sorted((f.rule_id, f.file_path) for f in stored) == sorted(
+        (rule, pos(rule)) for rule in STATIC_RULES
+    )
+    items = user_client.get(
+        f"/api/projects/{project_id}/findings", params={"page_size": 100}
+    ).json()["items"]
+    shown = {item["rule_id"]: item for item in items}
+    assert len(items) == 24
+    for f in stored:
+        rule, expected = RULES_BY_ID[f.rule_id], CASES[f.rule_id]
+        assert (f.category, f.severity) == (rule.category, rule.severity), f.rule_id
+        assert (f.line_start, f.line_end) == expected["lines"], f.rule_id
+        assert expected["message"] in f.message, f.rule_id
+        assert f.evidence["sources"] == expected["sources"], f.rule_id
+        assert f.evidence["snippet"]["code"], f.rule_id
+        assert f.analysers == ["STATIC"] and f.status == "OPEN"
+        item = shown[f.rule_id]
+        assert (item["category"], item["severity"]) == (rule.category, rule.severity)
+        assert (item["file_path"], item["line_start"], item["line_end"]) == (
+            f.file_path,
+            f.line_start,
+            f.line_end,
+        )
+        assert item["rule_name"] == rule.name and item["message"] == f.message
