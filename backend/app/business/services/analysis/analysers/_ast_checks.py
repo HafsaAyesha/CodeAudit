@@ -554,11 +554,33 @@ def _sql_words(node: ast.AST) -> bool:
     return any(w in f" {string_text(node)} " for w in SQL_WORDS)
 
 
-def _formatted_sql(definition: Definition) -> bool:
-    """The value is built with string formatting, and it or any value it extends has SQL."""
-    if definition.value is None or not is_formatted_string(definition.value):
-        return False
-    return any(d.value is not None and _sql_words(d.value) for d in lineage(definition))
+def _dynamic_lines(definition: Definition) -> list[int]:
+    """Lines in the value's lineage that add non-constant text with string formatting: a
+    formatted assignment, or `q += x` where x is not constant. `q += " LIMIT 1"` adds only
+    constant text, so it is not one."""
+    lines = []
+    for d in lineage(definition):
+        if d.value is None or d.line is None:
+            continue
+        if d.priors:  # q += part
+            part = d.value.right  # type: ignore[attr-defined]
+            dynamic = not is_constant(part) and not (
+                isinstance(part, ast.JoinedStr) and not is_formatted_string(part)
+            )
+        else:
+            dynamic = is_formatted_string(d.value)
+        if dynamic:
+            lines.append(d.line)
+    return sorted(lines)
+
+
+def _formatted_sql(definition: Definition) -> list[int]:
+    """The lines where non-constant text is formatted into the value, when the value or any
+    value it extends has SQL; empty otherwise."""
+    chain = lineage(definition)
+    if not any(d.value is not None and _sql_words(d.value) for d in chain):
+        return []
+    return _dynamic_lines(definition)
 
 
 def _check_sql(call: ast.Call, short: str, parents: dict[int, ast.AST]) -> list[Hit]:
@@ -569,10 +591,9 @@ def _check_sql(call: ast.Call, short: str, parents: dict[int, ast.AST]) -> list[
         ]
     if not isinstance(sql, ast.Name):
         return []
-    # One step back: an assignment to this name that can reach the call (GAP 1).
-    unsafe = sorted(
-        (d.line for d in reaching_values(sql, parents) if d.line and _formatted_sql(d)),
-    )
+    # One step back: an assignment to this name that can reach the call (GAP 1). The flow
+    # evidence names the lines that format non-constant text into it.
+    unsafe = sorted({line for d in reaching_values(sql, parents) for line in _formatted_sql(d)})
     if not unsafe:
         return []
     return [

@@ -110,15 +110,18 @@ All three techniques are intra-procedural (LI-2). Nothing in the repository is i
 - **Control-flow rules.**
   - `_ends(stmt)` answers "can control reach the next statement?" for `if`, `try`, `with`, `match` and `while True`.
   - `_always_returns(body)` answers "does every path leave the function by return or raise?". It ignores dead code, so code that cannot run never causes a CA-BUG-006.
-- **Limited one-step reaching-value analysis** (`_flow.py`). This is not a taint analysis. For a plain name used at a sink, it finds the assignments in the same scope that can reach that use:
-  - Statements are followed in order, and a plain assignment replaces earlier values.
-  - `if`, `match` and `try` merge every branch that can fall through. A branch that returns or raises adds nothing.
-  - Loops are iterated to a fixed point, so a value assigned late in a loop reaches an earlier use.
-  - A `try` handler sees every value from the `try` body.
-  - Nested function and class bodies are never entered.
-  - Module-level code is its own scope. A global used inside a function is not followed.
-  - `q += x` extends each value `q` may hold.
-  - The answer is "may": a sink is unsafe if any reaching value is unsafe, and constant only if every reaching value is constant. `evidence.flow.line` names the unsafe assignment that actually reaches the sink.
+- **Limited one-step reaching-value analysis** (`_flow.py`). This is not taint analysis and not interprocedural data flow. For a plain name used at a sink, it finds the assignments in the same scope that can reach that use:
+  - **Scope.** The innermost function, class body or module. Nested function and class bodies are never entered. Module-level code is its own scope, and a class body is its own scope: a class attribute is not a local of its methods.
+  - **Unknown values.** Parameters, globals, closure variables, names used inside a lambda, comprehension variables, `for` targets, `with ... as`, `except ... as`, match captures, unpacking (`a, b = ...`), imports and call results are unknown. An unknown value is never treated as constant.
+  - **Assignments.** Statements are followed in order, and a plain assignment (`x = ...`, `x: T = ...`) replaces earlier values. `q += x` extends each value `q` may hold. A walrus assignment (`(c := ...)`) is added to the values `c` may hold, never replaces them, because it may sit in a short-circuited expression.
+  - **Branches.** `if`, `match` and `try` merge every branch that can fall through. A branch that returns, raises, breaks or continues adds nothing after it. A `match` without an unguarded `case _` also keeps the values from before it.
+  - **Exceptions.** A handler sees every value the `try` body can hold, `else` sees the values at the end of the body, and `finally` sees both the normal and the exception paths.
+  - **Loops.** Loop bodies are iterated to a fixed point. States only grow and are finite (one definition per statement), so this always terminates. The back edge carries every state seen in the body, which may over-approximate but never misses a value.
+  - The answer is "may": a sink is unsafe if any reaching value is unsafe, and constant only if every reaching value is proven constant.
+  - **CA-SEC-002.** The finding is on the execute line. `evidence.flow` holds `name`, `line` (the first line that formats non-constant text into the SQL) and `lines` (every such line). `q += " LIMIT 1"` adds only constant text, so it is not such a line, and constant SQL built with `+=` is not reported.
+  - **Bandit B608.** Bandit's result on a line in `evidence.flow.lines` joins that execute-line finding, and its result on the execute line itself joins the same finding. A B608 result anywhere else, such as SQL-like text in a log call, is dropped and never merged into an unrelated finding.
+  - **Limits.** A second variable is not followed (`a = f"..."; b = a; execute(b)` is not reported), nor a value built in another function (`execute(build(x))`). `q = q + x` is a plain assignment, not followed through `q`'s earlier value. `del` is ignored.
+  - `tests/unit/test_static_flow.py` covers each of these.
 - **Resource release (CA-REL-003).** The resource calls are `open`, `io.open`, `socket.socket` and `sqlite3.connect`, also through import aliases (`from sqlite3 import connect`). Only a result assigned to a plain name (`x = ...` or `x: T = ...`) is checked. It is not reported only when one of these approved patterns holds:
   - it is inside a `try` body whose `finally` calls `x.close()` unconditionally;
   - it is directly followed by such a `try`, by `with x:` or by `with closing(x):`;
