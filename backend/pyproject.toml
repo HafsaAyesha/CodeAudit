@@ -20,7 +20,7 @@ dependencies = [
     "httpx>=0.28",
     "pyjwt[crypto]>=2.10",
     "networkx>=3.4",
-    "bandit>=1.9.4",
+    "bandit==1.9.4",  # pinned: an upgrade re-runs the tier-2 tests and BO-3 (Phase 5)
     "detect-secrets>=1.5.0",
     "pylint>=4.1.4",
     "mypy>=2.4.1",
