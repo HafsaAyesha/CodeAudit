@@ -119,14 +119,27 @@ All three techniques are intra-procedural (LI-2). Nothing in the repository is i
   - Module-level code is its own scope. A global used inside a function is not followed.
   - `q += x` extends each value `q` may hold.
   - The answer is "may": a sink is unsafe if any reaching value is unsafe, and constant only if every reaching value is constant. `evidence.flow.line` names the unsafe assignment that actually reaches the sink.
-- **Resource release (CA-REL-003).** `x = open(...)` is not reported only when one of these holds:
+- **Resource release (CA-REL-003).** The resource calls are `open`, `io.open`, `socket.socket` and `sqlite3.connect`, also through import aliases (`from sqlite3 import connect`). Only a result assigned to a plain name (`x = ...` or `x: T = ...`) is checked. It is not reported only when one of these approved patterns holds:
   - it is inside a `try` body whose `finally` calls `x.close()` unconditionally;
   - it is directly followed by such a `try`, by `with x:` or by `with closing(x):`;
-  - it is directly followed by `return x`, `yield x` or `obj.attr = x` (ownership moves to the caller or the object).
+  - it is acquired in the `with` statement itself (`with open(p) as x:`, `with closing(open(p)) as x:`);
+  - it is directly followed by `return x`, `yield x` or `obj.attr = x` (ownership moves to the caller or the owning object).
 
-  Anything else is reported. That includes a `close()` without `finally`, a close in a branch or nested function, and any statement between the open and its protection, because an exception there leaks the resource. A whole-function search for `close()` is never used.
+  Anything else is reported on the acquisition line. That includes a `close()` without `finally`, a close only in a branch, a conditional close in `finally`, a close in a nested function, and any statement between the acquisition and its protection, because an exception there leaks the resource. A whole-function search for `close()` is never used.
 
-  This is a supported-pattern check, not proof of release on every path. It does not follow aliases (`y = x; y.close()` is reported), a resource passed to a constructor or stored in a container (reported), a caller that closes a returned resource, or the `x = None` / `if x is not None: x.close()` form (reported). `tests/unit/test_static_engine.py` pins each of these.
+  This is a supported-pattern check, not resource-lifetime or ownership analysis, and it cannot prove release on every path. Known limits, each pinned by `tests/unit/test_static_rel003.py`:
+
+  | Limit | Example | Result |
+  |---|---|---|
+  | Aliases | `y = x` then `finally: y.close()` | Reported (false positive) |
+  | Branch reassignment | `x = open(a)`, `if c: x = open(b)`, then try/finally | Both lines reported; the second is a false positive |
+  | None-guarded close | `x = None`, then `finally: if x is not None: x.close()` | Reported (false positive) |
+  | Transfer into a constructor or container | `return Reader(x)`, `self.items.append(x)`, `self.items[k] = x` | Reported (false positive when the receiver closes it) |
+  | Caller-side cleanup | a helper returns `x`; its caller never closes it | Not reported (false negative): the helper is not a known resource call |
+  | Exception paths outside the patterns | closed in both `except` and `else` | Reported (false positive) |
+  | Resource used inline | `open(p).read()` | Not checked (false negative if `read()` raises) |
+
+  Storing into a container item (`obj[k] = x`) was accepted as a hand-over before Phase 6. It is not an approved pattern, so it is now reported like `append`.
 
 ## 3. Module boundaries
 
