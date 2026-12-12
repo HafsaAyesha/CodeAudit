@@ -72,14 +72,17 @@ def _comprehension_binds(use: ast.Name, parents: dict[int, ast.AST]) -> bool:
     """use is inside a comprehension whose own `for` binds its name. A comprehension is a
     scope of its own, so the name is then the loop variable, never the enclosing one. Only
     the first generator's iterable is evaluated outside it."""
-    child: ast.AST = use
+    below: list[ast.AST] = [use]  # the path from use up to node
     node = parents.get(id(use))
     while node is not None and not isinstance(node, SCOPES):
         if isinstance(node, COMPREHENSIONS):
-            outside = child is node.generators[0].iter
+            first = node.generators[0]
+            # The walk passes the `comprehension` node before reaching its iterable.
+            outside = len(below) >= 2 and below[-1] is first and below[-2] is first.iter
             if not outside and any(_unpacks(g.target, use.id) for g in node.generators):
                 return True
-        child, node = node, parents.get(id(node))
+        below.append(node)
+        node = parents.get(id(node))
     return False
 
 

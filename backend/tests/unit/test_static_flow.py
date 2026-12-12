@@ -22,18 +22,19 @@ def hits(code: str, rule: str) -> dict[int, _ast_checks.Hit]:
 
 
 def reaching(code: str, name: str, line: int) -> set[int | None]:
-    """Lines of the definitions of name that reach its use on line (None: from outside)."""
+    """Lines of the definitions of name that reach its uses on line (None: from outside)."""
     tree = ast.parse(textwrap.dedent(code).lstrip("\n"))
     parents = {id(c): p for p in ast.walk(tree) for c in ast.iter_child_nodes(p)}
-    use = next(
+    uses = [
         n
         for n in ast.walk(tree)
         if isinstance(n, ast.Name)
         and n.id == name
         and n.lineno == line
         and isinstance(n.ctx, ast.Load)
-    )
-    return {d.line for d in reaching_values(use, parents)}
+    ]
+    assert uses
+    return {d.line for use in uses for d in reaching_values(use, parents)}
 
 
 # CA-SEC-002: the approved variable-based SQL example ---------------------------------------
@@ -288,6 +289,21 @@ def test_lambda_and_comprehension_variables_are_unknown():
     assert reaching(code, "c", 3) == {None}
     assert reaching(code, "c", 4) == {None}  # the comprehension's own c, not line 2
     assert reaching(code, "c", 5) == {2}  # the first iterable is evaluated outside
+
+
+def test_first_iterable_of_a_comprehension_that_rebinds_the_name_is_outside():
+    code = """
+        def f(g, xs):
+            c = "ls"
+            a = [run(c) for c in g(c)]
+            b = [run(c) for x in xs for c in g(c)]
+    """
+    # Line 3: g(c) is the first iterable, evaluated in f, so line 2 reaches it; run(c) is
+    # the comprehension's own c.
+    assert reaching(code, "c", 3) == {2, None}
+    # Line 4: the second iterable is evaluated inside the comprehension, where c is its own
+    # variable.
+    assert reaching(code, "c", 4) == {None}
 
 
 # CA-SEC-001 and 003: constant suppression only when every reaching value is constant ---------
