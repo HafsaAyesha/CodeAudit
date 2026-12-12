@@ -181,7 +181,7 @@ def test_confirm_only_code_never_creates_a_finding_alone(tmp_path, monkeypatch):
 
     def fake(module, args, cwd, ok_codes=(0, 1), timeout=None):
         if module == "bandit":
-            return json.dumps({"results": results})
+            return json.dumps({"errors": [], "results": results})
         return CLEAN_TOOL_OUTPUT[module]
 
     monkeypatch.setattr(static, "run_module", fake)
@@ -200,7 +200,7 @@ def test_independent_code_creates_a_finding_alone(tmp_path, monkeypatch):
                 "line_range": [1],
                 "issue_text": "Pickle can be unsafe.",
             }
-            return json.dumps({"results": [result]})
+            return json.dumps({"errors": [], "results": [result]})
         return CLEAN_TOOL_OUTPUT[module]
 
     monkeypatch.setattr(static, "run_module", fake)

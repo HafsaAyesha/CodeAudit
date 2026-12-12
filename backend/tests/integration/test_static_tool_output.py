@@ -71,7 +71,10 @@ def test_malformed_output_raises_a_tool_error_that_quotes_nothing(repo, tool, ou
     [
         ("bandit", "[]"),  # not a report
         ("bandit", '{"errors": []}'),  # a report without results
-        ("bandit", '{"results": [{"test_id": "B307"}]}'),  # a result without its fields
+        (
+            "bandit",
+            '{"errors": [], "results": [{"test_id": "B307"}]}',
+        ),  # a result without its fields
         ("detect_secrets", '{"version": "1.5.0"}'),
         ("detect_secrets", '{"results": []}'),
         ("pylint", "{}"),

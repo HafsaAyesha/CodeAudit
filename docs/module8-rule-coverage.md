@@ -19,6 +19,7 @@ catalogue order, with the catalogue name and severity.
 | Clean example gives no finding of any rule | `test_negative_case_gives_no_finding`, `test_only_the_positive_files_have_findings` |
 | Rule enablement: each rule is disabled in one run and enabled in another | `test_disabling_a_rule_removes_only_its_findings`, `test_with_every_rule_disabled_no_tool_runs_and_nothing_is_reported` |
 | Supporting tool fails (error exit or malformed output): the whole run fails, so no partial result is used | `test_a_failing_tool_fails_the_whole_run` (4 tools x 2 failure kinds) |
+| A file Bandit or Pylint could not analyse is not covered (SKIPPED), so its findings are never marked Fixed; empty or malformed output fails the run | `tests/integration/test_static_unanalysed_files.py`, `tests/integration/test_static_tool_output.py` |
 | A broken tool is not run when every rule it supports is disabled | `test_a_failing_tool_is_not_run_when_its_rules_are_disabled` |
 | End to end: stored finding and API show the catalogue category, severity, location and message; negatives store nothing | `tests/integration/test_static_pipeline.py::test_every_rule_through_the_pipeline_and_api` |
 | Real-tool mapping of every Pylint code (7) and mypy code (6) | `test_each_pylint_code_maps_to_its_rule`, `test_each_mypy_code_maps_to_ca_bug_005` |
