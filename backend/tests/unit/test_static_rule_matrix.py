@@ -378,8 +378,11 @@ def test_a_failing_tool_fails_the_whole_run(matrix_root, monkeypatch, tool, how)
     """No partial result: the run raises, so STATIC is recorded as failed and none of its
     findings (even those of rules the tool does not support) are used."""
     break_tool(monkeypatch, tool, how)
-    with pytest.raises((ToolError, json.JSONDecodeError)):
+    with pytest.raises(ToolError) as raised:
         run(matrix_root)
+    # A controlled error that names the tool and never quotes its output.
+    assert str(raised.value).split()[0] in {tool, tool.replace("_", "-")}
+    assert "{not json" not in str(raised.value)
 
 
 @pytest.mark.parametrize("tool", sorted(TOOL_RULES))

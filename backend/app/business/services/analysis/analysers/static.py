@@ -142,26 +142,33 @@ class StaticAnalyser(Analyser):
         timeout = _time_limit(ctx)
         with fs.temporary_directory("codeaudit-static-") as config_dir:
             files = sorted(targets)
-            tools: list[tuple[bool, Callable]] = [
+            tools: list[tuple[str, bool, Callable]] = [
                 (
+                    "bandit",
                     _any_enabled(ctx, set(BANDIT_RULES.values())),
                     lambda: _bandit(ctx.root, files, timeout),
                 ),
-                (ctx.rule_enabled("CA-SEC-004"), lambda: _detect_secrets(ctx, files, timeout)),
                 (
+                    "detect-secrets",
+                    ctx.rule_enabled("CA-SEC-004"),
+                    lambda: _detect_secrets(ctx, files, timeout),
+                ),
+                (
+                    "pylint",
                     _any_enabled(ctx, set(PYLINT_RULES.values())),
                     lambda: _pylint(ctx.root, files, config_dir, timeout),
                 ),
                 (
+                    "mypy",
                     ctx.rule_enabled("CA-BUG-005"),
                     lambda: _mypy(ctx.root, files, config_dir, timeout),
                 ),
             ]
-            for enabled, tool in tools:
+            for name, enabled, tool in tools:
                 if not enabled or not files:
                     continue
                 timeout()  # fails before starting a tool once the scan is out of time
-                for item in tool():
+                for item in _read_output(name, tool):
                     add(*item)
                 timeout()
 
@@ -206,6 +213,17 @@ def _time_limit(ctx: AnalysisContext) -> Callable[[], int]:
         return min(TOOL_TIMEOUT_SECONDS, left)
 
     return remaining
+
+
+def _read_output(name: str, tool: Callable) -> list[tuple]:
+    """Every result of one tool, or ToolError if its output is not what CodeAudit expects
+    (not JSON, or a result without a field it needs). The error names only the tool and the
+    kind of problem, never the output, which can quote analysed source code. STATIC then
+    fails as a whole, as for any other tool failure, so no partial result is used."""
+    try:
+        return list(tool())
+    except (json.JSONDecodeError, KeyError, TypeError, AttributeError) as exc:
+        raise ToolError(f"{name} returned output CodeAudit could not read") from exc
 
 
 def _any_enabled(ctx: AnalysisContext, rules: set[str]) -> bool:
