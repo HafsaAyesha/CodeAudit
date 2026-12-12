@@ -33,6 +33,9 @@ FUNC_RE = re.compile(r"^_*[a-z][a-z0-9_]*$")
 NAMING_EXEMPT = re.compile(r"^(visit_|depart_|setUp|tearDown|asyncSetUp|asyncTearDown)")
 MAX_LINE_LENGTH = 99  # PEP 8 allows teams to agree on up to 99 characters
 STYLE_LINES_KEPT = 20
+# pycodestyle codes owned by another module's rule. E722 (bare except) is CA-REL-001 in
+# Module 8; reporting it here too would give two findings for one defect.
+STYLE_CODES_OWNED_ELSEWHERE = {"E722"}
 VULTURE_TYPES = {
     "function": "CA-SE-008",
     "method": "CA-SE-008",
@@ -209,6 +212,8 @@ class SEStandardsAnalyser(Analyser):
                 for code, hits in libraries.style_issues(
                     path, ctx.index.sources[path], MAX_LINE_LENGTH
                 ).items():
+                    if code in STYLE_CODES_OWNED_ELSEWHERE:
+                        continue
                     first_line, text = hits[0]
                     more = f" ({len(hits)} places)" if len(hits) > 1 else ""
                     add(

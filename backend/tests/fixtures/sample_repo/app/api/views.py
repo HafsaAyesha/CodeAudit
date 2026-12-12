@@ -51,3 +51,6 @@ def lost():
 
 def BadName():
     pass
+
+
+LIMIT=10

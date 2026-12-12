@@ -217,6 +217,10 @@ def test_se_rules_on_sample(sample):
     assert {"CA-SE-006", "CA-SE-008", "CA-SE-009", "CA-SE-010", "CA-SE-011"} <= rules
     assert ("CA-SE-010", "app/db/models.py", 4) in result
     assert ("CA-SE-009", V, 8) in result
+    # PEP 8 layout (line 56 has E225). The bare except on line 29 is CA-REL-001 in Module 8,
+    # so Module 12 does not report its E722 as well.
+    style = {f.evidence["code"]: line for (r, p, line), f in result.items() if r == "CA-SE-011"}
+    assert style.get("E225") == 56 and "E722" not in style
 
 
 def test_size_nesting_and_complexity_limits(tmp_path):
