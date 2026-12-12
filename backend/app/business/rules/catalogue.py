@@ -91,8 +91,11 @@ RULES: list[Rule] = [
     _r("CA-REL-002", "STATIC", "Reliability", "Swallowed exception",
        "An exception is caught and silently ignored", "MEDIUM"),
     _r("CA-REL-003", "STATIC", "Reliability", "Resource not closed",
-       "A file, socket or database connection is not released by with, try/finally close "
-       "or a hand-over", "MEDIUM"),
+       "A file, socket or database connection assigned to a name is not released by the "
+       "supported patterns: a with or closing() block, a try/finally close() right after it, "
+       "or a hand-over by return, yield or obj.attr = x. Release through an alias, a "
+       "constructor, a container or a None-guarded close is reported, and whether a caller "
+       "closes a returned resource is not checked", "MEDIUM"),
     _r("CA-REL-004", "STATIC", "Reliability", "Mutable default argument",
        "A list, dict or set is used as a default argument value", "MEDIUM"),
     _r("CA-REL-005", "STATIC", "Reliability", "Exception lost in finally",

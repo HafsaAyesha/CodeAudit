@@ -650,8 +650,9 @@ def _released(stmt: ast.stmt, var: str, parents: dict[int, ast.AST]) -> bool:
     * `x = open(p)` inside a try body whose finally calls x.close() unconditionally;
     * `x = open(p)` directly followed by such a try, by `with x:` or `with closing(x):`;
     * `x = open(p)` directly followed by `return x`, `yield x` or `obj.attr = x`.
-    A close() elsewhere (after other statements, in a branch, in a nested function or
-    without finally) does not count.
+    The resource calls are open, io.open, socket.socket and sqlite3.connect, also through
+    import aliases. A close() elsewhere (after other statements, in a branch, in a nested
+    function or without finally) does not count.
     """
     parent, block, i = _position(stmt, parents)
     if i < 0:
@@ -683,9 +684,9 @@ def _released(stmt: ast.stmt, var: str, parents: dict[int, ast.AST]) -> bool:
     if isinstance(nxt, ast.Expr) and isinstance(nxt.value, ast.Yield):
         return _is_var(nxt.value.value, var)
     if isinstance(nxt, ast.Assign):
-        return _is_var(nxt.value, var) and all(
-            isinstance(t, (ast.Attribute, ast.Subscript)) for t in nxt.targets
-        )
+        # obj.attr = x hands it to an owning object. obj[k] = x stores it in a container,
+        # which is not an approved hand-over: the container may never close it.
+        return _is_var(nxt.value, var) and all(isinstance(t, ast.Attribute) for t in nxt.targets)
     return False
 
 
