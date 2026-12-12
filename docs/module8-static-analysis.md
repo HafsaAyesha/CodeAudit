@@ -120,7 +120,7 @@ All three techniques are intra-procedural (LI-2). Nothing in the repository is i
   - The answer is "may": a sink is unsafe if any reaching value is unsafe, and constant only if every reaching value is proven constant.
   - **CA-SEC-002.** The finding is on the execute line. `evidence.flow` holds `name`, `line` (the first line that formats non-constant text into the SQL) and `lines` (every such line). `q += " LIMIT 1"` adds only constant text, so it is not such a line, and constant SQL built with `+=` is not reported.
   - **Bandit B608.** Bandit's result on a line in `evidence.flow.lines` joins that execute-line finding, and its result on the execute line itself joins the same finding. A B608 result anywhere else, such as SQL-like text in a log call, is dropped and never merged into an unrelated finding.
-  - **Limits.** A second variable is not followed (`a = f"..."; b = a; execute(b)` is not reported), nor a value built in another function (`execute(build(x))`). `q = q + x` is a plain assignment, not followed through `q`'s earlier value. `del` is ignored.
+  - **Limits.** A name used in the first iterable of a comprehension whose own `for` binds the same name (`[x for c in g(c)]`) is treated as unknown, although Python evaluates that iterable in the enclosing scope. This is conservative: it can add a report, never suppress one. A second variable is not followed (`a = f"..."; b = a; execute(b)` is not reported), nor a value built in another function (`execute(build(x))`). `q = q + x` is a plain assignment, not followed through `q`'s earlier value. `del` is ignored.
   - `tests/unit/test_static_flow.py` covers each of these.
 - **Resource release (CA-REL-003).** The resource calls are `open`, `io.open`, `socket.socket` and `sqlite3.connect`, also through import aliases (`from sqlite3 import connect`). Only a result assigned to a plain name (`x = ...` or `x: T = ...`) is checked. It is not reported only when one of these approved patterns holds:
   - it is inside a `try` body whose `finally` calls `x.close()` unconditionally;
@@ -299,6 +299,13 @@ What changed between the two held-out runs, so the second is not a blind result:
 These figures meet BO-3 overall. They are not a final benchmark: before submission, add more varied cases per rule (especially for CA-SEC-007, CA-SEC-004 and the Pylint-based rules), and write a fresh held-out split that nobody looks at until the final run.
 
 **Recall investigation (11 December 2026).** CA-BUG-004 (held-out 2/3) and CA-BUG-008 (held-out 2/4, development 2/3) stay below acceptance; the threshold is not lowered. All four misses are outside the documented scope: keywords of a built-in function (`sorted(xs, reversed=True)`, which mypy reports as CA-BUG-005), a name assigned only in a `while` body, a name assigned in `try` and read in `finally`, and a name assigned in `try` and read after a handler that does not exit. Pylint does not model these paths. Possible fixes, not applied: map mypy's "Unexpected keyword argument" errors to CA-BUG-004; an AST check on `_flow.py` reaching values for CA-BUG-008. Either must be judged on a fresh held-out split, because these examples have now been inspected. Owner decision (11 December 2026): both rules stay unchanged and their documented limits are accepted. This is a scope and risk decision, not a claim that the missed cases are unimportant. BO-3 reports for these rules give both overall and in-scope recall and name every out-of-scope miss.
+
+**Revalidation required after Phase 7 (12 December 2026).** Phase 7 (PR #34, implementation commit `8b22edc`) changed CA-SEC-002:
+- constant SQL extended with `+=` is no longer reported;
+- `evidence.flow.lines` now names the lines that format non-constant text into the SQL;
+- comprehension variables are unknown in reaching values, which affects CA-SEC-001 and CA-SEC-003.
+
+The figures above were measured on 9 December, before this change, so they do not validate it. The held-out split has since been inspected, so it cannot serve as the fresh held-out evaluation. CA-SEC-002, and with it the CA-SEC-001 and CA-SEC-003 constant handling, needs a fresh BO-3 run on a new, unseen held-out split. That run belongs to the planned evaluation phase and must evaluate commit `8b22edc` or a later commit that contains it. The acceptance thresholds are unchanged, and no new result is claimed here.
 
 ## 7. PER-5 performance (measured 9 December 2026)
 
