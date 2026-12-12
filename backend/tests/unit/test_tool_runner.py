@@ -17,7 +17,7 @@ from app.persistence.static_tools.runner import (
     run_module,
     tool_versions,
 )
-from tests.unit.test_analysers import context, found, write
+from tests.unit.test_analysers import CLEAN_TOOL_OUTPUT, context, found, write
 
 
 def _file(tmp_path, name: str, text: str) -> str:
@@ -196,7 +196,7 @@ def test_a_tool_is_skipped_when_all_its_rules_are_disabled(
 
     def fake(module, args, cwd, ok_codes=(0, 1), timeout=runner.TOOL_TIMEOUT_SECONDS):
         started.append(module)
-        return "[]" if module == "pylint" else "{}"
+        return CLEAN_TOOL_OUTPUT[module]
 
     monkeypatch.setattr(static, "run_module", fake)
     write(tmp_path, {"app.py": "x = 1\n"})

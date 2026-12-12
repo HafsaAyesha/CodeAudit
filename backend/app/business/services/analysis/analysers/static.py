@@ -225,6 +225,20 @@ def _time_limit(ctx: AnalysisContext) -> Callable[[], int]:
     return remaining
 
 
+def _json_report(out: str, name: str, kind: type, key: str | None = None, value=None):
+    """The JSON document a tool printed. Bandit, detect-secrets and Pylint always print one,
+    even when they find nothing, so empty output or a document of another shape means the
+    tool did not run properly (for example, it crashed with an exit code that is otherwise
+    accepted). Treating that as "nothing found" would mark findings Fixed, so it is a
+    ToolError, which names only the tool."""
+    if not out.strip():
+        raise ToolError(f"{name} returned no output")
+    data = json.loads(out)
+    if not isinstance(data, kind) or (key is not None and not isinstance(data.get(key), value)):
+        raise ToolError(f"{name} returned output CodeAudit could not read")
+    return data
+
+
 def _read_output(name: str, tool: Callable) -> list[tuple]:
     """Every result of one tool, or ToolError if its output is not what CodeAudit expects
     (not JSON, or a result without a field it needs). The error names only the tool and the
@@ -336,8 +350,8 @@ def _top_level_names(tree: ast.Module | None) -> set[str] | None:
 def _bandit(root: Path, files: list[str], timeout: Callable[[], int]):
     for batch in chunks(files):
         out = run_module("bandit", ["-f", "json", "-q", *batch], root, timeout=timeout())
-        data = json.loads(out or "{}")
-        for r in data.get("results", []):
+        data = _json_report(out, "bandit", dict, "results", list)
+        for r in data["results"]:
             rule = BANDIT_RULES.get(r.get("test_id", ""))
             if not rule:
                 continue
@@ -363,8 +377,8 @@ def _detect_secrets(ctx: AnalysisContext, files: list[str], timeout: Callable[[]
             ok_codes=(0,),
             timeout=timeout(),
         )
-        data = json.loads(out or "{}")
-        for path, secrets in data.get("results", {}).items():
+        data = _json_report(out, "detect-secrets", dict, "results", dict)
+        for path, secrets in data["results"].items():
             for s in secrets:
                 line = s["line_number"]
                 if s["type"] in ENTROPY_TYPES:
@@ -400,7 +414,7 @@ def _pylint(root: Path, files: list[str], config_dir: Path, timeout: Callable[[]
             ok_codes=tuple(c for c in range(64) if not c & 32),
             timeout=timeout(),
         )
-        for m in json.loads(out or "[]"):
+        for m in _json_report(out, "pylint", list):
             rule = PYLINT_RULES.get(m.get("message-id", ""))
             if rule:
                 yield (

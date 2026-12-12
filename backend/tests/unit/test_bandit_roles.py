@@ -17,7 +17,7 @@ from app.business.rules.catalogue import RULES_BY_ID
 from app.business.services.analysis import aggregator
 from app.business.services.analysis.analysers import static
 from app.persistence.static_tools.runner import tool_versions
-from tests.unit.test_analysers import context, found, write
+from tests.unit.test_analysers import CLEAN_TOOL_OUTPUT, context, found, write
 
 BACKEND = Path(__file__).resolve().parents[2]
 
@@ -182,7 +182,7 @@ def test_confirm_only_code_never_creates_a_finding_alone(tmp_path, monkeypatch):
     def fake(module, args, cwd, ok_codes=(0, 1), timeout=None):
         if module == "bandit":
             return json.dumps({"results": results})
-        return "[]" if module == "pylint" else "{}"
+        return CLEAN_TOOL_OUTPUT[module]
 
     monkeypatch.setattr(static, "run_module", fake)
     assert static.StaticAnalyser().run(context(tmp_path, architecture={})).findings == []
@@ -201,7 +201,7 @@ def test_independent_code_creates_a_finding_alone(tmp_path, monkeypatch):
                 "issue_text": "Pickle can be unsafe.",
             }
             return json.dumps({"results": [result]})
-        return "[]" if module == "pylint" else "{}"
+        return CLEAN_TOOL_OUTPUT[module]
 
     monkeypatch.setattr(static, "run_module", fake)
     (finding,) = static.StaticAnalyser().run(context(tmp_path, architecture={})).findings

@@ -1,0 +1,153 @@
+"""How STATIC treats each tool's output (Phase 10 review): valid, malformed, empty and a
+non-zero exit, tested separately for every tool.
+
+Bandit, detect-secrets and Pylint always print a JSON document, even when they find nothing
+(`{"results": []...}`, `{"results": {}...}` and `[]`). Empty output, or a document without
+the expected shape, means the tool did not run properly: STATIC fails with a ToolError that
+quotes nothing, so its files are not covered and no old finding can be marked Fixed. mypy
+prints nothing when it finds nothing, so its empty output is a clean result.
+"""
+
+import subprocess
+
+import pytest
+
+from app.business.services.analysis.analysers import static
+from app.persistence.static_tools import runner
+from app.persistence.static_tools.runner import ToolError
+from tests.integration.test_scans import findings, inline_real, scan, upload_project
+from tests.integration.test_static_pipeline import coverage
+from tests.unit.test_analysers import context, write
+
+assert inline_real  # fixture used by name
+
+SECRET = "S3cretPass99"
+CODE = f'DB_PASSWORD = "{SECRET}"\n\n\ndef run(x):\n    return eval(x)\n'
+TOOLS = ("bandit", "detect_secrets", "pylint", "mypy")
+
+
+def with_output(mp, tool: str, output: str) -> None:
+    real = static.run_module
+
+    def fake(module, *args, **kwargs):
+        return output if module == tool else real(module, *args, **kwargs)
+
+    mp.setattr(static, "run_module", fake)
+
+
+def analyse(root):
+    return static.StaticAnalyser().run(context(root, architecture={}))
+
+
+@pytest.fixture
+def repo(tmp_path):
+    return write(tmp_path, {"m.py": CODE})
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_valid_output_gives_findings_and_coverage(repo, tool):
+    # The real tools, unchanged: the baseline the other cases are compared against.
+    result = analyse(repo)
+    assert result.covered_files == ["m.py"]
+    assert {f.rule_id for f in result.findings} == {"CA-SEC-001", "CA-SEC-004"}
+
+
+@pytest.mark.parametrize(
+    "output",
+    ["{not json", "[1, 2", "null", '"text"', f"Traceback: {SECRET}"],
+)
+@pytest.mark.parametrize("tool", ["bandit", "detect_secrets", "pylint"])
+def test_malformed_output_raises_a_tool_error_that_quotes_nothing(repo, tool, output):
+    with pytest.MonkeyPatch.context() as mp:
+        with_output(mp, tool, output)
+        with pytest.raises(ToolError) as raised:
+            analyse(repo)
+    assert str(raised.value).endswith("returned output CodeAudit could not read")
+    assert SECRET not in str(raised.value) and output not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("tool", "output"),
+    [
+        ("bandit", "[]"),  # not a report
+        ("bandit", '{"errors": []}'),  # a report without results
+        ("bandit", '{"results": [{"test_id": "B307"}]}'),  # a result without its fields
+        ("detect_secrets", '{"version": "1.5.0"}'),
+        ("detect_secrets", '{"results": []}'),
+        ("pylint", "{}"),
+        ("pylint", '[{"message-id": "E0602"}]'),
+        ("mypy", '{"severity": "error", "code": "arg-type"}'),
+    ],
+)
+def test_output_without_the_expected_shape_raises_a_tool_error(repo, tool, output):
+    with pytest.MonkeyPatch.context() as mp:
+        with_output(mp, tool, output)
+        with pytest.raises(ToolError, match="returned output CodeAudit could not read"):
+            analyse(repo)
+
+
+@pytest.mark.parametrize("output", ["", "\n", "   "])
+@pytest.mark.parametrize("tool", ["bandit", "detect_secrets", "pylint"])
+def test_empty_output_raises_a_tool_error(repo, tool, output):
+    with pytest.MonkeyPatch.context() as mp:
+        with_output(mp, tool, output)
+        with pytest.raises(ToolError, match="returned no output"):
+            analyse(repo)
+
+
+@pytest.mark.parametrize("output", ["", "\n"])
+def test_empty_mypy_output_is_a_clean_result(repo, output):
+    with pytest.MonkeyPatch.context() as mp:
+        with_output(mp, "mypy", output)
+        result = analyse(repo)
+    assert result.covered_files == ["m.py"]
+    assert {f.rule_id for f in result.findings} == {"CA-SEC-001", "CA-SEC-004"}
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_a_non_zero_exit_raises_a_tool_error_that_quotes_nothing(repo, tool):
+    real = subprocess.run
+
+    def exits_badly(cmd, *args, **kwargs):
+        if cmd[3] != tool:
+            return real(cmd, *args, **kwargs)
+        return subprocess.CompletedProcess(
+            cmd, 99, stdout=f"line 1: {SECRET}", stderr=f"ValueError: {SECRET}"
+        )
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(runner.subprocess, "run", exits_badly)
+        with pytest.raises(ToolError) as raised:
+            analyse(repo)
+    assert str(raised.value) == f"{tool} exited with code 99 (ValueError)"
+
+
+# Code whose only finding comes from one tool, so that tool printing nothing would otherwise
+# look like the defect had been removed.
+ONLY_FROM = {
+    "bandit": (b"import shelve\n\n\ndef load(p):\n    return shelve.open(p)\n", "CA-SEC-005"),
+    "detect_secrets": (b"# AKIA" + b"IOSFODNN7EXAMPLE\nVALUE = 1\n", "CA-SEC-004"),
+    "pylint": (b"def total(items):\n    return sum(items) + missing_offset\n", "CA-BUG-001"),
+}
+
+
+@pytest.mark.parametrize("tool", sorted(ONLY_FROM))
+def test_empty_output_never_marks_old_findings_fixed(user_client, inline_real, db, tool):
+    """A tool that printed nothing (for example, one that crashed with an accepted exit
+    code) must not count as a clean run: the unchanged defect it alone reports stays Open."""
+    code, rule = ONLY_FROM[tool]
+    project_id, _ = upload_project(user_client, {"app/a.py": code})
+    scan(user_client, project_id, ["STATIC", "SE_STANDARDS"])
+    before = [(f.rule_id, f.status) for f in findings(db) if "STATIC" in f.analysers]
+    assert before == [(rule, "OPEN")]
+
+    with pytest.MonkeyPatch.context() as mp:
+        with_output(mp, tool, "")
+        result = scan(user_client, project_id, ["STATIC", "SE_STANDARDS"])
+    runs = {r["analyser"]: r for r in result["analyser_runs"]}
+    assert runs["STATIC"]["status"] == "FAILED"
+    assert runs["STATIC"]["error_message"] == f"{tool.replace('_', '-')} returned no output"
+    assert runs["SE_STANDARDS"]["status"] == "DONE"
+    assert result["status"] == "COMPLETED_WITH_WARNINGS"
+    assert coverage(db, "SE_STANDARDS") == {"app/a.py": "ANALYSED"}
+    assert [(f.rule_id, f.status) for f in findings(db) if "STATIC" in f.analysers] == before

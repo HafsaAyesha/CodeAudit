@@ -203,6 +203,7 @@ The SDS defines `findings.evidence` as JSONB without fixing its keys, so `flow` 
 **Tool failure.**
 
 - A tool that exits with an unexpected code, prints invalid JSON or times out raises out of `run()`. STATIC is then recorded as Failed with the message, other analysers continue, and the scan ends Completed with Warnings.
+- Output is checked before it is used. Bandit, detect-secrets and Pylint always print a JSON document, even when they find nothing, so empty output (`<tool> returned no output`) or a document without the expected shape (`<tool> returned output CodeAudit could not read`) is a `ToolError`, never "nothing found". mypy prints nothing when it finds nothing, so its empty output is a clean result. The messages name only the tool, never its output (`tests/integration/test_static_tool_output.py`).
 - Partial STATIC results are never returned as a success.
 - STATIC records no coverage in that scan, so its earlier findings stay Open and are not marked Fixed.
 

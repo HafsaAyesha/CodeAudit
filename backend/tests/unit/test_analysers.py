@@ -48,6 +48,16 @@ def static(sample):
     return found("STATIC", context(sample))
 
 
+# What each tool prints when it finds nothing, for tests that replace the tools. Bandit,
+# detect-secrets and Pylint always print a JSON document; mypy prints nothing.
+CLEAN_TOOL_OUTPUT = {
+    "bandit": '{"results": []}',
+    "detect_secrets": '{"results": {}}',
+    "pylint": "[]",
+    "mypy": "",
+}
+
+
 def write(root: Path, files: dict[str, str]) -> Path:
     for rel, text in files.items():
         path = root / rel
