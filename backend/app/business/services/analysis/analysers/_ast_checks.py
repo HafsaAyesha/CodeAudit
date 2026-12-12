@@ -131,16 +131,18 @@ def _is_false(node: ast.AST | None) -> bool:
 
 
 def _own_breaks(loop: ast.For | ast.AsyncFor | ast.While) -> bool:
-    """A break that leaves this loop (not one of an inner loop or nested function)."""
+    """A break that leaves this loop: not one in an inner loop's body or in a nested function
+    or class. A break in an inner loop's `else` block leaves this loop, because that block
+    runs after the inner loop has finished."""
     stack: list[ast.AST] = list(loop.body)
     while stack:
         node = stack.pop()
         if isinstance(node, ast.Break):
             return True
-        if isinstance(
-            node,
-            (ast.For, ast.AsyncFor, ast.While, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef),
-        ):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            continue
+        if isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+            stack.extend(node.orelse)
             continue
         stack.extend(ast.iter_child_nodes(node))
     return False
@@ -213,6 +215,24 @@ def _always_returns(body: list[ast.stmt]) -> bool:
     if isinstance(last, ast.Match):
         return _has_default(last) and all(_always_returns(c.body) for c in last.cases)
     return False
+
+
+def _live_statements(body: list[ast.stmt]) -> Iterator[ast.stmt]:
+    """Statements of body that are not after a terminal statement in their own block, and
+    the live statements of every block nested in them. Nested functions and classes are not
+    entered."""
+    for stmt in _live_prefix(body):
+        yield stmt
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        for name in ("body", "orelse", "finalbody"):
+            block = getattr(stmt, name, None)
+            if isinstance(block, list) and block and isinstance(block[0], ast.stmt):
+                yield from _live_statements(block)
+        for handler in getattr(stmt, "handlers", []):
+            yield from _live_statements(handler.body)
+        for case in getattr(stmt, "cases", []):
+            yield from _live_statements(case.body)
 
 
 def own_nodes(func: ast.AST) -> Iterator[ast.AST]:
@@ -376,7 +396,9 @@ def _check_function(func: ast.FunctionDef | ast.AsyncFunctionDef) -> list[Hit]:
                 )
             )
     nodes = list(own_nodes(func))
-    returns = [n for n in nodes if isinstance(n, ast.Return)]
+    # Only returns that can run count: a return after a terminal statement is dead code.
+    # A yield anywhere, even in dead code, still makes the function a generator.
+    returns = [n for n in _live_statements(func.body) if isinstance(n, ast.Return)]
     is_generator = any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in nodes)
     if any(r.value is not None for r in returns) and not is_generator:
         bare = any(r.value is None for r in returns)

@@ -49,12 +49,21 @@ and no claim is made that they are found:
   - The AST check covers `random.random`, `randint`, `choice`, `choices`, `randrange`, `getrandbits`, `sample`, `uniform`, `triangular`, `randbytes` and `Random`, but only when the value flows (within 4 parent nodes) into a name containing token, password, secret, key, nonce, salt, otp or session.
   - Bandit B311 only confirms.
   - A name such as `sort_key` is a known false positive (see section 6).
-- **CA-BUG-006.** It is a warning heuristic, not proof of a defect. A function that returns a value on some paths and falls off the end on others is often a bug, but sometimes it is intended.
 - **CA-BUG-007.**
-  - It reports the first statement after `return`, `raise`, `break` or `continue`.
-  - It also reports the first statement after an `if`/`else`, `try`, `with`, `match` (with an unguarded `case _`) or `while True` (with no `break` of its own) when every path through that statement leaves the block.
-  - Tests cover `try`/`finally`, `try`/`except` re-raise, nested loops, `match`, and `break`/`continue`.
-  - It is not a full control-flow graph: loops other than `while True` are assumed to finish.
+  - It reports the first statement after `return`, `raise`, `break` or `continue`, and only the first one in that block.
+  - It also reports the first statement after a compound statement that cannot complete normally, and the message names the construct and its line:
+    - `if`/`else` when both branches end;
+    - `with` when its body ends;
+    - `try` when its `finally` ends, or when the body (or its `else`) and every handler end;
+    - `match` with an unguarded `case _` (or capture pattern) when every case ends;
+    - `while True`, or another truthy constant, with no `break` of its own.
+  - A `break` belongs to the innermost loop around it. A `break` in an inner loop's body, or in a nested function or class, does not leave the outer loop. A `break` in an inner loop's `else` block does leave it, because that block runs after the inner loop has finished.
+  - It is not a general control-flow proof. `for` loops and ordinary `while` loops are assumed to complete. A `with` whose context manager suppresses exceptions (such as `contextlib.suppress`) is still treated as ending when its body ends.
+  - Helpers: `_ends(stmt)`, `_ends_block(body)`, `_live_prefix(body)` and `_own_breaks(loop)`. They are tested in `tests/unit/test_static_controlflow.py`.
+- **CA-BUG-006.**
+  - Only live code counts. A `return` after a terminal statement in its own block (for example, a bare `return` after `return 1`, after an `if`/`else` that returns or raises, or after `while True`) is dead and is not a return path.
+  - A `yield` anywhere, even in dead code, still makes the function a generator, as it does in Python, so the function is not checked.
+  - It remains a warning heuristic, not proof of a defect: a function that returns a value on some paths and falls off the end on others is often a bug, but sometimes intended.
 - **CA-BUG-009.**
   - It reports imports of modules inside the repository's own packages that do not exist.
   - It also reports `from pkg.mod import name` when `pkg.mod` exists but binds no such name at top level. A module with `import *` or a module-level `__getattr__` is skipped.
