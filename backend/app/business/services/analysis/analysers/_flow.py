@@ -12,7 +12,8 @@ The walk follows the structure of the code instead of the line numbers:
   branch that always returns or raises contributes nothing after it;
 * loop bodies are iterated to a fixed point, so a value assigned late in a loop reaches a use
   earlier in the loop;
-* nested function and class bodies are never entered: their assignments bind other scopes.
+* nested function and class bodies are never entered: their assignments bind other scopes;
+* a name bound by a comprehension's own `for` is that comprehension's variable: unknown.
 
 The result is a "may" answer: every assignment that can reach the use on some path. A
 definition whose value is unknown (a parameter, a global, a loop variable, an import, an
@@ -64,10 +65,31 @@ def enclosing_scope(node: ast.AST, parents: dict[int, ast.AST]) -> tuple[ast.AST
     return current, path
 
 
+COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+
+
+def _comprehension_binds(use: ast.Name, parents: dict[int, ast.AST]) -> bool:
+    """use is inside a comprehension whose own `for` binds its name. A comprehension is a
+    scope of its own, so the name is then the loop variable, never the enclosing one. Only
+    the first generator's iterable is evaluated outside it."""
+    below: list[ast.AST] = [use]  # the path from use up to node
+    node = parents.get(id(use))
+    while node is not None and not isinstance(node, SCOPES):
+        if isinstance(node, COMPREHENSIONS):
+            first = node.generators[0]
+            # The walk passes the `comprehension` node before reaching its iterable.
+            outside = len(below) >= 2 and below[-1] is first and below[-2] is first.iter
+            if not outside and any(_unpacks(g.target, use.id) for g in node.generators):
+                return True
+        below.append(node)
+        node = parents.get(id(node))
+    return False
+
+
 def reaching_values(use: ast.Name, parents: dict[int, ast.AST]) -> State:
     """Every definition of use.id that can reach use, within its own scope."""
     scope, path = enclosing_scope(use, parents)
-    if scope is None or isinstance(scope, ast.Lambda):
+    if scope is None or isinstance(scope, ast.Lambda) or _comprehension_binds(use, parents):
         return frozenset({OUTSIDE})
     walker = _Reach(use.id, path)
     try:
