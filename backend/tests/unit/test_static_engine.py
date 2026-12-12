@@ -454,7 +454,7 @@ def test_tool_timeouts_are_bounded_by_the_deadline(tmp_path, monkeypatch):
     write(tmp_path, {"m.py": "x = 1\n"})
     seen: list[int] = []
 
-    def fake(module, args, cwd, ok_codes=(0, 1), timeout=TOOL_TIMEOUT_SECONDS):
+    def fake(module, args, cwd, ok_codes=(0, 1), timeout=TOOL_TIMEOUT_SECONDS, **_):
         seen.append(timeout)
         return CLEAN_TOOL_OUTPUT[module]
 
@@ -964,7 +964,7 @@ def test_each_detect_secrets_family_is_found_and_masked(plugin_scan, plugin):
 def test_detect_secrets_never_verifies_over_the_network(tmp_path, monkeypatch):
     seen: list[list[str]] = []
 
-    def fake(module, args, cwd, ok_codes=(0, 1), timeout=TOOL_TIMEOUT_SECONDS):
+    def fake(module, args, cwd, ok_codes=(0, 1), timeout=TOOL_TIMEOUT_SECONDS, **_):
         seen.append([module, *args])
         return CLEAN_TOOL_OUTPUT[module]
 

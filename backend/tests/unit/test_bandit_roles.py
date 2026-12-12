@@ -179,7 +179,7 @@ def test_confirm_only_code_never_creates_a_finding_alone(tmp_path, monkeypatch):
         for code in sorted(CONFIRM_ONLY)
     ]
 
-    def fake(module, args, cwd, ok_codes=(0, 1), timeout=None):
+    def fake(module, args, cwd, ok_codes=(0, 1), timeout=None, **_):
         if module == "bandit":
             return json.dumps({"errors": [], "results": results})
         return CLEAN_TOOL_OUTPUT[module]
@@ -191,7 +191,7 @@ def test_confirm_only_code_never_creates_a_finding_alone(tmp_path, monkeypatch):
 def test_independent_code_creates_a_finding_alone(tmp_path, monkeypatch):
     write(tmp_path, {"m.py": "x = 1\n"})
 
-    def fake(module, args, cwd, ok_codes=(0, 1), timeout=None):
+    def fake(module, args, cwd, ok_codes=(0, 1), timeout=None, **_):
         if module == "bandit":
             result = {
                 "test_id": "B301",

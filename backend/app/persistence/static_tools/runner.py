@@ -48,13 +48,18 @@ def run_module(
     cwd: Path,
     ok_codes: tuple[int, ...] = (0, 1),
     timeout: int = TOOL_TIMEOUT_SECONDS,
+    output_required_on: tuple[int, ...] = (),
 ) -> str:
     """Run `python -I -m module args` in cwd and return stdout.
 
     Raises ToolError if the tool is not installed, times out or exits with a code outside
-    ok_codes. The error never quotes the tool's output, which can contain analysed source
-    code or secrets; it names only the tool, the exit code and, if the tool crashed, the
-    exception type."""
+    ok_codes, or exits with a code in output_required_on but prints nothing on stdout (a
+    Python crash also exits 1, so for a tool whose exit code 1 means "issues printed",
+    empty output with that code is a crash, not a clean result).
+
+    The error never quotes the tool's output, which can contain analysed source code or
+    secrets; it names only the tool, the exit code and, if the tool crashed, the exception
+    type."""
     if not installed(module):
         raise ToolError(f"{module} is not installed on this server")
     with tempfile.TemporaryDirectory(prefix="codeaudit-tool-") as home:
@@ -74,6 +79,10 @@ def run_module(
         crashes = _ERROR_TYPE.findall(proc.stderr or "")
         kind = f" ({crashes[-1]})" if crashes else ""
         raise ToolError(f"{module} exited with code {proc.returncode}{kind}")
+    if proc.returncode in output_required_on and not proc.stdout.strip():
+        crashes = _ERROR_TYPE.findall(proc.stderr or "")
+        kind = f" ({crashes[-1]})" if crashes else ""
+        raise ToolError(f"{module} exited with code {proc.returncode}{kind} and printed nothing")
     return proc.stdout
 
 

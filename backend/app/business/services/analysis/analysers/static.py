@@ -509,6 +509,8 @@ def _mypy(root: Path, files: list[str], config_dir: Path, timeout: Callable[[], 
             ],
             root,
             timeout=timeout(),
+            # mypy exits 1 only after printing its errors; 1 with no output is a crash.
+            output_required_on=(1,),
         )
         for line in out.splitlines():
             if not line.startswith("{"):

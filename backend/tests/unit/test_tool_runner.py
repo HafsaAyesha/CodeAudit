@@ -194,7 +194,7 @@ def test_a_tool_is_skipped_when_all_its_rules_are_disabled(
 ):
     started: list[str] = []
 
-    def fake(module, args, cwd, ok_codes=(0, 1), timeout=runner.TOOL_TIMEOUT_SECONDS):
+    def fake(module, args, cwd, ok_codes=(0, 1), timeout=runner.TOOL_TIMEOUT_SECONDS, **_):
         started.append(module)
         return CLEAN_TOOL_OUTPUT[module]
 

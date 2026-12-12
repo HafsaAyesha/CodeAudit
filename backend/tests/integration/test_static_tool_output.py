@@ -154,3 +154,50 @@ def test_empty_output_never_marks_old_findings_fixed(user_client, inline_real, d
     assert result["status"] == "COMPLETED_WITH_WARNINGS"
     assert coverage(db, "SE_STANDARDS") == {"app/a.py": "ANALYSED"}
     assert [(f.rule_id, f.status) for f in findings(db) if "STATIC" in f.analysers] == before
+
+
+def test_a_mypy_crash_with_exit_1_and_no_output_fails_the_run(repo):
+    """mypy exits 1 only when it prints errors, but any Python crash also exits 1 with
+    nothing on stdout. That must not count as a clean result."""
+    real = subprocess.run
+
+    def crashes(cmd, *args, **kwargs):
+        if cmd[3] != "mypy":
+            return real(cmd, *args, **kwargs)
+        stderr = f"Traceback (most recent call last):\nImportError: near {SECRET}\n"
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr=stderr)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(runner.subprocess, "run", crashes)
+        with pytest.raises(ToolError) as raised:
+            analyse(repo)
+    assert str(raised.value) == "mypy exited with code 1 (ImportError) and printed nothing"
+
+
+def test_mypy_exit_1_with_its_errors_is_a_valid_result(tmp_path):
+    write(tmp_path, {"m.py": 'def f(x: int) -> int:\n    return x\n\n\nY = f("a")\n'})
+    result = analyse(tmp_path)
+    assert result.covered_files == ["m.py"]
+    assert [f.rule_id for f in result.findings] == ["CA-BUG-005"]
+
+
+def test_a_mypy_crash_never_marks_its_findings_fixed(user_client, inline_real, db):
+    code = b'def f(x: int) -> int:\n    return x\n\n\nY = f("a")\n'
+    project_id, _ = upload_project(user_client, {"app/a.py": code})
+    scan(user_client, project_id, ["STATIC"])
+    assert [(f.rule_id, f.status) for f in findings(db)] == [("CA-BUG-005", "OPEN")]
+    real = subprocess.run
+
+    def crashes(cmd, *args, **kwargs):
+        if cmd[3] != "mypy":
+            return real(cmd, *args, **kwargs)
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="ImportError: x\n")
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(runner.subprocess, "run", crashes)
+        result = scan(user_client, project_id, ["STATIC"])
+    assert result["status"] == "FAILED"
+    assert result["analyser_runs"][0]["error_message"] == (
+        "mypy exited with code 1 (ImportError) and printed nothing"
+    )
+    assert [(f.rule_id, f.status) for f in findings(db)] == [("CA-BUG-005", "OPEN")]
