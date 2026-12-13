@@ -92,10 +92,15 @@ def test_static_reads_trees_modules_imports_symbols_and_paths_from_the_index(tmp
     ctx = context(tmp_path, architecture={}, targets=["pkg/use.py"])
     for path in tmp_path.rglob("*.py"):
         path.unlink()
-    # The tools read files, so they are given empty output here: everything found below
-    # comes from the index alone.
+    # The tools read files, so each is given its valid "nothing found" output here:
+    # everything found below comes from the index alone.
+    clean = {
+        "bandit": '{"errors": [], "results": []}',
+        "detect_secrets": '{"results": {}}',
+        "pylint": "[]",
+    }
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(static, "run_module", lambda *a, **k: "")
+        mp.setattr(static, "run_module", lambda module, *a, **k: clean.get(module, ""))
         result = static.StaticAnalyser().run(ctx)
     got = {(f.rule_id, f.line_start, f.evidence["sources"][0]) for f in result.findings}
     assert got == {("CA-SEC-001", 5, "ast"), ("CA-BUG-009", 1, "index")}

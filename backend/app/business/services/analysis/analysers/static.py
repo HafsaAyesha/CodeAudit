@@ -102,7 +102,7 @@ class StaticAnalyser(Analyser):
                 return
             key = (rule_id, path, start)
             if key in found:
-                found[key].evidence.setdefault("sources", []).append(source)
+                _add_source(found[key].evidence, source)
                 return
             if source == "bandit:B608":
                 # Bandit reports SQL where the string is built; CodeAudit reports where it is
@@ -110,7 +110,7 @@ class StaticAnalyser(Analyser):
                 for (rule, other, _), finding in found.items():
                     flow = finding.evidence.get("flow") or {}
                     if rule == "CA-SEC-002" and other == path and start in flow.get("lines", []):
-                        finding.evidence["sources"].append(source)
+                        _add_source(finding.evidence, source)
                         return
             if source.removeprefix("bandit:") in CONFIRM_ONLY_BANDIT:
                 return
@@ -129,6 +129,8 @@ class StaticAnalyser(Analyser):
         # (or is not Python) is never reported as covered.
         covered = [p for p in ctx.target_files if p.endswith(".py") and p in ctx.index.trees]
         targets = set(covered)
+        # Files a tool reported it could not analyse (see _bandit and _pylint).
+        unanalysed: set[str] = set()
         for path in covered:
             tree = ctx.index.trees[path]
             for hit in _ast_checks.check(tree):
@@ -146,7 +148,7 @@ class StaticAnalyser(Analyser):
                 (
                     "bandit",
                     _any_enabled(ctx, set(BANDIT_RULES.values())),
-                    lambda: _bandit(ctx.root, files, timeout),
+                    lambda: _bandit(ctx.root, files, timeout, unanalysed),
                 ),
                 (
                     "detect-secrets",
@@ -156,7 +158,7 @@ class StaticAnalyser(Analyser):
                 (
                     "pylint",
                     _any_enabled(ctx, set(PYLINT_RULES.values())),
-                    lambda: _pylint(ctx.root, files, config_dir, timeout),
+                    lambda: _pylint(ctx.root, files, config_dir, timeout, unanalysed),
                 ),
                 (
                     "mypy",
@@ -174,10 +176,23 @@ class StaticAnalyser(Analyser):
 
         findings = [f for f in found.values() if f.file_path in targets]
         redaction.redact(ctx.index, {self.id: findings})
-        return AnalyserResult(findings, covered)
+        # A file one of the tools could not analyse was not fully analysed. It is left out of
+        # the covered files, so Module 7 records it SKIPPED and Module 13 never marks its
+        # findings Fixed. What was found in it is still reported.
+        return AnalyserResult(findings, [p for p in covered if p not in unanalysed])
 
 
 STATIC_RULES = frozenset(r.id for r in RULES if r.analyser == "STATIC")
+
+
+def _add_source(evidence: dict, source: str) -> None:
+    """Record that one more detector found this finding. evidence["sources"] names detection
+    mechanisms ("ast", "bandit:B307"), not occurrences, so each is listed once, in the order
+    first seen. A second occurrence of the same rule on the same line is already part of the
+    one finding for that line and adds no new source."""
+    sources = evidence.setdefault("sources", [])
+    if source not in sources:
+        sources.append(source)
 
 
 def _validate(rule_id: str, path: str, start: int | None, end: int | None, message: str) -> None:
@@ -213,6 +228,20 @@ def _time_limit(ctx: AnalysisContext) -> Callable[[], int]:
         return min(TOOL_TIMEOUT_SECONDS, left)
 
     return remaining
+
+
+def _json_report(out: str, name: str, kind: type, key: str | None = None, value=None):
+    """The JSON document a tool printed. Bandit, detect-secrets and Pylint always print one,
+    even when they find nothing, so empty output or a document of another shape means the
+    tool did not run properly (for example, it crashed with an exit code that is otherwise
+    accepted). Treating that as "nothing found" would mark findings Fixed, so it is a
+    ToolError, which names only the tool."""
+    if not out.strip():
+        raise ToolError(f"{name} returned no output")
+    data = json.loads(out)
+    if not isinstance(data, kind) or (key is not None and not isinstance(data.get(key), value)):
+        raise ToolError(f"{name} returned output CodeAudit could not read")
+    return data
 
 
 def _read_output(name: str, tool: Callable) -> list[tuple]:
@@ -323,11 +352,24 @@ def _top_level_names(tree: ast.Module | None) -> set[str] | None:
     return names
 
 
-def _bandit(root: Path, files: list[str], timeout: Callable[[], int]):
+def _bandit(root: Path, files: list[str], timeout: Callable[[], int], unanalysed: set[str]):
     for batch in chunks(files):
         out = run_module("bandit", ["-f", "json", "-q", *batch], root, timeout=timeout())
-        data = json.loads(out or "{}")
-        for r in data.get("results", []):
+        data = _json_report(out, "bandit", dict, "results", list)
+        # Bandit 1.9.4 lists every file it skipped under "errors" (its own parser failed, the
+        # file could not be read, or one of its checks raised) and still exits 0, or 1 when
+        # another file had issues. Those files were not analysed by Bandit. The reason is
+        # not kept: it may quote the file.
+        errors = data.get("errors")
+        if not isinstance(errors, list):
+            raise ToolError("bandit returned output CodeAudit could not read")
+        given = set(batch)
+        for error in errors:
+            path = error.get("filename") if isinstance(error, dict) else None
+            if not isinstance(path, str) or path.removeprefix("./") not in given:
+                raise ToolError("bandit returned output CodeAudit could not read")
+            unanalysed.add(path.removeprefix("./"))
+        for r in data["results"]:
             rule = BANDIT_RULES.get(r.get("test_id", ""))
             if not rule:
                 continue
@@ -353,8 +395,8 @@ def _detect_secrets(ctx: AnalysisContext, files: list[str], timeout: Callable[[]
             ok_codes=(0,),
             timeout=timeout(),
         )
-        data = json.loads(out or "{}")
-        for path, secrets in data.get("results", {}).items():
+        data = _json_report(out, "detect-secrets", dict, "results", dict)
+        for path, secrets in data["results"].items():
             for s in secrets:
                 line = s["line_number"]
                 if s["type"] in ENTROPY_TYPES:
@@ -371,7 +413,19 @@ def _detect_secrets(ctx: AnalysisContext, files: list[str], timeout: Callable[[]
                 )
 
 
-def _pylint(root: Path, files: list[str], config_dir: Path, timeout: Callable[[], int]):
+# Pylint messages meaning a file could not be analysed at all: syntax-error (Pylint's own
+# parser failed, for example on a coding cookie it rejects), fatal, astroid-error and
+# parse-error. They are reported with an accepted exit code.
+PYLINT_UNANALYSED = {"E0001", "F0001", "F0002", "F0010"}
+
+
+def _pylint(
+    root: Path,
+    files: list[str],
+    config_dir: Path,
+    timeout: Callable[[], int],
+    unanalysed: set[str],
+):
     rcfile = empty_config(config_dir, "pylintrc")
     for batch in chunks(files):
         out = run_module(
@@ -390,7 +444,13 @@ def _pylint(root: Path, files: list[str], config_dir: Path, timeout: Callable[[]
             ok_codes=tuple(c for c in range(64) if not c & 32),
             timeout=timeout(),
         )
-        for m in json.loads(out or "[]"):
+        given = set(batch)
+        for m in _json_report(out, "pylint", list):
+            if m.get("message-id") in PYLINT_UNANALYSED:
+                if m.get("path") not in given:
+                    raise ToolError("pylint returned output CodeAudit could not read")
+                unanalysed.add(m["path"])
+                continue
             rule = PYLINT_RULES.get(m.get("message-id", ""))
             if rule:
                 yield (
@@ -449,6 +509,8 @@ def _mypy(root: Path, files: list[str], config_dir: Path, timeout: Callable[[], 
             ],
             root,
             timeout=timeout(),
+            # mypy exits 1 only after printing its errors; 1 with no output is a crash.
+            output_required_on=(1,),
         )
         for line in out.splitlines():
             if not line.startswith("{"):

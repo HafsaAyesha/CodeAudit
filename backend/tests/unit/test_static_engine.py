@@ -13,7 +13,7 @@ import pytest
 from app.business.services.analysis.analysers import _ast_checks, static
 from app.business.services.analysis.analysers._flow import reaching_values
 from app.persistence.static_tools.runner import TOOL_TIMEOUT_SECONDS, ToolError
-from tests.unit.test_analysers import context, found, write
+from tests.unit.test_analysers import CLEAN_TOOL_OUTPUT, context, found, write
 
 
 def hits(code: str) -> dict[tuple[str, int], _ast_checks.Hit]:
@@ -454,9 +454,9 @@ def test_tool_timeouts_are_bounded_by_the_deadline(tmp_path, monkeypatch):
     write(tmp_path, {"m.py": "x = 1\n"})
     seen: list[int] = []
 
-    def fake(module, args, cwd, ok_codes=(0, 1), timeout=TOOL_TIMEOUT_SECONDS):
+    def fake(module, args, cwd, ok_codes=(0, 1), timeout=TOOL_TIMEOUT_SECONDS, **_):
         seen.append(timeout)
-        return "[]" if module == "pylint" else "{}"
+        return CLEAN_TOOL_OUTPUT[module]
 
     monkeypatch.setattr(static, "run_module", fake)
     ctx = context(tmp_path, architecture={})
@@ -964,9 +964,9 @@ def test_each_detect_secrets_family_is_found_and_masked(plugin_scan, plugin):
 def test_detect_secrets_never_verifies_over_the_network(tmp_path, monkeypatch):
     seen: list[list[str]] = []
 
-    def fake(module, args, cwd, ok_codes=(0, 1), timeout=TOOL_TIMEOUT_SECONDS):
+    def fake(module, args, cwd, ok_codes=(0, 1), timeout=TOOL_TIMEOUT_SECONDS, **_):
         seen.append([module, *args])
-        return "[]" if module == "pylint" else "{}"
+        return CLEAN_TOOL_OUTPUT[module]
 
     monkeypatch.setattr(static, "run_module", fake)
     static.StaticAnalyser().run(context(write(tmp_path, {"m.py": "x = 1\n"}), architecture={}))

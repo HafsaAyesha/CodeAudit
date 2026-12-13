@@ -159,7 +159,7 @@ All three techniques are intra-procedural (LI-2). Nothing in the repository is i
 |---|---|
 | M8 and M11 | CA-BUG-009 is a correctness check: the imported module or name does not exist. M11 judges dependency directions between modules that exist. A test checks that neither reports the other's case. |
 | M8 and M12 | Mutable default arguments are CA-REL-004 in Module 8 only. Module 12 has no rule for them and must not enable Pylint W0102. Bare `except:` is CA-REL-001 in Module 8 only: Module 12's PEP 8 rule (CA-SE-011) skips pycodestyle E722 (`STYLE_CODES_OWNED_ELSEWHERE`), and `test_m8_and_m12_never_store_two_findings_for_one_defect` checks that one bare except gives one finding. A unit test checks that CA-REL-004 is the only rule that mentions mutable defaults, and an integration scan with STATIC and SE_STANDARDS checks that one mutable default gives exactly one stored finding. |
-| M8 and M13 | Module 8 merges its own sources by (rule, file, line). The aggregator's identity is the fingerprint: rule, file, anchor (enclosing symbol and normalised line) and occurrence. Two analysers' findings merge only when all of these match, so different rules on the same line are never merged. |
+| M8 and M13 | Module 8 merges its own sources by (rule, file, line). `evidence.sources` names each detection mechanism once, in first-seen order: a second occurrence of the rule on that line, or a second report from the same tool, adds nothing (`tests/unit/test_static_sources.py`). The aggregator's identity is the fingerprint: rule, file, anchor (enclosing symbol and normalised line) and occurrence. Two analysers' findings merge only when all of these match, so different rules on the same line are never merged. |
 | M8 and M4 | Fix validation runs the same `StaticAnalyser` on a patched copy. `AnalysisContext` needs no scan or database: `deadline` defaults to None. |
 
 ## 4. Interface and behaviour (SDS 3.4.1 extension notes)
@@ -203,6 +203,7 @@ The SDS defines `findings.evidence` as JSONB without fixing its keys, so `flow` 
 **Tool failure.**
 
 - A tool that exits with an unexpected code, prints invalid JSON or times out raises out of `run()`. STATIC is then recorded as Failed with the message, other analysers continue, and the scan ends Completed with Warnings.
+- Output is checked before it is used. Bandit, detect-secrets and Pylint always print a JSON document, even when they find nothing, so empty output (`<tool> returned no output`) or a document without the expected shape (`<tool> returned output CodeAudit could not read`) is a `ToolError`, never "nothing found". mypy prints nothing when it finds nothing, so its empty output is a clean result. The messages name only the tool, never its output (`tests/integration/test_static_tool_output.py`).
 - Partial STATIC results are never returned as a success.
 - STATIC records no coverage in that scan, so its earlier findings stay Open and are not marked Fixed.
 
@@ -218,6 +219,8 @@ The SDS defines `findings.evidence` as JSONB without fixing its keys, so `flow` 
 - Every target file is recorded as ANALYSED, or as SKIPPED if the analyser did not cover it.
 - Files that failed to parse are recorded as PARSE_FAILED. They have no tree and are not sent to the tools.
 - Findings in PARSE_FAILED or SKIPPED files are never marked Fixed.
+- **Files a tool could not analyse.** Module 5 can parse a file that Bandit or Pylint cannot (for example, a coding cookie naming an unknown codec is ignored when Module 5 parses the decoded text, but both tools read the raw bytes and stop). Bandit 1.9.4 lists such files under `errors` (its parser failed, the file could not be read, or one of its checks raised) and still exits 0, or 1 when another file had issues; findings for other files are in the same report. Pylint reports them as E0001, F0001, F0002 or F0010 with an accepted exit code. STATIC leaves each such file out of its covered files, so it is recorded SKIPPED and its findings are never marked Fixed; findings already found in it, and all other files, are kept. A malformed `errors` list, or an error for a file the tool was not given, is a `ToolError`. The tool's reason is never stored. Tests: `tests/integration/test_static_unanalysed_files.py`.
+- **Limit.** A SKIPPED file raises no scan warning: it shows only in the coverage records. detect-secrets reads every file Module 5 can parse (always valid UTF-8) and reports no per-file errors; mypy stops with exit code 2 on a file it cannot read, which fails STATIC as a whole. mypy exits 1 only after printing its errors, but any Python crash also exits 1 with nothing on stdout, so exit 1 with no output is a `ToolError` (`mypy exited with code 1 (...) and printed nothing`); exit 0 with no output is a clean result.
 
 **Diff-aware scans.**
 
