@@ -296,6 +296,7 @@ module, with test files). Summary:
 | PER-4 Queued within 5 s | Implemented | Not measured |
 | PER-5 300 files, 4 analysers, 10 min | Not Met: measured locally, 3 of 4 analysers | 13 Dec 2026: 300 generated files in 15.1 s on Python 3.12.3 in the development container; ML skipped (no model). The acceptance run on the OE-6 worker has not been made. docs/module8-static-analysis.md section 7 |
 | PER-6 export 2,000 findings within 5 s | Not measured | |
+| BO-3 80% recall, at most 10% FPR (STATIC) | Not Met (owner decision pending) | 13 Dec 2026 final run on fresh held-out split v2 (484 files, Python 3.12.3): overall recall 95.45% (231/242), FPR 0.11% (12/11,374); CA-BUG-008 50% and CA-REL-003 70% below the recall target. docs/module8-bo3-report.md |
 | SEC-1 no cross-account access | Partly verified | Module 1 endpoints fully covered (Phases 9 and 10: profile, settings, GitHub, local repositories, upload IDs, provider keys, project handoff); projects covered; scans, findings, fixes, validations not yet swept |
 | SEC-2 TLS everywhere | Implemented | Vercel HTTPS, `rediss://`, providers over HTTPS |
 | SEC-3 secrets unreadable in DB | Implemented | argon2 hashes, Fernet for keys and tokens |

@@ -260,7 +260,17 @@ The SDS defines `findings.evidence` as JSONB without fixing its keys, so `flow` 
 | `tests/unit/test_analysers.py` | The fixture repository, plugin isolation and duplicate module names |
 | `tests/unit/test_per5_benchmark.py` | Phase 11: no tool starts after the deadline (fake clock), each tool's timeout is the time left, the benchmark uses Module 7's limit; the repository has exactly 300 files; CPU, CPU quota, memory, storage, Python and worker-name deviations; missing model, skipped and failed analysers; acceptance exits 1 when unmet; a valid result is saved and printed unchanged |
 
-## 6. BO-3 accuracy (measured 9 December 2026)
+## 6. BO-3 accuracy
+
+**Final evaluation (13 December 2026): see [module8-bo3-report.md](module8-bo3-report.md).** It used a fresh held-out split (484 files, 10 positives and 10 look-alikes per rule), was frozen before the run and was run once on Python 3.12.3:
+
+- Overall recall was 95.45% and the false-positive rate 0.11%.
+- CA-BUG-008 (50%) and CA-REL-003 (70%) are below the recall target.
+- BO-3 is not marked Met.
+
+The 9 December results below are history: that held-out split has been inspected and is now retired.
+
+### 9 December 2026 (history)
 
 **Method.** `uv run python -m pipeline.eval_static --split heldout` runs STATIC on labelled files in `backend/pipeline/data/static_eval/`.
 
