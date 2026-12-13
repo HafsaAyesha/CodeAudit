@@ -136,3 +136,60 @@ The SRS states the BO-3 targets for the Static Analysis Engine as a whole. Measu
 ## 8. Earlier results
 
 The 9 December results in [module8-static-analysis.md](module8-static-analysis.md) section 6 are kept as history. They were run on Python 3.13 against a split that has since been inspected, so they are not BO-3 evidence.
+
+## 9. Corrections after the run (13 December 2026)
+
+This section adds to the evidence above and changes none of it. `static_heldout_v2.json` and the dataset (SHA-256 `5e66b8ea…`) are unchanged.
+
+### 9.1 Label correction
+
+| File | Old labels | Corrected labels | Reason |
+|---|---|---|---|
+| `rel005_p03.py` | CA-REL-005 | CA-BUG-006, CA-REL-005 | `save()` returns `False` on one path and falls off the end on the other: a real inconsistent return. The recorded CA-BUG-006 finding was correct. |
+
+- **Where it is recorded:** `backend/pipeline/data/static_eval/heldout_v2.corrections.json`.
+- **Corrected metrics:** in `backend/pipeline/results/static_heldout_v2_corrected.json`. They were derived from the recorded findings by `python -m pipeline.eval_static --apply-corrections pipeline/results/static_heldout_v2.json`; STATIC was not run again.
+- **When it was found:** in the post-run review in section 5. It was corrected in the Phase 12 correction PR.
+
+| Metric | Recorded | Corrected |
+|---|---|---|
+| Overall recall | 231/242 = 95.45% | 232/243 = 95.47% |
+| Overall false-positive rate | 12/11,374 = 0.11% | 11/11,373 = 0.10% |
+| In-scope recall | 231/237 = 97.47% | 232/238 = 97.48% |
+| CA-BUG-006 | TP 10, FP 2, 10 positives | TP 11, FP 1, 11 positives (recall 100%, FPR 0.21%) |
+| Rules below target | CA-BUG-008, CA-REL-003 | CA-BUG-008, CA-REL-003 |
+| BO-3 | Not Met | Not Met |
+
+The correction changes no BO-3 conclusion. `rel001_p04.py` (section 5) stays as labelled: the label is arguable, not clearly wrong.
+
+### 9.2 Correction to this report
+
+Section 6 called the CA-REL-003 inline-use gap "not a documented limit". That was wrong. The Phase 6 limit table in [module8-static-analysis.md](module8-static-analysis.md) listed "Resource used inline: not checked". The measured result is unchanged. The gap was documented, but it had not been weighed as a BO-3 risk.
+
+### 9.3 Defects corrected after the run
+
+These corrections were written from the defect descriptions above and from new test code. No held-out case was used to tune them.
+
+| Rule | Defect | Correction |
+|---|---|---|
+| CA-REL-003 | A resource never assigned to a name was not checked. | It is now reported when a method is called on it, when it is passed to a function, or when it is discarded. It is not reported inside a `with` item or when passed to a class. |
+| CA-SEC-004 | `"<your-api-key>"` was reported, although placeholders are skipped. | Whole-value instructional shapes are now placeholders, such as `<...>`, `${...}`, `{{...}}`, masked values and `your-...`. Real secrets that contain such words are still reported. |
+| CA-SEC-002 | A module constant joined with a constant was reported. | SQL built only from constants is not reported. That includes module-level names assigned only a string constant. Anything that may vary is reported as before. |
+| CA-SEC-007 | `keyboard_layout` was reported because it contains "key". | Names are split into words. A security word must be a whole word, or follow a known prefix (`apikey`, `authtoken`). `sort_key` is still reported. |
+
+**Not corrected:**
+- **CA-BUG-008.** It is unchanged by owner decision, including the two in-scope misses (`+=` on an unbound name, and a name assigned in only some `match` cases). Expanding it needs separate approval and fresh held-out evidence.
+- **detect-secrets keyword false positives** (`SECRET_HEADER_NAME`, `secret_name`). These come from the tool's keyword plugin; they are not a CodeAudit placeholder defect.
+- **CA-BUG-006 on `sys.exit`** and **CA-BUG-007 after `contextlib.suppress`.** These were not in scope for this correction.
+
+### 9.4 What a new BO-3 decision needs
+
+Held-out v2 is spent: its cases and labels have been inspected, and its findings drove these corrections. Measuring the corrected implementation on it would not be blind evidence. A future BO-3 decision needs all of the following:
+- a newly written held-out split, with independent review of its labels where possible;
+- the split frozen with its SHA-256 before the run;
+- a frozen implementation commit;
+- one recorded run with `--final` on Python 3.12;
+- per-rule and overall recall, false-positive rate and look-alike false-positive rate;
+- out-of-scope cases and accepted limits reported explicitly.
+
+If no independent author is available, that must be stated. **BO-3 remains Not Met.**

@@ -317,14 +317,17 @@ def test_resource_not_released_on_every_path_is_reported(body):
         with fh:
             return fh.read()
         """,
-        """
-        return open(path).read()
-        """,
     ],
 )
 def test_resource_released_or_handed_over_is_not_reported(body):
     code = "def read(self, path):\n" + textwrap.indent(textwrap.dedent(body), "    ")
     assert not rules(code, "CA-REL-003")
+
+
+def test_resource_used_inline_is_reported():
+    # Phase 12 correction: an unassigned resource whose method is called is never closed.
+    code = "def read(self, path):\n    return open(path).read()\n"
+    assert rules(code, "CA-REL-003") == {2}
 
 
 def test_same_name_in_another_function_does_not_release_it():

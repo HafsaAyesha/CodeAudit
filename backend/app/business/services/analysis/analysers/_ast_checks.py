@@ -1,10 +1,12 @@
 """Static checks written directly against the ast (no third-party tool needed)."""
 
 import ast
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
 from app.business.services.analysis.analysers._flow import (
+    OUTSIDE,
     Definition,
     lineage,
     reaching_values,
@@ -473,6 +475,29 @@ def named_literals(tree: ast.Module) -> list[tuple[str, ast.Constant]]:
 PLACEHOLDERS = {"changeme", "password", "changeit", "example", "xxxxxxxx", "secret", "token"}
 
 
+# Instructional values that stand in for a secret, matched on the whole value only.
+_PLACEHOLDER_SHAPES = (
+    re.compile(r"<[^<>]+>"),  # <your-api-key>
+    re.compile(r"\$\{[^{}]+\}"),  # ${API_KEY}
+    re.compile(r"\{\{[^{}]+\}\}"),  # {{ api_key }}
+    re.compile(r"\{[A-Za-z_][\w.-]*\}"),  # {api_key}
+    re.compile(r"%\([^()]+\)s"),  # %(password)s
+    re.compile(r"[xX*.#_-]+"),  # ********, xxxx-xxxx
+    re.compile(r"(?i)your[-_.][\w.-]+"),  # your-api-key, YOUR_TOKEN_HERE
+    re.compile(r"(?i)[\w.-]+[-_](here|goes[-_]here)"),  # api_key_here
+    re.compile(r"(?i)(replace|change|insert|enter|fill|put|set)[-_]?(me|in|your[-_.]?\w*)"),
+)
+
+
+def is_placeholder(value: str) -> bool:
+    """A value that only shows where a secret goes: a word in PLACEHOLDERS, or the whole
+    value in one of _PLACEHOLDER_SHAPES. A real secret that merely contains such a word
+    ("password123!x", "my-token-a8f3") is not a placeholder."""
+    if value.lower() in PLACEHOLDERS:
+        return True
+    return any(shape.fullmatch(value) for shape in _PLACEHOLDER_SHAPES)
+
+
 def _check_secrets(tree: ast.Module) -> list[Hit]:
     """CA-SEC-004: a string of at least 8 characters, with no spaces and not a placeholder,
     assigned, passed as a keyword, used as a default, used as a dict value or compared with
@@ -482,7 +507,7 @@ def _check_secrets(tree: ast.Module) -> list[Hit]:
         value = node.value
         if not isinstance(value, str):
             continue
-        if len(value) < 8 or " " in value or value.lower() in PLACEHOLDERS:
+        if len(value) < 8 or " " in value or is_placeholder(value):
             continue
         hits.append(Hit("CA-SEC-004", node, f"Hardcoded secret in {name}.", extra=name))
     return hits
@@ -540,7 +565,7 @@ def _check_call(
 
     if name.startswith("random.") and short in RANDOM_FUNCS:
         target = _assigned_name(call, parents)
-        if target and any(s in target.lower() for s in SECURITY_NAMES):
+        if target and security_name(target):
             hits.append(
                 Hit(
                     "CA-SEC-007",
@@ -555,8 +580,6 @@ def _check_call(
     ):
         hits.append(Hit("CA-SEC-008", call, f"{name}() disables TLS certificate verification."))
 
-    # Only `x = open(...)` is reported; chains like open(p).read() are left alone, and a
-    # resource stored on an attribute or in a container has been handed to its owner.
     if name in RESOURCE_FUNCS and id(call) not in in_with:
         stmt = parents.get(id(call))
         var = _resource_name(stmt, call)
@@ -569,14 +592,60 @@ def _check_call(
                     "use a with block or close it in finally.",
                 )
             )
+        elif not var:
+            use = _unassigned_use(call, in_with, parents)
+            if use:
+                hits.append(
+                    Hit(
+                        "CA-REL-003",
+                        call,
+                        f"{name}() result is {use} without being closed; use a with block.",
+                    )
+                )
     return hits
+
+
+def _unassigned_use(call: ast.Call, in_with: set[int], parents: dict[int, ast.AST]) -> str:
+    """How a resource that is never given a name is used, when that use leaks it; "" when
+    it does not, or when the use is outside the supported patterns.
+
+    Reported:
+    * a method called on it, as in `open(p).read()`, except `.close()` itself;
+    * passed as an argument or keyword to a function, as in `json.load(open(p))`;
+    * discarded, as a statement of its own: `open(p)`.
+    Not reported: any expression around it used as a `with` item (`with closing(open(p))`,
+    `with io.TextIOWrapper(open(p, "rb"))`), and an argument to a class (a CapWords name
+    such as `io.TextIOWrapper(open(p))` or `Reader(open(p))`), which is taken as handing the
+    resource to an object that may own and close it. Anything else (a container, a
+    comparison, a default value) is not checked."""
+    parent = parents.get(id(call))
+    consumer = parents.get(id(parent)) if isinstance(parent, ast.keyword) else parent
+    if isinstance(parent, ast.Attribute) and parent.value is call:
+        use = "" if parent.attr == "close" else f"used through .{parent.attr}"
+    elif (
+        isinstance(consumer, ast.Call)
+        and consumer is not call
+        and (call in consumer.args or any(k.value is call for k in consumer.keywords))
+    ):
+        receiver = dotted(consumer.func).rsplit(".", 1)[-1]
+        use = "" if receiver[:1].isupper() else "passed to another call"
+    elif isinstance(parent, ast.Expr):
+        use = "discarded"
+    else:
+        return ""
+    node: ast.AST | None = call
+    while use and node is not None and not isinstance(node, ast.stmt):
+        if id(node) in in_with:
+            return ""
+        node = parents.get(id(node))
+    return use
 
 
 def _sql_words(node: ast.AST) -> bool:
     return any(w in f" {string_text(node)} " for w in SQL_WORDS)
 
 
-def _dynamic_lines(definition: Definition) -> list[int]:
+def _dynamic_lines(definition: Definition, parents: dict[int, ast.AST]) -> list[int]:
     """Lines in the value's lineage that add non-constant text with string formatting: a
     formatted assignment, or `q += x` where x is not constant. `q += " LIMIT 1"` adds only
     constant text, so it is not one."""
@@ -586,28 +655,26 @@ def _dynamic_lines(definition: Definition) -> list[int]:
             continue
         if d.priors:  # q += part
             part = d.value.right  # type: ignore[attr-defined]
-            dynamic = not is_constant(part) and not (
-                isinstance(part, ast.JoinedStr) and not is_formatted_string(part)
-            )
+            dynamic = not _constant_text(part, parents)
         else:
-            dynamic = is_formatted_string(d.value)
+            dynamic = is_formatted_string(d.value) and not _constant_text(d.value, parents)
         if dynamic:
             lines.append(d.line)
     return sorted(lines)
 
 
-def _formatted_sql(definition: Definition) -> list[int]:
+def _formatted_sql(definition: Definition, parents: dict[int, ast.AST]) -> list[int]:
     """The lines where non-constant text is formatted into the value, when the value or any
     value it extends has SQL; empty otherwise."""
     chain = lineage(definition)
     if not any(d.value is not None and _sql_words(d.value) for d in chain):
         return []
-    return _dynamic_lines(definition)
+    return _dynamic_lines(definition, parents)
 
 
 def _check_sql(call: ast.Call, short: str, parents: dict[int, ast.AST]) -> list[Hit]:
     sql = call.args[0]
-    if is_formatted_string(sql) and _sql_words(sql):
+    if is_formatted_string(sql) and _sql_words(sql) and not _constant_text(sql, parents):
         return [
             Hit("CA-SEC-002", call, f"SQL built with string formatting is passed to {short}().")
         ]
@@ -615,7 +682,9 @@ def _check_sql(call: ast.Call, short: str, parents: dict[int, ast.AST]) -> list[
         return []
     # One step back: an assignment to this name that can reach the call (GAP 1). The flow
     # evidence names the lines that format non-constant text into it.
-    unsafe = sorted({line for d in reaching_values(sql, parents) for line in _formatted_sql(d)})
+    unsafe = sorted(
+        {line for d in reaching_values(sql, parents) for line in _formatted_sql(d, parents)}
+    )
     if not unsafe:
         return []
     return [
@@ -627,6 +696,90 @@ def _check_sql(call: ast.Call, short: str, parents: dict[int, ast.AST]) -> list[
             detail={"flow": {"name": sql.id, "line": unsafe[0], "lines": unsafe}},
         )
     ]
+
+
+def _constant_text(node: ast.AST, parents: dict[int, ast.AST]) -> bool:
+    """CA-SEC-002: the expression builds its text from constants only: string constants,
+    names that hold a constant on every path (a local, or a module-level constant), and
+    +, %, f-strings and str.format over those. Anything else, such as a parameter, a call
+    or an attribute, may vary."""
+    if is_constant(node):
+        return True
+    if isinstance(node, ast.Name):
+        values = reaching_values(node, parents)
+        if values == frozenset({OUTSIDE}):
+            return _module_constant(node, parents)
+        return bool(values) and all(_constant_lineage(d) for d in values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)):
+        right = node.right.elts if isinstance(node.right, ast.Tuple) else [node.right]
+        return _constant_text(node.left, parents) and all(_constant_text(r, parents) for r in right)
+    if isinstance(node, ast.JoinedStr):
+        return all(
+            _constant_text(v.value, parents)
+            for v in node.values
+            if isinstance(v, ast.FormattedValue)
+        )
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "format"
+    ):
+        parts = [node.func.value, *node.args, *(k.value for k in node.keywords)]
+        return all(_constant_text(p, parents) for p in parts)
+    return False
+
+
+def _module_constant(use: ast.Name, parents: dict[int, ast.AST]) -> bool:
+    """The name is not bound in any function around the use, and every binding of it at
+    module level is a plain assignment of a string constant, never changed through
+    `global`. A name bound any other way (import, loop, augmented assignment) may vary."""
+    module: ast.AST = use
+    scopes = []
+    while id(module) in parents:
+        module = parents[id(module)]
+        if isinstance(module, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            scopes.append(module)
+    if not isinstance(module, ast.Module):
+        return False
+    for scope in scopes:
+        args = scope.args
+        params = [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]
+        if any(a is not None and a.arg == use.id for a in params):
+            return False
+        if any(
+            isinstance(n, ast.Name) and n.id == use.id and not isinstance(n.ctx, ast.Load)
+            for n in own_nodes(scope)
+        ):
+            return False
+    if any(isinstance(n, ast.Global) and use.id in n.names for n in ast.walk(module)):
+        return False
+    found = False
+    stack: list[ast.AST] = list(module.body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if node.name == use.id:
+                return False
+            continue
+        if isinstance(node, ast.Lambda):
+            continue
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(isinstance(t, ast.Name) and t.id == use.id for t in targets):
+                if len(targets) != 1 or not (
+                    isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
+                ):
+                    return False
+                found = True
+                continue
+        if isinstance(node, ast.Name) and node.id == use.id and not isinstance(node.ctx, ast.Load):
+            return False  # bound some other way: a loop, with, unpacking, del or +=
+        if isinstance(node, (ast.Import, ast.ImportFrom)) and any(
+            (a.asname or a.name.split(".")[0]) == use.id for a in node.names
+        ):
+            return False
+        stack.extend(ast.iter_child_nodes(node))
+    return found
 
 
 def _may_vary(arg: ast.expr, parents: dict[int, ast.AST]) -> bool:
@@ -730,6 +883,49 @@ def _released(stmt: ast.stmt, var: str, parents: dict[int, ast.AST]) -> bool:
         # obj.attr = x hands it to an owning object. obj[k] = x stores it in a container,
         # which is not an approved hand-over: the container may never close it.
         return _is_var(nxt.value, var) and all(isinstance(t, ast.Attribute) for t in nxt.targets)
+    return False
+
+
+# Words that make a whole identifier security-related when they end it as one run of letters
+# ("apikey", "authtoken"), in addition to SECURITY_NAMES as separate words ("api_key").
+SECURITY_PREFIXES = (
+    "api",
+    "auth",
+    "access",
+    "refresh",
+    "secret",
+    "private",
+    "csrf",
+    "xsrf",
+    "reset",
+    "signing",
+    "encryption",
+    "master",
+    "session",
+    "client",
+    "bearer",
+)
+_WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
+
+
+def identifier_words(name: str) -> list[str]:
+    """The words of an identifier, split at underscores, dots, digits and camelCase:
+    "sessionKey" -> ["session", "key"], "API_TOKEN" -> ["api", "token"]."""
+    return [w.lower() for w in _WORDS.findall(name)]
+
+
+def security_name(name: str) -> bool:
+    """CA-SEC-007: the identifier names a security value. A security word must be a whole
+    word of the identifier (optionally plural), or end a word that is a known prefix joined
+    to it ("apikey", "authtoken"). A word that merely contains one, such as "keyboard",
+    "monkey" or "tokenizer", does not count."""
+    for word in identifier_words(name):
+        stem = word[:-1] if word.endswith("s") and word[:-1] in SECURITY_NAMES else word
+        if stem in SECURITY_NAMES:
+            return True
+        for sec in SECURITY_NAMES:
+            if stem.endswith(sec) and stem[: -len(sec)] in SECURITY_PREFIXES:
+                return True
     return False
 
 
