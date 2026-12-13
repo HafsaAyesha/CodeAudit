@@ -1,41 +1,86 @@
-"""PER-5 benchmark: a 300-file repository through the analysers, timed (SRS PER-5).
+"""PER-5 benchmark: a 300-file repository through all four analysers, timed (SRS PER-5).
 
-    taskset -c 0,1 uv run python -m pipeline.bench_static --out results/per5.json
+    uv run python -m pipeline.bench_static --out results/per5_dev.json
 
-PER-5 asks for a 300-file repository, all four analysers, within 10 minutes on the OE-6
-worker (2 vCPUs, 4 GB). The repository is generated: 10 packages of 30 modules, each about
-150 lines of ordinary code with some of the defects Module 8 looks for, and imports between
-modules. Run it pinned to two CPUs (taskset) to match the worker. The ML analyser runs only
-when its model is installed; otherwise the result says it was skipped.
+PER-5: "On the scan-worker environment in OE-6, a full scan with all four analysis modules of
+a repository with up to 300 Python files shall complete within 10 minutes." OE-6: the
+production scan worker has at least 2 vCPUs, 4 GB RAM and 10 GB of temporary storage.
 
-For the PER-5 acceptance run on the OE-6 worker itself, add --acceptance. The result then
-records the worker's CPU count and memory limit, the Python and tool versions and any analyser
-failure, sets "per5_met", lists every way the run differs from PER-5 under "deviations", and
-the command exits with status 1 unless PER-5 is met:
+The repository is generated and the same on every run: 10 packages of 30 files (an
+__init__.py and 29 modules). Each module imports the standard library, the module before it
+and a package of the layer below; it holds a class with methods, ordinary clean functions and
+one seeded defect of a kind Module 8 looks for. The packages are mapped to three layers, with
+one import against the allowed direction and one module cycle, so ARCHITECTURE has work.
 
-    uv run python -m pipeline.bench_static --acceptance --out results/per5_oe6.json
+Every run records the machine (Python, tool versions, CPUs, memory, free workspace space),
+the analyser configuration, each step's duration, the total and wall-clock time, peak memory,
+every analyser that was skipped or failed and whether the ML model was installed and loaded.
+
+Acceptance mode (--acceptance) checks that environment against PER-5 and OE-6 and lists every
+way it differs under "deviations". "per5_status" is "Met" only when there is none; otherwise
+it is "Not Met" and the command exits with status 1. The run is only acceptance evidence when
+made on the OE-6 scan worker itself, from the worker image built with the ML runtime and the
+model installed; name that worker with --environment:
+
+    uv run python -m pipeline.bench_static --acceptance --environment "OE-6 worker <id>" \\
+        --out results/per5_oe6.json
+
+The command never changes what it measured: the result file is the run's complete output.
 """
 
 import argparse
 import json
-import os
-import platform
-import resource
 
 from app.business.rules.registry import get_analyser
 from app.business.services.evaluation.static_eval import (
     benchmark,
-    memory_limit_mb,
+    environment,
+    peak_memory_mb,
     save_result,
-    versions,
 )
 
 PACKAGES = 10
-MODULES = 30
+FILES_PER_PACKAGE = 30  # an __init__.py and 29 modules
+REQUIRED_FILES = PACKAGES * FILES_PER_PACKAGE
 ALL_ANALYSERS = ("STATIC", "ML", "ARCHITECTURE", "SE_STANDARDS")
-LIMIT_SECONDS = 600
-OE6_CPUS = 2
-OE6_MEMORY_MB = 4096
+LIMIT_SECONDS = 600  # PER-5: 10 minutes
+OE6_MIN_CPUS = 2  # OE-6: at least 2 vCPUs
+OE6_MIN_MEMORY_MB = 4096  # at least 4 GB RAM
+OE6_MIN_TEMP_MB = 10 * 1024  # at least 10 GB of temporary storage
+WORKER_LABEL = "OE-6"  # --environment must name the OE-6 worker, e.g. "OE-6 worker 1"
+WORKER_PYTHON = "3.12"  # the scan worker image (backend/Dockerfile, python:3.12-slim)
+
+# Three layers over the ten packages; a layer may import only the one below it.
+LAYERS = {"api": (0, 1, 2), "service": (3, 4, 5, 6), "data": (7, 8, 9)}
+ARCHITECTURE = {
+    "layers": [
+        {"name": name, "paths": [f"pkg{p}" for p in packages]} for name, packages in LAYERS.items()
+    ],
+    "allowed": [["api", "service"], ["service", "data"]],
+}
+LOWER = {0: 3, 1: 4, 2: 5, 3: 7, 4: 8, 5: 9, 6: 7}  # the package each package imports from
+VIOLATION = (8, 0)  # pkg8 (data) imports pkg0 (api): CA-ARCH-001
+CYCLE_PACKAGE = 4  # pkg4.mod0 imports pkg4.mod1, which imports mod0: a module cycle
+
+CLASS = '''
+
+class Store{m}:
+    """Keeps the totals computed by this module."""
+
+    def __init__(self, name, limit=10):
+        self.name = name
+        self.limit = limit
+        self.items = []
+
+    def add(self, value):
+        if len(self.items) >= self.limit:
+            raise ValueError("store is full")
+        self.items.append(value)
+        return len(self.items)
+
+    def total(self):
+        return sum(v for v in self.items if v is not None)
+'''
 
 CLEAN = '''
 
@@ -55,6 +100,7 @@ def {name}(items, limit=10):
     return total, seen
 '''
 
+# One seeded defect per module, in turn: security, correctness and reliability patterns.
 DEFECTS = [
     """
 
@@ -89,38 +135,64 @@ def {name}(status):
     return 0
     print(status)
 """,
+    """
+
+def {name}(expression):
+    return eval(expression)
+""",
+    """
+
+def {name}(command):
+    import subprocess
+
+    return subprocess.run(command, shell=True, check=False)
+""",
+    """
+
+def {name}(data):
+    import pickle
+
+    return pickle.loads(data)
+""",
+    """
+
+def {name}(text):
+    import yaml
+
+    return yaml.load(text)
+""",
 ]
 
 
 def module_source(p: int, m: int) -> str:
-    lines = [f'"""Generated module {m} of package {p}."""', "", "import os", "import json"]
+    lines = [f'"""Generated module {m} of package {p}."""', "", "import json", "import os"]
     if m:
         lines.append(f"from pkg{p}.mod{m - 1} import f{m - 1}_0")
-    body = "\n".join(lines) + "\n"
-    for i in range(10):
-        template = DEFECTS[(p + m + i) % len(DEFECTS)] if i == 3 else CLEAN
+    if p == CYCLE_PACKAGE and m == 0:
+        lines.append(f"from pkg{p} import mod1")
+    if p in LOWER and m == 1:
+        lines.append(f"from pkg{LOWER[p]}.mod0 import f0_0 as lower")
+    if (p, m) == (VIOLATION[0], 2):
+        lines.append(f"from pkg{VIOLATION[1]}.mod0 import f0_0 as upper")
+    body = "\n".join(lines) + "\n" + CLASS.format(m=m)
+    for i in range(8):
+        template = DEFECTS[(p * 29 + m) % len(DEFECTS)] if i == 3 else CLEAN
         body += template.format(name=f"f{m}_{i}")
     return body
 
 
 def repository() -> dict[str, str]:
+    """The benchmark repository: exactly REQUIRED_FILES Python files, the same on every run."""
     files = {}
     for p in range(PACKAGES):
-        files[f"pkg{p}/__init__.py"] = ""
-        for m in range(MODULES - 1):
+        files[f"pkg{p}/__init__.py"] = f'"""Package {p}."""\n'
+        for m in range(FILES_PER_PACKAGE - 1):
             files[f"pkg{p}/mod{m}.py"] = module_source(p, m)
     return files
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--out", help="write the result as JSON here")
-    parser.add_argument(
-        "--acceptance",
-        action="store_true",
-        help="PER-5 acceptance run: record the environment and exit 1 unless PER-5 is met",
-    )
-    args = parser.parse_args(argv)
+def available_analysers() -> tuple[list, dict[str, str]]:
+    """The analysers that can run here, and why each other one cannot."""
     analysers, skipped = [], {}
     for name in ALL_ANALYSERS:
         analyser = get_analyser(name)
@@ -128,48 +200,114 @@ def main(argv: list[str] | None = None) -> None:
         if ok:
             analysers.append(analyser)
         else:
-            skipped[name] = why
-    result = benchmark(repository(), analysers)
+            skipped[name] = why or "not available"
+    return analysers, skipped
+
+
+def analyser_status(result: dict) -> dict[str, str]:
+    """For each of the four analysers: "operational", "skipped: why" or "failed: why"."""
+    status = {}
+    for name in ALL_ANALYSERS:
+        if name in result["skipped"]:
+            status[name] = f"skipped: {result['skipped'][name]}"
+        elif name in result["failures"]:
+            status[name] = f"failed: {result['failures'][name]}"
+        elif name in result["seconds"]:
+            status[name] = "operational"
+        else:
+            status[name] = "not run"
+    return status
+
+
+def run(environment_name: str | None) -> dict:
+    analysers, skipped = available_analysers()
+    result = benchmark(repository(), analysers, ARCHITECTURE)
     result["skipped"] = skipped
-    result["machine"] = {
-        "cpus_available": len(os.sched_getaffinity(0)),
-        "python": platform.python_version(),
-        "platform": platform.platform(),
+    result["analysers"] = analyser_status(result)
+    result["ml_model"] = {
+        "installed": "ML" not in skipped,
+        "loaded": result["analysers"].get("ML") == "operational",
+        "detail": skipped.get("ML") or result["failures"].get("ML"),
     }
-    result["peak_memory_mb"] = {
-        "benchmark_process": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024,
-        "largest_tool_process": resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024,
-    }
+    result["environment"] = {"declared_name": environment_name, **environment()}
+    result["peak_memory_mb"] = peak_memory_mb()
     result["per5_limit_seconds"] = LIMIT_SECONDS
-    if args.acceptance:
-        result["machine"]["memory_limit_mb"] = memory_limit_mb()
-        result["versions"] = versions({})["tools"]
-        result["deviations"] = deviations(result)
-        result["per5_met"] = not result["deviations"]
-    if args.out:
-        save_result(args.out, result)
-    print(json.dumps(result, indent=2))
-    if args.acceptance and not result["per5_met"]:
-        raise SystemExit(1)
+    return result
 
 
 def deviations(result: dict) -> list[str]:
-    """Every way this run falls short of PER-5 or differs from the OE-6 worker."""
-    found = [f"{name} skipped: {why}" for name, why in result["skipped"].items()]
-    found += [f"{name} failed: {why}" for name, why in result["failures"].items()]
-    if result["files"] != 300:
-        found.append(f"{result['files']} files instead of 300")
-    if result["total_seconds"] > LIMIT_SECONDS:
-        found.append(f"took {result['total_seconds']} s, over {LIMIT_SECONDS} s")
-    machine = result["machine"]
-    if machine["cpus_available"] != OE6_CPUS:
-        found.append(f"{machine['cpus_available']} CPUs instead of {OE6_CPUS}")
-    if machine.get("memory_limit_mb") != OE6_MEMORY_MB:
-        found.append(f"memory limit {machine.get('memory_limit_mb')} MB, not {OE6_MEMORY_MB} MB")
-    if not machine["python"].startswith("3.12"):
-        found.append(f"Python {machine['python']}, not 3.12")
+    """Every way this run falls short of PER-5 or of the OE-6 scan worker. Empty only when the
+    run is on a declared worker with the required resources, all four analysers ran and the
+    full scan finished within the limit."""
+    found = []
+    for name, status in result["analysers"].items():
+        if status != "operational":
+            found.append(f"{name} {status}")
+    if not result["ml_model"]["installed"]:
+        found.append("ML model is not installed")
+    elif not result["ml_model"]["loaded"]:
+        found.append("ML model did not load and run")
+    if result["files"] != REQUIRED_FILES:
+        found.append(f"{result['files']} files instead of {REQUIRED_FILES}")
+    for key in ("elapsed_seconds", "total_seconds"):
+        if result[key] > LIMIT_SECONDS:
+            found.append(f"{key} {result[key]} s, over the {LIMIT_SECONDS} s limit")
+    env = result["environment"]
+    declared = env.get("declared_name") or ""
+    if not declared.startswith(WORKER_LABEL):
+        found.append(f"not declared as the {WORKER_LABEL} scan worker (--environment {declared!r})")
+    cpus = env["cpus_available"]
+    if env.get("cpu_quota") is not None:
+        cpus = min(cpus, env["cpu_quota"])
+    if cpus < OE6_MIN_CPUS:
+        found.append(f"{cpus} CPUs available, OE-6 requires at least {OE6_MIN_CPUS}")
+    memory = env.get("effective_memory_mb")
+    if memory is None or memory < OE6_MIN_MEMORY_MB:
+        found.append(f"{memory} MB memory, OE-6 requires at least {OE6_MIN_MEMORY_MB} MB")
+    temp = env.get("workspace_free_mb")
+    if temp is None or temp < OE6_MIN_TEMP_MB:
+        found.append(f"{temp} MB free temporary storage, OE-6 requires {OE6_MIN_TEMP_MB} MB")
+    if not env["python"].startswith(WORKER_PYTHON + "."):
+        found.append(f"Python {env['python']}, the scan worker runs {WORKER_PYTHON}")
+    missing = [n for n, v in env.get("tools", {}).items() if v is None]
+    if missing:
+        found.append("tools not installed: " + ", ".join(missing))
     return found
 
 
+def accept(result: dict) -> dict:
+    """Add the PER-5 verdict to a run. Nothing measured is changed."""
+    result["mode"] = "acceptance"
+    result["deviations"] = deviations(result)
+    result["per5_met"] = not result["deviations"]
+    result["per5_status"] = "Met" if result["per5_met"] else "Not Met"
+    return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--out", help="write the complete result as JSON here")
+    parser.add_argument(
+        "--acceptance",
+        action="store_true",
+        help="PER-5 acceptance run: check the environment and exit 1 unless PER-5 is met",
+    )
+    parser.add_argument(
+        "--environment",
+        help='the scan worker this runs on, as the operator names it (e.g. "OE-6 worker 1")',
+    )
+    args = parser.parse_args(argv)
+    result = run(args.environment)
+    if args.acceptance:
+        accept(result)
+    else:
+        result["mode"] = "development"
+        result["per5_status"] = "Not assessed (development run, not acceptance evidence)"
+    if args.out:
+        save_result(args.out, result)
+    print(json.dumps(result, indent=2))
+    return 1 if args.acceptance and not result["per5_met"] else 0
+
+
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

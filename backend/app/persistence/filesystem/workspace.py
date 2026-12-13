@@ -79,6 +79,13 @@ def new_workspace(prefix: str) -> Path:
     return Path(tempfile.mkdtemp(prefix=prefix, dir=base))
 
 
+def workspace_free_mb() -> int:
+    """Free space in MB on the disk that holds WORKSPACE_DIR, where snapshots are written."""
+    base = Path(get_settings().workspace_dir)
+    base.mkdir(parents=True, exist_ok=True)
+    return shutil.disk_usage(base).free // (1024 * 1024)
+
+
 def single_top_folder(path: Path) -> Path:
     """The only entry of ``path`` when it is one folder (as in GitHub zipballs)."""
     entries = list(path.iterdir())
