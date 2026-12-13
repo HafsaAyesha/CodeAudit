@@ -1,0 +1,17 @@
+{
+ "split": "heldout_v2",
+ "dataset_sha256": "5e66b8eaa87e57d8efd227b3a57a49f0a27fe516b4522fa18e948fce1767145f",
+ "note": "Label corrections found after the one final run of 13 December 2026. The split and its hash are unchanged; the recorded result static_heldout_v2.json is unchanged. Corrected metrics are derived from the recorded findings in static_heldout_v2_corrected.json.",
+ "corrections": [
+  {
+   "file": "rel005_p03.py",
+   "old_labels": ["CA-REL-005"],
+   "new_labels": ["CA-BUG-006", "CA-REL-005"],
+   "add": ["CA-BUG-006"],
+   "remove": [],
+   "reason": "save() returns False when store.readonly is true and falls off the end (returns None) otherwise, so it has a real inconsistent return. The label missed it; the recorded CA-BUG-006 finding was correct.",
+   "found": "Post-run review of every false positive, recorded in docs/module8-bo3-report.md section 5 on 13 December 2026 (commit 9ecbc59).",
+   "corrected": "2026-12-13, Phase 12 correction (see git log of this file for the commit)"
+  }
+ ]
+}

@@ -16,6 +16,10 @@ The final run is made once, on Python 3.12, and refuses to overwrite an earlier 
     uv run python -m pipeline.eval_static --split heldout_v2 --final \\
         --out results/static_heldout_v2.json
 
+``--apply-corrections results/static_heldout_v2.json`` recomputes the recorded result with
+the label corrections in ``heldout_v2.corrections.json``, without running STATIC; the
+recorded result itself is never changed.
+
 ``--check`` validates a split without running STATIC (counts per rule, provenance, parsing,
 no code shared with another split) and prints only the problems, never the cases.
 
@@ -31,6 +35,7 @@ import platform
 from pathlib import Path
 
 from app.business.services.evaluation.static_eval import (
+    apply_label_corrections,
     bo3_decision,
     dataset_check,
     dataset_counts,
@@ -54,6 +59,7 @@ RETIRED = {"heldout": "inspected after its 9 December 2026 run; development evid
 FINAL_SPLIT = "heldout_v2"
 FINAL_PYTHON = "3.12"
 LOCK = DATA / "heldout_v2.lock.json"
+CORRECTIONS = DATA / "heldout_v2.corrections.json"
 
 
 def final_problems(cases: dict, out: str | None) -> list[str]:
@@ -78,7 +84,24 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", help="write the full result as JSON here")
     p.add_argument("--check", action="store_true", help="validate the split; do not run STATIC")
     p.add_argument("--final", action="store_true", help="the one final BO-3 run on heldout_v2")
+    p.add_argument(
+        "--apply-corrections",
+        metavar="RESULT",
+        help="recompute a recorded heldout_v2 result with the label corrections; STATIC is "
+        "not run and the recorded result is not changed",
+    )
     args = p.parse_args(argv)
+    if args.apply_corrections:
+        fixes = load_json(CORRECTIONS)
+        recorded = load_json(args.apply_corrections)
+        if recorded["versions"]["dataset_sha256"] != fixes["dataset_sha256"]:
+            p.error("the corrections are for another dataset")
+        corrected = apply_label_corrections(recorded, fixes["corrections"])
+        if args.out:
+            save_result(args.out, corrected)
+        print(json.dumps({"overall": corrected["overall"], "bo3": corrected["bo3"]}, indent=2))
+        return 0
+
     cases = load_cases(DATA / SPLITS[args.split])
 
     if args.check:

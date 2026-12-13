@@ -229,6 +229,67 @@ def bo3_decision(result: dict) -> dict:
     }
 
 
+def apply_label_corrections(result: dict, corrections: list[dict]) -> dict:
+    """The metrics of a recorded result after correcting labels found wrong later, computed
+    from the recorded findings without running STATIC again. Each correction names a file,
+    and the rules added to or removed from its labels. A rule added turns a recorded FP into
+    a TP (or a TN into an FN); a rule removed turns a TP into an FP (or an FN into a TN).
+    The recorded result is not changed; the corrected one says which corrections it applies."""
+    import copy
+
+    out = copy.deepcopy(result)
+    errors = {(e["rule"], e["file"]): e["kind"] for e in out["errors"]}
+    for fix in corrections:
+        for rule in fix.get("add", []):
+            c = out["per_rule"][rule]
+            kind = errors.pop((rule, fix["file"]), None)
+            if kind == "FP":
+                c["fp"] -= 1
+                c["tp"] += 1
+                c["in_scope_tp"] += 1
+            else:  # recorded as a TN: not reported, so now a missed positive
+                c["tn"] -= 1
+                c["fn"] += 1
+                c["in_scope_fn"] += 1
+                errors[(rule, fix["file"])] = "FN"
+        for rule in fix.get("remove", []):
+            c = out["per_rule"][rule]
+            kind = errors.pop((rule, fix["file"]), None)
+            if kind == "FN":
+                c["fn"] -= 1
+                c["in_scope_fn"] -= 1
+                c["tn"] += 1
+            else:
+                c["tp"] -= 1
+                c["in_scope_tp"] -= 1
+                c["fp"] += 1
+                errors[(rule, fix["file"])] = "FP"
+    for c in out["per_rule"].values():
+        c["positives"] = c["tp"] + c["fn"]
+        c["negatives"] = c["fp"] + c["tn"]
+        c["recall"] = _rate(c["tp"], c["positives"])
+        c["fp_rate"] = _rate(c["fp"], c["negatives"])
+        c["in_scope_recall"] = _rate(c["in_scope_tp"], c["in_scope_tp"] + c["in_scope_fn"])
+    o = out["overall"]
+    for k in ("tp", "fn", "fp", "tn", "in_scope_tp", "in_scope_fn"):
+        o[k] = sum(c[k] for c in out["per_rule"].values())
+    o["positives"], o["negatives"] = o["tp"] + o["fn"], o["fp"] + o["tn"]
+    o["recall"] = _rate(o["tp"], o["positives"])
+    o["fp_rate"] = _rate(o["fp"], o["negatives"])
+    o["in_scope_recall"] = _rate(o["in_scope_tp"], o["in_scope_tp"] + o["in_scope_fn"])
+    out["errors"] = [{"rule": r, "file": f, "kind": k} for (r, f), k in sorted(errors.items())]
+    out["rules_below_target"] = [
+        r
+        for r, c in out["per_rule"].items()
+        if (c["recall"] is not None and c["recall"] < RECALL_TARGET)
+        or (c["fp_rate"] is not None and c["fp_rate"] > FP_RATE_TARGET)
+    ]
+    out["bo3"] = bo3_decision(out)
+    out["label_corrections"] = corrections
+    out["derived_from"] = "the recorded result with label corrections applied; STATIC not re-run"
+    return out
+
+
 def dataset_check(cases: dict, others: dict[str, dict], minimum: int = 10) -> list[str]:
     """Problems that make a split unfit for the final BO-3 run, found without running STATIC:
     fewer than ``minimum`` positives or look-alike negatives for a rule, a case without
