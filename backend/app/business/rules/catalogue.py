@@ -95,7 +95,9 @@ RULES: list[Rule] = [
        "supported patterns: a with or closing() block, a try/finally close() right after it, "
        "or a hand-over by return, yield or obj.attr = x. Release through an alias, a "
        "constructor, a container or a None-guarded close is reported, and whether a caller "
-       "closes a returned resource is not checked", "MEDIUM"),
+       "closes a returned resource is not checked. A resource never assigned to a name is "
+       "reported when a method is called on it, it is passed to a function or it is "
+       "discarded, unless it is part of a with item or passed to a class", "MEDIUM"),
     _r("CA-REL-004", "STATIC", "Reliability", "Mutable default argument",
        "A list, dict or set is used as a default argument value", "MEDIUM"),
     _r("CA-REL-005", "STATIC", "Reliability", "Exception lost in finally",

@@ -308,11 +308,16 @@ def test_limit_exception_paths_outside_the_supported_pattern():
         return data
     """
     assert reported("", handled, "open(path)") == {2}  # false positive
-    # A resource used inline is not assigned, so it is not checked at all.
+    # A resource used inline is reported (Phase 12 correction): it is never closed.
     inline = """
         return ACQUIRE.read()
     """
-    assert reported("", inline, "open(path)") == set()  # false negative if read() raises
+    assert reported("", inline, "open(path)") == {2}
+    # Passed to a class it is taken as handed over, so it is not checked.
+    wrapped = """
+        return Reader(ACQUIRE)
+    """
+    assert reported("", wrapped, "open(path)") == set()  # false negative if Reader leaks it
 
 
 def test_rule_description_states_the_limits():
