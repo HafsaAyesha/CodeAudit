@@ -1,6 +1,6 @@
 # Module 8: BO-3 evaluation report (final run, 13 December 2026)
 
-**Status: BO-3 Not Met.** The overall recall and false-positive rate meet the targets. Two rules are below the 80% recall target: CA-BUG-008 and CA-REL-003. This evaluation counts BO-3 as Met only when every rule is on target, so it is not marked Met. How per-rule results apply to BO-3 is an owner decision (section 7).
+**Status: BO-3 Not Met (owner decision, 13 December 2026: fix the rules later).** The overall recall and false-positive rate meet the targets. Two rules are below the 80% recall target: CA-BUG-008 and CA-REL-003. This evaluation counts BO-3 as Met only when every rule is on target, so it is not marked Met. How per-rule results apply to BO-3 is an owner decision (section 7).
 
 BO-3 (SRS): "Evaluate the Static Analysis Engine on labelled security, correctness, reliability, and non-defective cases, targeting at least 80% recall and a false-positive rate of no more than 10%."
 
@@ -130,6 +130,8 @@ No heuristic was changed to improve the score.
 ## 7. Decision needed
 
 The SRS states the BO-3 targets for the Static Analysis Engine as a whole. Measured that way, both targets are met. Two rules miss the recall target. This report does not mark BO-3 Met; the owner decides how per-rule results apply. Any change to CA-REL-003, CA-BUG-008 or the false-positive cases above needs a new held-out split, because these cases have now been inspected.
+
+**Owner decision (13 December 2026): keep BO-3 Not Met and fix the rules later.** A later phase fixes the CA-REL-003 gap for `open()` calls whose result is not assigned to a name. That fix will be re-tested on another fresh held-out split, because heldout_v2 has now been inspected. Until then, BO-3 stays Not Met.
 
 ## 8. Earlier results
 
