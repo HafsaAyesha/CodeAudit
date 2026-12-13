@@ -47,13 +47,19 @@ def versions(cases: dict) -> dict:
         "analyser": f"STATIC {StaticAnalyser.version}",
         "tools": tools,
         "rule_settings": "defaults (every STATIC rule enabled, default severities)",
-        "dataset_sha256": hashlib.sha256(json.dumps(cases, sort_keys=True).encode()).hexdigest(),
+        "rules": {r.id: r.severity for r in RULES if r.analyser == "STATIC"},
+        "thresholds": dict(DEFAULT_THRESHOLDS),
+        "dataset_sha256": dataset_hash(cases),
     }
 
 
 def memory_limit_mb() -> int | None:
     """The worker's memory limit in MB (None if unlimited), recorded by the PER-5 run."""
     return runner.memory_limit_mb()
+
+
+def load_json(path: str | Path) -> dict:
+    return datasets.read_json(path)
 
 
 def load_cases(path: str | Path) -> dict:
@@ -75,8 +81,27 @@ def _rate(num: int, den: int) -> float | None:
     return round(num / den, 4) if den else None
 
 
+def lookalike_rules(rel: str, case: dict) -> set[str]:
+    """The rules a clean case was written to resemble. A case names them in "lookalike_for";
+    older splits mark them by file name instead ("sec001_good_*.py" resembles CA-SEC-001)."""
+    if case["expect"]:
+        return set()
+    if "lookalike_for" in case:
+        return set(case["lookalike_for"])
+    name = Path(rel).name
+    return {r for r in STATIC_RULES if name.startswith(_prefix(r) + "_good")}
+
+
+def _prefix(rule: str) -> str:
+    return rule.lower().replace("ca-", "").replace("-", "")  # CA-SEC-001 -> sec001
+
+
 def evaluate(cases: dict) -> dict:
-    """Run STATIC on every case of one split and score it per rule and overall."""
+    """Run STATIC on every case of one split and score it per rule and overall.
+
+    A case may name, in "out_of_scope", rules for which it is a positive that falls under a
+    documented, owner-accepted limit (CA-BUG-004, CA-BUG-008). Such a positive always counts
+    in the overall figures; it is only left out of the separate in-scope recall."""
     with fs.temporary_directory("codeaudit-static-eval-") as root:
         files = _materialise(root, cases)
         index = build_index(root, files)
@@ -98,44 +123,54 @@ def evaluate(cases: dict) -> dict:
     per_rule: dict[str, dict] = {}
     errors: list[dict] = []
     for rule in STATIC_RULES:
-        prefix = rule.lower().replace("ca-", "").replace("-", "")  # sec001
         c = {"tp": 0, "fn": 0, "fp": 0, "tn": 0, "lookalike_fp": 0, "lookalike_n": 0}
+        c.update({"in_scope_tp": 0, "in_scope_fn": 0, "out_of_scope_positives": []})
         for rel, case in cases.items():
             expected = rule in case["expect"]
             got = rule in reported.get(rel, set())
-            lookalike = not case["expect"] and Path(rel).name.startswith(f"{prefix}_good")
             if expected:
                 c["tp" if got else "fn"] += 1
+                limit = case.get("out_of_scope", {}).get(rule)
+                if limit:
+                    c["out_of_scope_positives"].append({"file": rel, "limit": limit, "found": got})
+                else:
+                    c["in_scope_tp" if got else "in_scope_fn"] += 1
             else:
                 c["fp" if got else "tn"] += 1
-                if lookalike:
+                if rule in lookalike_rules(rel, case):
                     c["lookalike_n"] += 1
                     c["lookalike_fp"] += got
             if expected != got:
                 errors.append({"rule": rule, "file": rel, "kind": "FN" if expected else "FP"})
-        c["recall"] = _rate(c["tp"], c["tp"] + c["fn"])
-        c["fp_rate"] = _rate(c["fp"], c["fp"] + c["tn"])
+        c["positives"] = c["tp"] + c["fn"]
+        c["negatives"] = c["fp"] + c["tn"]
+        c["recall"] = _rate(c["tp"], c["positives"])
+        c["fp_rate"] = _rate(c["fp"], c["negatives"])
         c["lookalike_fp_rate"] = _rate(c["lookalike_fp"], c["lookalike_n"])
+        c["in_scope_recall"] = _rate(c["in_scope_tp"], c["in_scope_tp"] + c["in_scope_fn"])
         per_rule[rule] = c
 
-    total = {k: sum(c[k] for c in per_rule.values()) for k in ("tp", "fn", "fp", "tn")}
-    look_fp = sum(c["lookalike_fp"] for c in per_rule.values())
-    look_n = sum(c["lookalike_n"] for c in per_rule.values())
+    keys = ("tp", "fn", "fp", "tn", "lookalike_fp", "lookalike_n", "in_scope_tp", "in_scope_fn")
+    total = {k: sum(c[k] for c in per_rule.values()) for k in keys}
     overall = {
         **total,
+        "positives": total["tp"] + total["fn"],
+        "negatives": total["fp"] + total["tn"],
         "recall": _rate(total["tp"], total["tp"] + total["fn"]),
         "fp_rate": _rate(total["fp"], total["fp"] + total["tn"]),
-        "lookalike_fp_rate": _rate(look_fp, look_n),
+        "lookalike_fp_rate": _rate(total["lookalike_fp"], total["lookalike_n"]),
+        "in_scope_recall": _rate(total["in_scope_tp"], total["in_scope_tp"] + total["in_scope_fn"]),
         "clean_files_with_any_finding": sum(
             1 for rel, case in cases.items() if not case["expect"] and reported.get(rel)
         ),
         "clean_files": sum(1 for case in cases.values() if not case["expect"]),
+        "defective_files": sum(1 for case in cases.values() if case["expect"]),
     }
     below = [
         r
         for r, c in per_rule.items()
-        if (c["recall"] is not None and c["recall"] < 0.8)
-        or (c["fp_rate"] is not None and c["fp_rate"] > 0.1)
+        if (c["recall"] is not None and c["recall"] < RECALL_TARGET)
+        or (c["fp_rate"] is not None and c["fp_rate"] > FP_RATE_TARGET)
     ]
     return {
         "files": len(cases),
@@ -145,6 +180,130 @@ def evaluate(cases: dict) -> dict:
         "rules_below_target": below,
         "errors": sorted(errors, key=lambda e: (e["rule"], e["file"])),
     }
+
+
+RECALL_TARGET = 0.8  # BO-3: at least 80% recall
+FP_RATE_TARGET = 0.1  # BO-3: a false-positive rate of no more than 10%
+
+
+def _calc(num: int, den: int) -> str:
+    return f"{num}/{den} = {num / den:.2%}" if den else f"{num}/0 (no cases)"
+
+
+def bo3_decision(result: dict) -> dict:
+    """Compare a result with BO-3. "Met" needs the overall recall and false-positive rate on
+    target and no rule below target; a weak rule is never averaged away. Every shortfall is
+    listed with its counts and calculation."""
+    o = result["overall"]
+    failures = []
+    if o["recall"] is None or o["recall"] < RECALL_TARGET:
+        failures.append(
+            {"scope": "overall", "metric": "recall", "calculation": _calc(o["tp"], o["positives"])}
+        )
+    if o["fp_rate"] is None or o["fp_rate"] > FP_RATE_TARGET:
+        failures.append(
+            {"scope": "overall", "metric": "fp_rate", "calculation": _calc(o["fp"], o["negatives"])}
+        )
+    for rule, c in result["per_rule"].items():
+        if c["recall"] is not None and c["recall"] < RECALL_TARGET:
+            failures.append(
+                {"scope": rule, "metric": "recall", "calculation": _calc(c["tp"], c["positives"])}
+            )
+        if c["fp_rate"] is not None and c["fp_rate"] > FP_RATE_TARGET:
+            failures.append(
+                {"scope": rule, "metric": "fp_rate", "calculation": _calc(c["fp"], c["negatives"])}
+            )
+    lookalike_above = {
+        rule: _calc(c["lookalike_fp"], c["lookalike_n"])
+        for rule, c in result["per_rule"].items()
+        if c["lookalike_fp_rate"] is not None and c["lookalike_fp_rate"] > FP_RATE_TARGET
+    }
+    return {
+        "targets": {"recall_at_least": RECALL_TARGET, "fp_rate_at_most": FP_RATE_TARGET},
+        "overall_recall": _calc(o["tp"], o["positives"]),
+        "overall_fp_rate": _calc(o["fp"], o["negatives"]),
+        "overall_in_scope_recall": _calc(o["in_scope_tp"], o["in_scope_tp"] + o["in_scope_fn"]),
+        "failures": failures,
+        "lookalike_fp_rate_above_target": lookalike_above,
+        "status": "Met" if not failures else "Not Met",
+    }
+
+
+def dataset_check(cases: dict, others: dict[str, dict], minimum: int = 10) -> list[str]:
+    """Problems that make a split unfit for the final BO-3 run, found without running STATIC:
+    fewer than ``minimum`` positives or look-alike negatives for a rule, a case without
+    provenance, a label that is not a STATIC rule, code that does not parse, or a case whose
+    code also appears in another split."""
+    import ast
+
+    problems = []
+    positives: dict[str, int] = defaultdict(int)
+    lookalikes: dict[str, int] = defaultdict(int)
+    seen = {
+        _normal(case["code"]): name
+        for name, split in others.items()
+        for case in split.values()
+        if case["code"].strip()
+    }
+    for rel, case in cases.items():
+        for rule in case["expect"]:
+            positives[rule] += 1
+        for rule in lookalike_rules(rel, case):
+            lookalikes[rule] += 1
+        unknown = set(case["expect"]) - set(STATIC_RULES)
+        if unknown:
+            problems.append(f"{rel}: unknown rules {sorted(unknown)}")
+        if not case.get("provenance"):
+            problems.append(f"{rel}: no provenance")
+        try:
+            ast.parse(case["code"])
+        except SyntaxError:
+            problems.append(f"{rel}: does not parse")
+        if case["code"].strip() and _normal(case["code"]) in seen:
+            problems.append(f"{rel}: same code as a case in {seen[_normal(case['code'])]}")
+    for rule in STATIC_RULES:
+        if positives[rule] < minimum:
+            problems.append(f"{rule}: {positives[rule]} positives, fewer than {minimum}")
+        if lookalikes[rule] < minimum:
+            problems.append(
+                f"{rule}: {lookalikes[rule]} look-alike negatives, fewer than {minimum}"
+            )
+    return problems
+
+
+def _normal(code: str) -> str:
+    return "\n".join(line.rstrip() for line in code.strip().splitlines())
+
+
+def dataset_counts(cases: dict) -> dict:
+    """Positives and look-alike negatives per rule, and the totals."""
+    per_rule = {
+        rule: {
+            "positives": sum(rule in c["expect"] for c in cases.values()),
+            "lookalike_negatives": sum(rule in lookalike_rules(r, c) for r, c in cases.items()),
+        }
+        for rule in STATIC_RULES
+    }
+    return {
+        "files": len(cases),
+        "defective_files": sum(1 for c in cases.values() if c["expect"]),
+        "clean_files": sum(1 for c in cases.values() if not c["expect"]),
+        "per_rule": per_rule,
+    }
+
+
+def dataset_hash(cases: dict) -> str:
+    return hashlib.sha256(json.dumps(cases, sort_keys=True).encode()).hexdigest()
+
+
+def file_exists(path: str | Path) -> bool:
+    return datasets.exists(path)
+
+
+def now_utc() -> str:
+    from datetime import UTC, datetime
+
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def environment() -> dict:

@@ -58,3 +58,7 @@ def make_dir(path: str | Path) -> Path:
 
 def read_json(path: str | Path) -> dict:
     return json.loads(Path(path).read_text())
+
+
+def exists(path: str | Path) -> bool:
+    return Path(path).exists()
