@@ -1,11 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "services": {
-    "backend": {
-      "root": "backend",
-      "framework": "fastapi",
-      "entrypoint": "app.main:app"
-    },
     "frontend": {
       "root": "frontend",
       "framework": "vite",
@@ -14,8 +9,14 @@
       "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
     }
   },
+  "headers": [
+    {
+      "source": "/api/(.*)",
+      "headers": [{ "key": "Cache-Control", "value": "no-store" }]
+    }
+  ],
   "rewrites": [
-    { "source": "/api/(.*)", "destination": { "service": "backend" } },
+    { "source": "/api/:path*", "destination": "https://codeaudit-api.up.railway.app/api/:path*" },
     { "source": "/(.*)", "destination": { "service": "frontend" } }
   ]
 }

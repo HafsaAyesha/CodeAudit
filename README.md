@@ -15,14 +15,14 @@ Live deployment: <https://codeaudit-seven.vercel.app>
 
 | Part | Technology | Hosting |
 |---|---|---|
-| Frontend | React 19, Vite, Axios, React Router | Vercel service `frontend` |
-| Backend API | Python 3.12, FastAPI, SQLAlchemy, Alembic | Vercel service `backend` (Python function) |
-| Analysis worker | Celery, from `backend/Dockerfile` | Railway (Docker) |
-| Database | PostgreSQL | Neon (Vercel Storage) |
-| Job queue | Redis | Upstash (Vercel Storage) |
+| Frontend | React 19, Vite, Axios, React Router | Vercel |
+| Backend API | Python 3.12, FastAPI, SQLAlchemy, Alembic | Railway (Docker, `backend/Dockerfile`) |
+| Analysis worker | Celery, same image | Railway (Docker) |
+| Database | PostgreSQL 17 | Railway |
+| Job queue | Redis 8 | Railway |
 
-Both services share one domain: Vercel routes `/api/*` to the API and everything else to the
-frontend, so the session cookie stays first-party. Vite's dev server does the same locally.
+The browser sees one domain: Vercel serves the frontend and forwards `/api/*` to the API on
+Railway, so the session cookie stays first-party. Vite's dev server does the same locally.
 Scans, AI fixes and validations run in the worker; the API only queues them.
 
 ```
@@ -36,7 +36,7 @@ docs/       Project documents and design references (screen mockups)
 | Document | What it covers |
 |---|---|
 | [User manual](docs/user-manual/README.md) | Using the application, with screenshots |
-| [Deployment guide](docs/deployment/README.md) | Vercel, the Railway worker, the GitHub App and every environment variable |
+| [Deployment guide](docs/deployment/README.md) | Railway (API, worker, PostgreSQL, Redis), the Vercel frontend, the GitHub App and every environment variable |
 | [API reference](docs/api/reference.md) | Every endpoint, generated from FastAPI ([OpenAPI JSON](docs/api/openapi.json)) |
 | [Test report](docs/test-report.md) | Test results against each SRS functional requirement |
 | [Analysers](docs/analysers.md) | The rules each analyser checks |
