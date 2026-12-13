@@ -1,0 +1,111 @@
+{
+ "split": "heldout_v2",
+ "sha256": "5e66b8eaa87e57d8efd227b3a57a49f0a27fe516b4522fa18e948fce1767145f",
+ "hash_of": "json.dumps(cases, sort_keys=True), as recorded in each result's versions.dataset_sha256",
+ "frozen_at": "2026-12-13",
+ "rules_frozen_at": "main 661559c (no STATIC rule change in Phase 12)",
+ "counts": {
+  "files": 484,
+  "defective_files": 240,
+  "clean_files": 244,
+  "per_rule": {
+   "CA-SEC-001": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   },
+   "CA-SEC-002": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   },
+   "CA-SEC-003": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   },
+   "CA-SEC-004": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   },
+   "CA-SEC-005": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   },
+   "CA-SEC-006": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   },
+   "CA-SEC-007": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   },
+   "CA-SEC-008": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   },
+   "CA-BUG-001": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   },
+   "CA-BUG-002": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   },
+   "CA-BUG-003": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   },
+   "CA-BUG-004": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   },
+   "CA-BUG-005": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   },
+   "CA-BUG-006": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   },
+   "CA-BUG-007": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   },
+   "CA-BUG-008": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   },
+   "CA-BUG-009": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   },
+   "CA-BUG-010": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   },
+   "CA-BUG-011": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   },
+   "CA-REL-001": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   },
+   "CA-REL-002": {
+    "positives": 12,
+    "lookalike_negatives": 10
+   },
+   "CA-REL-003": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   },
+   "CA-REL-004": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   },
+   "CA-REL-005": {
+    "positives": 10,
+    "lookalike_negatives": 10
+   }
+  }
+ },
+ "note": "Frozen before any evaluation. Do not edit the split; a change needs a new split."
+}
