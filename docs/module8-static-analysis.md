@@ -258,6 +258,7 @@ The SDS defines `findings.evidence` as JSONB without fixing its keys, so `flow` 
 | `tests/unit/test_redaction.py` | Phase 4: redaction of message, anchor, snippet and nested evidence; error text quoted or not; crash frames without the message; CA-SEC-004 on and off with the documented limits; tokens in comments beside a literal and repeated on another line; idempotency; fix validation findings, analyser failures and crashes |
 | `tests/integration/test_static_pipeline.py` | The real STATIC through M5, M7 and M13: parse failures, analyser failure, coverage, Fixed status, diff-aware targets, PR comments, redaction in the database, API (list and detail), CSV and JSON exports and GitHub, with CA-SEC-004 on and off, an unquoted secret in a tool error masked in the run record, warning and debug log, an analyser crash whose message never reaches the logs at debug level, and one finding for a mutable default with STATIC and SE_STANDARDS |
 | `tests/unit/test_analysers.py` | The fixture repository, plugin isolation and duplicate module names |
+| `tests/unit/test_per5_benchmark.py` | Phase 11: no tool starts after the deadline (fake clock), each tool's timeout is the time left, the benchmark uses Module 7's limit; the repository has exactly 300 files; CPU, CPU quota, memory, storage, Python and worker-name deviations; missing model, skipped and failed analysers; acceptance exits 1 when unmet; a valid result is saved and printed unchanged |
 
 ## 6. BO-3 accuracy (measured 9 December 2026)
 
@@ -320,34 +321,64 @@ These figures meet BO-3 overall. They are not a final benchmark: before submissi
 
 The figures above were measured on 9 December, before this change, so they do not validate it. The held-out split has since been inspected, so it cannot serve as the fresh held-out evaluation. CA-SEC-002, and with it the CA-SEC-001 and CA-SEC-003 constant handling, needs a fresh BO-3 run on a new, unseen held-out split. That run belongs to the planned evaluation phase and must evaluate the merged head of PR #34 or a later commit, because it includes both `8b22edc` and the follow-up fix. The acceptance thresholds are unchanged, and no new result is claimed here.
 
-## 7. PER-5 performance (measured 9 December 2026)
+## 7. PER-5 performance
 
-**Command.** `taskset -c 0,1 uv run python -m pipeline.bench_static`
+**Status: Not Met.** PER-5 is met only by an acceptance run on the OE-6 scan worker with all four analysers operational. That run has not been made. Every run so far is development evidence.
 
-**Repository.** 300 generated files (10 packages of 30 modules) with 45,301 lines, about 151 per file. The files import each other, and about one function in ten has a Module 8 defect.
+**Requirement.** PER-5: "On the scan-worker environment in OE-6, a full scan with all four analysis modules of a repository with up to 300 Python files shall complete within 10 minutes." OE-6: at least 2 vCPUs, 4 GB RAM and 10 GB of temporary storage.
 
-**Results:**
+**Deadline.** The benchmark gives the analysers the same deadline a scan worker does: Module 7's `SCAN_TIME_LIMIT_SECONDS` (30 minutes), counted from the start. Module 8 sets no deadline of its own. PER-5's 10 minutes is checked on the result, not enforced by the scan.
+
+**Repository.** `pipeline.bench_static` generates the same repository on every run:
+
+- 300 Python files: 10 packages, each with an `__init__.py` and 29 modules, about 137 lines per module.
+- Each module has imports (the standard library, the previous module and a package in the layer below), a class with methods, seven clean functions and one seeded defect.
+- The eight defect kinds rotate: SQL built from an f-string, an unclosed file, a mutable default with a bare except, `is` with a literal plus unreachable code, `eval`, `subprocess` with `shell=True`, `pickle.loads` and `yaml.load`.
+- The packages map to three layers (api, service, data). One import goes against the allowed direction and one module cycle is seeded, so ARCHITECTURE has work to do.
+
+**What every run records.**
+
+- Environment: declared worker name, Python, platform, host name, CPUs available, total and the cgroup CPU quota, cgroup memory limit, physical memory, effective memory, free workspace space and tool versions.
+- Configuration: the analysers run, the rule settings, the thresholds, the architecture map, the target files and the scan time limit.
+- Each step's duration (index, each analyser, aggregation), their total, and wall-clock time.
+- Peak memory of the benchmark process and of the largest tool process (Linux).
+- Findings per analyser and after aggregation, and files covered per analyser.
+- Each analyser's status (operational, skipped with the reason, or failed with the error) and whether the ML model was installed and loaded.
+
+**Acceptance mode.** `--acceptance` lists every deviation under `deviations`:
+
+- an analyser that was skipped, failed or not run;
+- the ML model not installed, or installed but not loading and running;
+- a file count other than 300;
+- total or wall-clock time over 600 s;
+- `--environment` not naming the OE-6 worker (it must start with "OE-6");
+- fewer than 2 CPUs (affinity, or the cgroup CPU quota when that is lower);
+- less than 4096 MB memory (the cgroup limit when one is set, otherwise physical RAM);
+- less than 10 GB free in the workspace directory;
+- Python other than 3.12, which is what the worker image uses;
+- an analysis tool not installed.
+
+`per5_status` is "Met" only with no deviation; otherwise it is "Not Met" and the command exits 1. The result file is the run's complete output, written as produced. A run without `--acceptance` is marked "development" and never sets `per5_met`.
+
+**Acceptance run (still to do).** On the OE-6 worker, from the image built with `--build-arg WITH_ML=1` and with the trained model installed:
+
+    uv run python -m pipeline.bench_static --acceptance --environment "OE-6 worker <id>" --out results/per5_oe6.json
+
+Commit that file unchanged and record it in the test report.
+
+**Development run (13 December 2026).** File: `backend/pipeline/results/per5_development.json`. Command: `python -m pipeline.bench_static --acceptance --environment "development container (not the OE-6 worker)"`. It ran on Python 3.12.3 in the development container (4 CPUs, 16 GB, not capped).
 
 | Step | Time |
 |---|---|
-| Index | 0.4 s |
-| STATIC (all four tools) | 11.1 s |
-| ARCHITECTURE | under 0.1 s |
-| SE_STANDARDS | 3.7 s |
-| **Total** | **15.3 s** |
+| Index | 0.46 s |
+| STATIC (all four tools) | 11.15 s |
+| ARCHITECTURE | under 0.01 s |
+| SE_STANDARDS | 3.22 s |
+| Aggregation | 0.23 s |
+| **Wall clock** | **15.08 s** |
 
-The 10-minute limit is 600 s. Peak memory was 131 MB for the largest tool process and 119 MB for the benchmark process.
+41,008 lines. 470 STATIC findings across 12 rules, 3 ARCHITECTURE findings, 4,976 after aggregation. Peak memory 136 MB.
 
-**Limits:**
+Verdict: Not Met, exit status 1. Deviations: ML skipped (no trained model), and not the OE-6 worker. This is not acceptance evidence.
 
-- **CPU:** the run was pinned to 2 CPUs of the development container, not the OE-6 worker itself.
-- **Memory:** it was not capped at 4 GB.
-- **ML:** the analyser was skipped because no trained model is installed, so "all four analysers" is not yet shown.
-
-The margin is large, so running the tools in parallel is not needed. These runs are development evidence only and do not meet PER-5.
-
-**Acceptance run (still to do).** On the OE-6 worker itself, with the ML model installed:
-
-    uv run python -m pipeline.bench_static --acceptance --out results/per5_oe6.json
-
-It runs all four analysers and records the CPU count, cgroup memory limit, Python and tool versions, each analyser's time, peak memory and any failure. Every deviation from PER-5 (an analyser skipped or failed, CPUs not 2, memory limit not 4 GB, Python not 3.12, over 600 s) is listed under `deviations`, `per5_met` is set, and the command exits 1 unless PER-5 is met. Commit the result file and record it in the test report.
+The 9 December run (`per5_benchmark.json`, 15.3 s, from the earlier version of the script) is kept as it was produced.

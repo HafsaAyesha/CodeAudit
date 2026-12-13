@@ -294,7 +294,7 @@ module, with test files). Summary:
 | PER-2 sort/filter 2,000 findings within 2 s | Not measured | Server-side filtering, no pagination |
 | PER-3 archive validation within 5 s | Measured locally | Phase 10: validation and save of a small archive took 23 ms after the last part arrived. Not measured with a 50 MB archive on Vercel |
 | PER-4 Queued within 5 s | Implemented | Not measured |
-| PER-5 300 files, 4 analysers, 10 min | Measured locally, 3 of 4 analysers | 9 Dec 2026: 300 generated files (45,301 lines) in 15.3 s pinned to 2 CPUs (STATIC 11.1 s); ML skipped (no model). Not measured on the OE-6 worker. docs/module8-static-analysis.md |
+| PER-5 300 files, 4 analysers, 10 min | Not Met: measured locally, 3 of 4 analysers | 13 Dec 2026: 300 generated files in 15.1 s on Python 3.12.3 in the development container; ML skipped (no model). The acceptance run on the OE-6 worker has not been made. docs/module8-static-analysis.md section 7 |
 | PER-6 export 2,000 findings within 5 s | Not measured | |
 | SEC-1 no cross-account access | Partly verified | Module 1 endpoints fully covered (Phases 9 and 10: profile, settings, GitHub, local repositories, upload IDs, provider keys, project handoff); projects covered; scans, findings, fixes, validations not yet swept |
 | SEC-2 TLS everywhere | Implemented | Vercel HTTPS, `rediss://`, providers over HTTPS |

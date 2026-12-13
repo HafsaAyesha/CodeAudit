@@ -25,10 +25,12 @@ from collections import defaultdict
 from pathlib import Path
 
 from app.business.rules.catalogue import DEFAULT_THRESHOLDS, RULES
+from app.business.services.analysis.aggregator import normalise
 from app.business.services.analysis.analysers.static import StaticAnalyser
 from app.business.services.analysis.base import AnalysisContext
 from app.business.services.analysis.index import build_index
-from app.business.services.analysis.redaction import mask_strings
+from app.business.services.analysis.redaction import mask_strings, redact
+from app.core.config import get_settings
 from app.persistence.filesystem import datasets
 from app.persistence.filesystem import workspace as fs
 from app.persistence.static_tools import runner
@@ -145,9 +147,53 @@ def evaluate(cases: dict) -> dict:
     }
 
 
-def benchmark(files: dict[str, str], analysers: list) -> dict:
-    """PER-5: run analysers on a generated repository and time each one."""
-    with fs.temporary_directory("codeaudit-per5-") as root:
+def environment() -> dict:
+    """The machine a PER-5 run is on, as the run sees it. Recorded with every result."""
+    cgroup = runner.memory_limit_mb()
+    available, total = runner.cpu_counts()
+    physical = runner.physical_memory_mb()
+    return {
+        "python": platform.python_version(),
+        "python_implementation": platform.python_implementation(),
+        "platform": platform.platform(),
+        "hostname": platform.node(),
+        "cpus_available": available,  # CPUs this process may run on
+        "cpus_total": total,
+        "cpu_quota": runner.cpu_quota(),  # cgroup CPU limit in CPUs, None when there is none
+        "memory_limit_mb": cgroup,  # cgroup limit, None when there is none
+        "physical_memory_mb": physical,
+        # The memory the scan can use: the cgroup limit when one is set, otherwise the RAM.
+        "effective_memory_mb": cgroup if cgroup is not None else physical,
+        "workspace_free_mb": fs.workspace_free_mb(),
+        "tools": tool_versions(TOOLS),
+    }
+
+
+def peak_memory_mb() -> dict:
+    """Peak resident memory of this process and of its largest finished child (a tool), in MB.
+    Linux reports ru_maxrss in KB; where the resource module is missing it is not supported."""
+    try:
+        import resource
+    except ImportError:  # not available on this platform
+        return {"supported": False}
+    return {
+        "supported": True,
+        "benchmark_process": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024,
+        "largest_tool_process": resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024,
+    }
+
+
+def benchmark(files: dict[str, str], analysers: list, architecture: dict | None = None) -> dict:
+    """PER-5: index a generated repository, run the analysers on every file as a full scan
+    does, normalise the findings as Module 13 does, and time each step. A failing analyser is
+    recorded and the others still run; nothing is retried or left out.
+
+    The analysers get the same deadline a scan worker gives them: Module 7's scan time limit
+    (SCAN_TIME_LIMIT_SECONDS), counted from the start. The benchmark sets no deadline of its
+    own; PER-5's 10 minutes is checked on the result."""
+    wall = time.monotonic()
+    deadline = wall + get_settings().scan_time_limit_seconds
+    with fs.temporary_directory("codeaudit-per5-", in_workspace=True) as root:
         paths = _materialise(root, {rel: {"code": code} for rel, code in files.items()})
         started = time.monotonic()
         index = build_index(root, paths)
@@ -158,10 +204,13 @@ def benchmark(files: dict[str, str], analysers: list) -> dict:
             target_files=paths,
             rule_settings={},
             thresholds=dict(DEFAULT_THRESHOLDS),
-            architecture={},
+            architecture=architecture or {},
+            deadline=deadline,
         )
         counts: dict = {}
+        covered: dict[str, int] = {}
         failures: dict[str, str] = {}
+        results: dict = {}
         for analyser in analysers:
             started = time.monotonic()
             try:
@@ -171,17 +220,35 @@ def benchmark(files: dict[str, str], analysers: list) -> dict:
                 failures[analyser.id] = f"{type(exc).__name__}: {mask_strings(str(exc))}"
                 continue
             timings[analyser.id] = round(time.monotonic() - started, 2)
+            results[analyser.id] = result.findings
             counts[analyser.id] = len(result.findings)
+            covered[analyser.id] = len(result.covered_files)
             if analyser.id == "STATIC":
                 by_rule: dict[str, int] = defaultdict(int)
                 for f in result.findings:
                     by_rule[f.rule_id] += 1
                 counts["STATIC_by_rule"] = dict(sorted(by_rule.items()))
+        started = time.monotonic()
+        redact(index, results)
+        normalised = normalise(results, {})
+        timings["aggregation"] = round(time.monotonic() - started, 2)
+        parse_failures = len(index.parse_failures)
     return {
         "files": len(files),
+        "parsed_files": len(paths) - parse_failures,
         "lines": sum(code.count("\n") for code in files.values()),
+        "configuration": {
+            "analysers": [a.id for a in analysers],
+            "rule_settings": "defaults (every rule enabled, default severities)",
+            "thresholds": dict(DEFAULT_THRESHOLDS),
+            "architecture": architecture or {},
+            "target_files": "every file (full scan)",
+            "scan_time_limit_seconds": get_settings().scan_time_limit_seconds,
+        },
         "seconds": timings,
         "total_seconds": round(sum(timings.values()), 2),
-        "findings": counts,
+        "elapsed_seconds": round(time.monotonic() - wall, 2),
+        "covered_files": covered,
+        "findings": {**counts, "after_aggregation": len(normalised)},
         "failures": failures,
     }

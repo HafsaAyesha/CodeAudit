@@ -121,6 +121,37 @@ CGROUP_MEMORY_FILES = (
 )
 
 
+def physical_memory_mb(path: str = "/proc/meminfo") -> int | None:
+    """Total RAM of the machine in MB (MemTotal), or None where it cannot be read."""
+    try:
+        with open(path) as fh:
+            for line in fh:
+                if line.startswith("MemTotal:"):
+                    return int(line.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def cpu_counts() -> tuple[int, int | None]:
+    """CPUs this process may run on (its affinity) and CPUs the machine has."""
+    return len(os.sched_getaffinity(0)), os.cpu_count()
+
+
+def cpu_quota(path: str = "/sys/fs/cgroup/cpu.max") -> float | None:
+    """The cgroup v2 CPU quota of this process in CPUs ("200000 100000" is 2.0), or None when
+    there is no quota or it cannot be read. A quota caps CPU time even when more CPUs are
+    visible to the process."""
+    try:
+        with open(path) as fh:
+            quota, period = fh.read().split()[:2]
+    except (OSError, ValueError):
+        return None
+    if quota == "max" or not quota.isdigit() or not period.isdigit() or int(period) == 0:
+        return None
+    return round(int(quota) / int(period), 2)
+
+
 def memory_limit_mb(paths: tuple[str, ...] = CGROUP_MEMORY_FILES) -> int | None:
     """The cgroup memory limit of this process (the worker's RAM cap), or None if unlimited.
 
