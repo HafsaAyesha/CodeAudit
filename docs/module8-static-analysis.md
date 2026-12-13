@@ -39,6 +39,7 @@ and no claim is made that they are found:
 - **CA-SEC-003.** This covers `os.system`, `os.popen`, `subprocess.getoutput` and `getstatusoutput`, and the `subprocess` calls with `shell=True`, but only for non-constant commands. Bandit B602 and B605 only confirm. `os.popen2` to `popen4` are Python 2 and are not claimed.
 - **CA-SEC-004.**
   - The AST check covers a string of 8 or more characters, with no spaces and not a placeholder, used with a secret-looking name in an assignment, keyword argument, default, dict value or comparison.
+  - A placeholder is a known word (`changeme`, `example` and others), or a whole value in an instructional shape (Phase 12 correction): `<your-api-key>`, `${DB_PASSWORD}`, `{{ secret }}`, `{api_key}`, `%(password)s`, a masked value such as `********` or `xxxx-xxxx`, `your-api-key` / `YOUR_TOKEN`, `api_key_here`, and `replace-me` / `insert_your_key`. Only the whole value is matched, so a real secret that contains one of these words is still reported.
   - detect-secrets runs every plugin. Its high-entropy plugins count only on a line that has a secret word.
   - Bandit B105 to B107 only confirm.
   - A test plants one secret for each of the 17 detect-secrets plugin families and checks that each is found and masked.
@@ -46,9 +47,10 @@ and no claim is made that they are found:
   - The AST check covers `pickle.load(s)`, `marshal.load(s)`, `dill.loads`, and `yaml.load` / `yaml.load_all` without a safe Loader.
   - Bandit B301, B302 and B506 still create findings, so `pandas.read_pickle`, `shelve.open`, `jsonpickle.decode`, `dill.load` and `pickle.Unpickler` are found only through Bandit.
 - **CA-SEC-007.**
-  - The AST check covers `random.random`, `randint`, `choice`, `choices`, `randrange`, `getrandbits`, `sample`, `uniform`, `triangular`, `randbytes` and `Random`, but only when the value flows (within 4 parent nodes) into a name containing token, password, secret, key, nonce, salt, otp or session.
+  - The AST check covers `random.random`, `randint`, `choice`, `choices`, `randrange`, `getrandbits`, `sample`, `uniform`, `triangular`, `randbytes` and `Random`, but only when the value flows (within 4 parent nodes) into a name with one of the words token, password, secret, key, nonce, salt, otp or session.
   - Bandit B311 only confirms.
-  - A name such as `sort_key` is a known false positive (see section 6).
+  - The name is split into words at underscores, dots, digits and camelCase (Phase 12 correction). A security word must be a whole word (`session_id`, `sessionKey`, `reset_tokens`), or end a word whose start is a known prefix (`apikey`, `authtoken`, `csrftoken`). A name that only contains the letters, such as `keyboard_layout`, `monkey` or `tokenizer`, is not reported.
+  - A name such as `sort_key` is still a known false positive: "key" is a whole word in it.
 - **CA-BUG-007.**
   - It reports the first statement after `return`, `raise`, `break` or `continue`, and only the first one in that block.
   - It also reports the first statement after a compound statement that cannot complete normally, and the message names the construct and its line:
@@ -128,16 +130,24 @@ All three techniques are intra-procedural (LI-2). Nothing in the repository is i
   - **Loops.** Loop bodies are iterated to a fixed point. States only grow and are finite (one definition per statement), so this always terminates. The back edge carries every state seen in the body, which may over-approximate but never misses a value.
   - The answer is "may": a sink is unsafe if any reaching value is unsafe, and constant only if every reaching value is proven constant.
   - **CA-SEC-002.** The finding is on the execute line. `evidence.flow` holds `name`, `line` (the first line that formats non-constant text into the SQL) and `lines` (every such line). `q += " LIMIT 1"` adds only constant text, so it is not such a line, and constant SQL built with `+=` is not reported.
+  - **Constant composition (Phase 12 correction).** SQL composed only of constants is not reported: string constants, local names that hold a constant on every path, and module-level names assigned only a string constant (never through `global`, an import, a loop or `+=`, and not shadowed by a parameter or local), joined with `+`, `%`, f-strings or `str.format`. Anything else may vary and is reported as before. SQL words are still looked for only in the literal text of the expression, so `execute(BASE + name)` with every SQL word inside `BASE` is not reported (unchanged limit).
   - **Bandit B608.** Bandit's result on a line in `evidence.flow.lines` joins that execute-line finding, and its result on the execute line itself joins the same finding. A B608 result anywhere else, such as SQL-like text in a log call, is dropped and never merged into an unrelated finding.
   - **Limits.** A second variable is not followed (`a = f"..."; b = a; execute(b)` is not reported), nor a value built in another function (`execute(build(x))`). `q = q + x` is a plain assignment, not followed through `q`'s earlier value. `del` is ignored.
   - `tests/unit/test_static_flow.py` covers each of these.
-- **Resource release (CA-REL-003).** The resource calls are `open`, `io.open`, `socket.socket` and `sqlite3.connect`, also through import aliases (`from sqlite3 import connect`). Only a result assigned to a plain name (`x = ...` or `x: T = ...`) is checked. It is not reported only when one of these approved patterns holds:
+- **Resource release (CA-REL-003).** The resource calls are `open`, `io.open`, `socket.socket` and `sqlite3.connect`, also through import aliases (`from sqlite3 import connect`). A result assigned to a plain name (`x = ...` or `x: T = ...`) is not reported only when one of these approved patterns holds:
   - it is inside a `try` body whose `finally` calls `x.close()` unconditionally;
   - it is directly followed by such a `try`, by `with x:` or by `with closing(x):`;
   - it is acquired in the `with` statement itself (`with open(p) as x:`, `with closing(open(p)) as x:`);
   - it is directly followed by `return x`, `yield x` or `obj.attr = x` (ownership moves to the caller or the owning object).
 
-  Anything else is reported on the acquisition line. That includes a `close()` without `finally`, a close only in a branch, a conditional close in `finally`, a close in a nested function, and any statement between the acquisition and its protection, because an exception there leaks the resource. A whole-function search for `close()` is never used.
+  A result never assigned to a name (Phase 12 correction) is reported on the acquisition line when:
+  - a method is called on it, as in `open(p).read()` or `sqlite3.connect(db).execute(...)`, except `.close()` itself;
+  - it is passed as an argument or keyword to a function, as in `json.load(open(p))` or `csv.reader(open(p))`;
+  - it is discarded as a statement of its own: `open(p)`.
+
+  It is not reported when any expression around it is a `with` item (`with closing(open(p))`, `with io.TextIOWrapper(open(p, "rb"))`), or when it is passed to a class (a CapWords name such as `io.TextIOWrapper(open(p))` or `Reader(open(p))`), which is taken as handing it to an object that may close it. `return open(p)` and `yield open(p)` hand it to the caller, as before. Other inline uses (in a container, a comparison or a default) are not checked.
+
+  Anything else assigned to a name is reported on the acquisition line. That includes a `close()` without `finally`, a close only in a branch, a conditional close in `finally`, a close in a nested function, and any statement between the acquisition and its protection, because an exception there leaks the resource. A whole-function search for `close()` is never used.
 
   This is a supported-pattern check, not resource-lifetime or ownership analysis, and it cannot prove release on every path. Known limits, each pinned by `tests/unit/test_static_rel003.py`:
 
@@ -149,7 +159,8 @@ All three techniques are intra-procedural (LI-2). Nothing in the repository is i
   | Transfer into a constructor or container | `return Reader(x)`, `self.items.append(x)`, `self.items[k] = x` | Reported (false positive when the receiver closes it) |
   | Caller-side cleanup | a helper returns `x`; its caller never closes it | Not reported (false negative): the helper is not a known resource call |
   | Exception paths outside the patterns | closed in both `except` and `else` | Reported (false positive) |
-  | Resource used inline | `open(p).read()` | Not checked (false negative if `read()` raises) |
+  | Resource passed to a class | `Reader(open(p))`, `self.r = Reader(open(p))` | Not reported (false negative if the class does not close it) |
+  | Resource passed to a function that keeps and closes it | `make_reader(open(p))` where `make_reader` owns the file | Reported (false positive) |
 
   Storing into a container item (`obj[k] = x`) was accepted as a hand-over before Phase 6. It is not an approved pattern, so it is now reported like `append`.
 
@@ -269,6 +280,14 @@ The SDS defines `findings.evidence` as JSONB without fixing its keys, so `flow` 
 - BO-3 is not marked Met.
 
 The 9 December results below are history: that held-out split has been inspected and is now retired.
+
+**Phase 12 corrections (after the final run).** The owner kept BO-3 Not Met, and these defects were then corrected: the CA-REL-003 unassigned resource gap, the CA-SEC-004 angle-bracket placeholder, CA-SEC-002 constant composition, and CA-SEC-007 substring matching. The corrections are described in section 1 and in the CA-REL-003 section. They have **not** been evaluated on held-out data:
+
+- held-out v2 is spent, because its cases were inspected after the run;
+- a new, frozen held-out split is needed before any new BO-3 decision;
+- CA-BUG-008 is unchanged, with its accepted limits.
+
+The one label error found after the run is recorded separately and does not change the conclusion (report section 9).
 
 ### 9 December 2026 (history)
 
