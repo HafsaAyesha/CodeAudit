@@ -121,6 +121,12 @@ All three techniques are intra-procedural (LI-2). Nothing in the repository is i
 - **Control-flow rules.**
   - `_ends(stmt)` answers "can control reach the next statement?" for `if`, `try`, `with`, `match` and `while True`.
   - `_always_returns(body)` answers "does every path leave the function by return or raise?". It ignores dead code, so code that cannot run never causes a CA-BUG-006.
+- **Definite assignment for CA-BUG-008** (`_definite.py`, added 13 December 2026 after the Phase 12 corrections). For each function on its own, it follows every path from the start and reports the first read of each local name that some path reaches before the name is assigned. It adds to Pylint's E0601 and E0606: `+=` on an unbound name, a name assigned in only some `match` cases, a name assigned only in a `while` or `for` body, and a name assigned in `try` and read in a handler, in `finally`, or after a handler that does not leave the block. When both report the same line, the findings merge (sources `ast` and `pylint:...`).
+  - **Paths that stop.** `return`, `raise`, `break`, `continue`, `sys.exit`, `os._exit`, `exit`, `quit`, `os.abort`, a method call named `fail`, `skip`, `skipTest`, `xfail` or `abort`, and a call to a function of the same file that never returns (annotated `NoReturn` or `Never`, or with no `return` and no path to the end of its body).
+  - **Loops.** A `for` over a non-empty literal list or tuple, or over `range(N)` with a positive constant N, runs at least once. `while True` ends only by `break`. The `for` target read after the loop is not reported (a common idiom).
+  - **Conditions.** A second `if` with exactly the same condition as an earlier one is taken to go the same way. A `match` whose cases are all members of one class (`case Colour.RED`) may be exhaustive, so its no-match path is not assumed.
+  - **Not covered.** Module-level code and class bodies (Pylint checks those), reads inside nested functions, lambdas and classes, related conditions written differently (`if a:` then `if not a: return`), helpers in other files or methods that always raise unless named as above, and `with` blocks whose context manager suppresses exceptions.
+  - **Noise check (development evidence).** No findings on CodeAudit's own backend (232 files). On 808 files of installed libraries (Pylint, SQLAlchemy, FastAPI, Celery, Bandit, Alembic) it reported 85 reads. The ones sampled are paths that are possibly unbound to a static reader, mostly after a handler that calls a helper from another file that always raises.
 - **Limited one-step reaching-value analysis** (`_flow.py`). This is not taint analysis and not interprocedural data flow. For a plain name used at a sink, it finds the assignments in the same scope that can reach that use:
   - **Scope.** The innermost function, class body or module. Nested function and class bodies are never entered. Module-level code is its own scope, and a class body is its own scope: a class attribute is not a local of its methods.
   - **Unknown values.** Parameters, globals, closure variables, names used inside a lambda, comprehension variables (except in a comprehension's first iterable, which Python evaluates in the enclosing scope: `g(c)` in `[x for c in g(c)]` sees the outer `c`), `for` targets, `with ... as`, `except ... as`, match captures, unpacking (`a, b = ...`), imports and call results are unknown. An unknown value is never treated as constant.
@@ -285,7 +291,7 @@ The 9 December results below are history: that held-out split has been inspected
 
 - held-out v2 is spent, because its cases were inspected after the run;
 - a new, frozen held-out split is needed before any new BO-3 decision;
-- CA-BUG-008 is unchanged, with its accepted limits.
+- CA-BUG-008 was unchanged by the corrections. It was expanded afterwards, on the owner's instruction, by the definite-assignment check in section 2. That expansion has not been evaluated on held-out data either. On development evidence it finds every CA-BUG-008 case in the development split (3/3, previously 2/3) and the retired 9 December split (4/4), with no new false positives on either.
 
 The one label error found after the run is recorded separately and does not change the conclusion (report section 9).
 
