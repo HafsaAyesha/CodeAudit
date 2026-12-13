@@ -1,0 +1,764 @@
+{
+  "split": "heldout_v2",
+  "final": true,
+  "retired": null,
+  "evaluated_at": "2026-12-13T02:49:09+00:00",
+  "versions": {
+    "python": "3.12.3",
+    "analyser": "STATIC 1.0",
+    "tools": {
+      "bandit": "1.9.4",
+      "detect-secrets": "1.5.0",
+      "pylint": "4.1.4",
+      "mypy": "2.4.1"
+    },
+    "rule_settings": "defaults (every STATIC rule enabled, default severities)",
+    "rules": {
+      "CA-SEC-001": "CRITICAL",
+      "CA-SEC-002": "HIGH",
+      "CA-SEC-003": "HIGH",
+      "CA-SEC-004": "CRITICAL",
+      "CA-SEC-005": "HIGH",
+      "CA-SEC-006": "MEDIUM",
+      "CA-SEC-007": "MEDIUM",
+      "CA-SEC-008": "HIGH",
+      "CA-BUG-001": "HIGH",
+      "CA-BUG-002": "HIGH",
+      "CA-BUG-003": "HIGH",
+      "CA-BUG-004": "HIGH",
+      "CA-BUG-005": "MEDIUM",
+      "CA-BUG-006": "MEDIUM",
+      "CA-BUG-007": "LOW",
+      "CA-BUG-008": "HIGH",
+      "CA-BUG-009": "MEDIUM",
+      "CA-BUG-010": "MEDIUM",
+      "CA-BUG-011": "MEDIUM",
+      "CA-REL-001": "LOW",
+      "CA-REL-002": "MEDIUM",
+      "CA-REL-003": "MEDIUM",
+      "CA-REL-004": "MEDIUM",
+      "CA-REL-005": "MEDIUM"
+    },
+    "thresholds": {
+      "max_function_lines": 50,
+      "max_class_lines": 300,
+      "max_module_lines": 1000,
+      "max_nesting": 5,
+      "max_complexity": 10,
+      "min_duplicate_lines": 4,
+      "docstrings_required": [
+        "CLASS",
+        "PUBLIC_FUNCTION"
+      ]
+    },
+    "dataset_sha256": "5e66b8eaa87e57d8efd227b3a57a49f0a27fe516b4522fa18e948fce1767145f"
+  },
+  "counts": {
+    "files": 484,
+    "defective_files": 240,
+    "clean_files": 244,
+    "per_rule": {
+      "CA-SEC-001": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      },
+      "CA-SEC-002": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      },
+      "CA-SEC-003": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      },
+      "CA-SEC-004": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      },
+      "CA-SEC-005": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      },
+      "CA-SEC-006": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      },
+      "CA-SEC-007": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      },
+      "CA-SEC-008": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      },
+      "CA-BUG-001": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      },
+      "CA-BUG-002": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      },
+      "CA-BUG-003": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      },
+      "CA-BUG-004": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      },
+      "CA-BUG-005": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      },
+      "CA-BUG-006": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      },
+      "CA-BUG-007": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      },
+      "CA-BUG-008": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      },
+      "CA-BUG-009": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      },
+      "CA-BUG-010": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      },
+      "CA-BUG-011": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      },
+      "CA-REL-001": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      },
+      "CA-REL-002": {
+        "positives": 12,
+        "lookalike_negatives": 10
+      },
+      "CA-REL-003": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      },
+      "CA-REL-004": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      },
+      "CA-REL-005": {
+        "positives": 10,
+        "lookalike_negatives": 10
+      }
+    }
+  },
+  "files": 484,
+  "seconds": 13.27,
+  "overall": {
+    "tp": 231,
+    "fn": 11,
+    "fp": 12,
+    "tn": 11362,
+    "lookalike_fp": 8,
+    "lookalike_n": 240,
+    "in_scope_tp": 231,
+    "in_scope_fn": 6,
+    "positives": 242,
+    "negatives": 11374,
+    "recall": 0.9545,
+    "fp_rate": 0.0011,
+    "lookalike_fp_rate": 0.0333,
+    "in_scope_recall": 0.9747,
+    "clean_files_with_any_finding": 8,
+    "clean_files": 244,
+    "defective_files": 240
+  },
+  "per_rule": {
+    "CA-SEC-001": {
+      "tp": 10,
+      "fn": 0,
+      "fp": 0,
+      "tn": 474,
+      "lookalike_fp": 0,
+      "lookalike_n": 10,
+      "in_scope_tp": 10,
+      "in_scope_fn": 0,
+      "out_of_scope_positives": [],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 1.0,
+      "fp_rate": 0.0,
+      "lookalike_fp_rate": 0.0,
+      "in_scope_recall": 1.0
+    },
+    "CA-SEC-002": {
+      "tp": 10,
+      "fn": 0,
+      "fp": 1,
+      "tn": 473,
+      "lookalike_fp": 1,
+      "lookalike_n": 10,
+      "in_scope_tp": 10,
+      "in_scope_fn": 0,
+      "out_of_scope_positives": [],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 1.0,
+      "fp_rate": 0.0021,
+      "lookalike_fp_rate": 0.1,
+      "in_scope_recall": 1.0
+    },
+    "CA-SEC-003": {
+      "tp": 10,
+      "fn": 0,
+      "fp": 0,
+      "tn": 474,
+      "lookalike_fp": 0,
+      "lookalike_n": 10,
+      "in_scope_tp": 10,
+      "in_scope_fn": 0,
+      "out_of_scope_positives": [],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 1.0,
+      "fp_rate": 0.0,
+      "lookalike_fp_rate": 0.0,
+      "in_scope_recall": 1.0
+    },
+    "CA-SEC-004": {
+      "tp": 10,
+      "fn": 0,
+      "fp": 3,
+      "tn": 471,
+      "lookalike_fp": 3,
+      "lookalike_n": 10,
+      "in_scope_tp": 10,
+      "in_scope_fn": 0,
+      "out_of_scope_positives": [],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 1.0,
+      "fp_rate": 0.0063,
+      "lookalike_fp_rate": 0.3,
+      "in_scope_recall": 1.0
+    },
+    "CA-SEC-005": {
+      "tp": 10,
+      "fn": 0,
+      "fp": 0,
+      "tn": 474,
+      "lookalike_fp": 0,
+      "lookalike_n": 10,
+      "in_scope_tp": 10,
+      "in_scope_fn": 0,
+      "out_of_scope_positives": [],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 1.0,
+      "fp_rate": 0.0,
+      "lookalike_fp_rate": 0.0,
+      "in_scope_recall": 1.0
+    },
+    "CA-SEC-006": {
+      "tp": 10,
+      "fn": 0,
+      "fp": 0,
+      "tn": 474,
+      "lookalike_fp": 0,
+      "lookalike_n": 10,
+      "in_scope_tp": 10,
+      "in_scope_fn": 0,
+      "out_of_scope_positives": [],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 1.0,
+      "fp_rate": 0.0,
+      "lookalike_fp_rate": 0.0,
+      "in_scope_recall": 1.0
+    },
+    "CA-SEC-007": {
+      "tp": 10,
+      "fn": 0,
+      "fp": 2,
+      "tn": 472,
+      "lookalike_fp": 2,
+      "lookalike_n": 10,
+      "in_scope_tp": 10,
+      "in_scope_fn": 0,
+      "out_of_scope_positives": [],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 1.0,
+      "fp_rate": 0.0042,
+      "lookalike_fp_rate": 0.2,
+      "in_scope_recall": 1.0
+    },
+    "CA-SEC-008": {
+      "tp": 10,
+      "fn": 0,
+      "fp": 0,
+      "tn": 474,
+      "lookalike_fp": 0,
+      "lookalike_n": 10,
+      "in_scope_tp": 10,
+      "in_scope_fn": 0,
+      "out_of_scope_positives": [],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 1.0,
+      "fp_rate": 0.0,
+      "lookalike_fp_rate": 0.0,
+      "in_scope_recall": 1.0
+    },
+    "CA-BUG-001": {
+      "tp": 10,
+      "fn": 0,
+      "fp": 0,
+      "tn": 474,
+      "lookalike_fp": 0,
+      "lookalike_n": 10,
+      "in_scope_tp": 10,
+      "in_scope_fn": 0,
+      "out_of_scope_positives": [],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 1.0,
+      "fp_rate": 0.0,
+      "lookalike_fp_rate": 0.0,
+      "in_scope_recall": 1.0
+    },
+    "CA-BUG-002": {
+      "tp": 9,
+      "fn": 1,
+      "fp": 0,
+      "tn": 474,
+      "lookalike_fp": 0,
+      "lookalike_n": 10,
+      "in_scope_tp": 9,
+      "in_scope_fn": 1,
+      "out_of_scope_positives": [],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 0.9,
+      "fp_rate": 0.0,
+      "lookalike_fp_rate": 0.0,
+      "in_scope_recall": 0.9
+    },
+    "CA-BUG-003": {
+      "tp": 10,
+      "fn": 0,
+      "fp": 0,
+      "tn": 474,
+      "lookalike_fp": 0,
+      "lookalike_n": 10,
+      "in_scope_tp": 10,
+      "in_scope_fn": 0,
+      "out_of_scope_positives": [],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 1.0,
+      "fp_rate": 0.0,
+      "lookalike_fp_rate": 0.0,
+      "in_scope_recall": 1.0
+    },
+    "CA-BUG-004": {
+      "tp": 8,
+      "fn": 2,
+      "fp": 0,
+      "tn": 474,
+      "lookalike_fp": 0,
+      "lookalike_n": 10,
+      "in_scope_tp": 8,
+      "in_scope_fn": 0,
+      "out_of_scope_positives": [
+        {
+          "file": "bug004_p08.py",
+          "limit": "keywords of a built-in function",
+          "found": false
+        },
+        {
+          "file": "bug004_p09.py",
+          "limit": "keywords of a built-in function",
+          "found": false
+        }
+      ],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 0.8,
+      "fp_rate": 0.0,
+      "lookalike_fp_rate": 0.0,
+      "in_scope_recall": 1.0
+    },
+    "CA-BUG-005": {
+      "tp": 10,
+      "fn": 0,
+      "fp": 3,
+      "tn": 471,
+      "lookalike_fp": 0,
+      "lookalike_n": 10,
+      "in_scope_tp": 10,
+      "in_scope_fn": 0,
+      "out_of_scope_positives": [],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 1.0,
+      "fp_rate": 0.0063,
+      "lookalike_fp_rate": 0.0,
+      "in_scope_recall": 1.0
+    },
+    "CA-BUG-006": {
+      "tp": 10,
+      "fn": 0,
+      "fp": 2,
+      "tn": 472,
+      "lookalike_fp": 1,
+      "lookalike_n": 10,
+      "in_scope_tp": 10,
+      "in_scope_fn": 0,
+      "out_of_scope_positives": [],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 1.0,
+      "fp_rate": 0.0042,
+      "lookalike_fp_rate": 0.1,
+      "in_scope_recall": 1.0
+    },
+    "CA-BUG-007": {
+      "tp": 10,
+      "fn": 0,
+      "fp": 1,
+      "tn": 473,
+      "lookalike_fp": 1,
+      "lookalike_n": 10,
+      "in_scope_tp": 10,
+      "in_scope_fn": 0,
+      "out_of_scope_positives": [],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 1.0,
+      "fp_rate": 0.0021,
+      "lookalike_fp_rate": 0.1,
+      "in_scope_recall": 1.0
+    },
+    "CA-BUG-008": {
+      "tp": 5,
+      "fn": 5,
+      "fp": 0,
+      "tn": 474,
+      "lookalike_fp": 0,
+      "lookalike_n": 10,
+      "in_scope_tp": 5,
+      "in_scope_fn": 2,
+      "out_of_scope_positives": [
+        {
+          "file": "bug008_p07.py",
+          "limit": "path-sensitive definite assignment (try and handler)",
+          "found": false
+        },
+        {
+          "file": "bug008_p08.py",
+          "limit": "path-sensitive definite assignment (while loop)",
+          "found": false
+        },
+        {
+          "file": "bug008_p09.py",
+          "limit": "path-sensitive definite assignment (try and finally)",
+          "found": false
+        }
+      ],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 0.5,
+      "fp_rate": 0.0,
+      "lookalike_fp_rate": 0.0,
+      "in_scope_recall": 0.7143
+    },
+    "CA-BUG-009": {
+      "tp": 10,
+      "fn": 0,
+      "fp": 0,
+      "tn": 474,
+      "lookalike_fp": 0,
+      "lookalike_n": 10,
+      "in_scope_tp": 10,
+      "in_scope_fn": 0,
+      "out_of_scope_positives": [],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 1.0,
+      "fp_rate": 0.0,
+      "lookalike_fp_rate": 0.0,
+      "in_scope_recall": 1.0
+    },
+    "CA-BUG-010": {
+      "tp": 10,
+      "fn": 0,
+      "fp": 0,
+      "tn": 474,
+      "lookalike_fp": 0,
+      "lookalike_n": 10,
+      "in_scope_tp": 10,
+      "in_scope_fn": 0,
+      "out_of_scope_positives": [],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 1.0,
+      "fp_rate": 0.0,
+      "lookalike_fp_rate": 0.0,
+      "in_scope_recall": 1.0
+    },
+    "CA-BUG-011": {
+      "tp": 10,
+      "fn": 0,
+      "fp": 0,
+      "tn": 474,
+      "lookalike_fp": 0,
+      "lookalike_n": 10,
+      "in_scope_tp": 10,
+      "in_scope_fn": 0,
+      "out_of_scope_positives": [],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 1.0,
+      "fp_rate": 0.0,
+      "lookalike_fp_rate": 0.0,
+      "in_scope_recall": 1.0
+    },
+    "CA-REL-001": {
+      "tp": 10,
+      "fn": 0,
+      "fp": 0,
+      "tn": 474,
+      "lookalike_fp": 0,
+      "lookalike_n": 10,
+      "in_scope_tp": 10,
+      "in_scope_fn": 0,
+      "out_of_scope_positives": [],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 1.0,
+      "fp_rate": 0.0,
+      "lookalike_fp_rate": 0.0,
+      "in_scope_recall": 1.0
+    },
+    "CA-REL-002": {
+      "tp": 12,
+      "fn": 0,
+      "fp": 0,
+      "tn": 472,
+      "lookalike_fp": 0,
+      "lookalike_n": 10,
+      "in_scope_tp": 12,
+      "in_scope_fn": 0,
+      "out_of_scope_positives": [],
+      "positives": 12,
+      "negatives": 472,
+      "recall": 1.0,
+      "fp_rate": 0.0,
+      "lookalike_fp_rate": 0.0,
+      "in_scope_recall": 1.0
+    },
+    "CA-REL-003": {
+      "tp": 7,
+      "fn": 3,
+      "fp": 0,
+      "tn": 474,
+      "lookalike_fp": 0,
+      "lookalike_n": 10,
+      "in_scope_tp": 7,
+      "in_scope_fn": 3,
+      "out_of_scope_positives": [],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 0.7,
+      "fp_rate": 0.0,
+      "lookalike_fp_rate": 0.0,
+      "in_scope_recall": 0.7
+    },
+    "CA-REL-004": {
+      "tp": 10,
+      "fn": 0,
+      "fp": 0,
+      "tn": 474,
+      "lookalike_fp": 0,
+      "lookalike_n": 10,
+      "in_scope_tp": 10,
+      "in_scope_fn": 0,
+      "out_of_scope_positives": [],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 1.0,
+      "fp_rate": 0.0,
+      "lookalike_fp_rate": 0.0,
+      "in_scope_recall": 1.0
+    },
+    "CA-REL-005": {
+      "tp": 10,
+      "fn": 0,
+      "fp": 0,
+      "tn": 474,
+      "lookalike_fp": 0,
+      "lookalike_n": 10,
+      "in_scope_tp": 10,
+      "in_scope_fn": 0,
+      "out_of_scope_positives": [],
+      "positives": 10,
+      "negatives": 474,
+      "recall": 1.0,
+      "fp_rate": 0.0,
+      "lookalike_fp_rate": 0.0,
+      "in_scope_recall": 1.0
+    }
+  },
+  "rules_below_target": [
+    "CA-BUG-008",
+    "CA-REL-003"
+  ],
+  "errors": [
+    {
+      "rule": "CA-BUG-002",
+      "file": "bug002_p01.py",
+      "kind": "FN"
+    },
+    {
+      "rule": "CA-BUG-004",
+      "file": "bug004_p08.py",
+      "kind": "FN"
+    },
+    {
+      "rule": "CA-BUG-004",
+      "file": "bug004_p09.py",
+      "kind": "FN"
+    },
+    {
+      "rule": "CA-BUG-005",
+      "file": "bug004_p08.py",
+      "kind": "FP"
+    },
+    {
+      "rule": "CA-BUG-005",
+      "file": "bug004_p09.py",
+      "kind": "FP"
+    },
+    {
+      "rule": "CA-BUG-005",
+      "file": "rel001_p04.py",
+      "kind": "FP"
+    },
+    {
+      "rule": "CA-BUG-006",
+      "file": "bug006_n10.py",
+      "kind": "FP"
+    },
+    {
+      "rule": "CA-BUG-006",
+      "file": "rel005_p03.py",
+      "kind": "FP"
+    },
+    {
+      "rule": "CA-BUG-007",
+      "file": "bug007_n08.py",
+      "kind": "FP"
+    },
+    {
+      "rule": "CA-BUG-008",
+      "file": "bug008_p05.py",
+      "kind": "FN"
+    },
+    {
+      "rule": "CA-BUG-008",
+      "file": "bug008_p06.py",
+      "kind": "FN"
+    },
+    {
+      "rule": "CA-BUG-008",
+      "file": "bug008_p07.py",
+      "kind": "FN"
+    },
+    {
+      "rule": "CA-BUG-008",
+      "file": "bug008_p08.py",
+      "kind": "FN"
+    },
+    {
+      "rule": "CA-BUG-008",
+      "file": "bug008_p09.py",
+      "kind": "FN"
+    },
+    {
+      "rule": "CA-REL-003",
+      "file": "rel003_p01.py",
+      "kind": "FN"
+    },
+    {
+      "rule": "CA-REL-003",
+      "file": "rel003_p06.py",
+      "kind": "FN"
+    },
+    {
+      "rule": "CA-REL-003",
+      "file": "rel003_p07.py",
+      "kind": "FN"
+    },
+    {
+      "rule": "CA-SEC-002",
+      "file": "sec002_n05.py",
+      "kind": "FP"
+    },
+    {
+      "rule": "CA-SEC-004",
+      "file": "sec004_n03.py",
+      "kind": "FP"
+    },
+    {
+      "rule": "CA-SEC-004",
+      "file": "sec004_n05.py",
+      "kind": "FP"
+    },
+    {
+      "rule": "CA-SEC-004",
+      "file": "sec004_n09.py",
+      "kind": "FP"
+    },
+    {
+      "rule": "CA-SEC-007",
+      "file": "sec007_n06.py",
+      "kind": "FP"
+    },
+    {
+      "rule": "CA-SEC-007",
+      "file": "sec007_n07.py",
+      "kind": "FP"
+    }
+  ],
+  "bo3": {
+    "targets": {
+      "recall_at_least": 0.8,
+      "fp_rate_at_most": 0.1
+    },
+    "overall_recall": "231/242 = 95.45%",
+    "overall_fp_rate": "12/11374 = 0.11%",
+    "overall_in_scope_recall": "231/237 = 97.47%",
+    "failures": [
+      {
+        "scope": "CA-BUG-008",
+        "metric": "recall",
+        "calculation": "5/10 = 50.00%"
+      },
+      {
+        "scope": "CA-REL-003",
+        "metric": "recall",
+        "calculation": "7/10 = 70.00%"
+      }
+    ],
+    "lookalike_fp_rate_above_target": {
+      "CA-SEC-004": "3/10 = 30.00%",
+      "CA-SEC-007": "2/10 = 20.00%"
+    },
+    "status": "Not Met"
+  }
+}

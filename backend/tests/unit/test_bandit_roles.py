@@ -230,7 +230,7 @@ def test_bandit_is_pinned_and_matches_the_recorded_bo3_evaluation():
     assert len(pins) == 1 and pins[0].startswith("bandit==")
     pinned = pins[0].removeprefix("bandit==")
     assert tool_versions(("bandit",)) == {"bandit": pinned}
-    for split in ("development", "heldout"):
+    for split in ("development", "heldout", "heldout_v2"):
         results = json.loads(
             (BACKEND / "pipeline" / "results" / f"static_{split}.json").read_text(encoding="utf-8")
         )
