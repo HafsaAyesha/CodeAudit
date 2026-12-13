@@ -33,7 +33,7 @@ Bandit, detect-secrets, Pylint and mypy run as separate processes, with these pr
 | CA-BUG-005 Type mismatch | mypy (arg-type, return-value, assignment, operator, index, call-overload) |
 | CA-BUG-006 Inconsistent return | ast |
 | CA-BUG-007 Unreachable code | ast |
-| CA-BUG-008 Used before assignment | Pylint E0601/E0606 |
+| CA-BUG-008 Used before assignment | AST definite-assignment check of function locals; Pylint E0601/E0606 |
 | CA-BUG-009 Unresolved local import | repository index (missing module, or a name the module does not bind) |
 | CA-BUG-010 Identity comparison with literal | ast |
 | CA-BUG-011 Constant condition | ast (`while True` is allowed) |

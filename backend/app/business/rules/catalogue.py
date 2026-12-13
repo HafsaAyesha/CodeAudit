@@ -76,8 +76,9 @@ RULES: list[Rule] = [
        "Statements after return, raise, break, continue or a block that never completes "
        "never run", "LOW"),
     _r("CA-BUG-008", "STATIC", "Code defect", "Used before assignment",
-       "A variable may be read before any value is assigned to it (names set only in a "
-       "while loop or try body are not checked)", "HIGH"),
+       "A function's local variable may be read before any value is assigned to it on some "
+       "path, including += on an unbound name, match cases, loops and try/except/finally",
+       "HIGH"),
     _r("CA-BUG-009", "STATIC", "Code defect", "Unresolved local import",
        "An import refers to a module of this repository, or a name in it, that does not "
        "exist", "MEDIUM"),

@@ -150,8 +150,9 @@ CASES = {
         "def pick(flag):\n    if flag:\n        value = 1\n    else:\n        value = 2\n"
         "    return value\n",
         (4, 4),
-        "using variable 'value' before assignment",
-        ["pylint:possibly-used-before-assignment"],
+        # The ast check and Pylint both report it; they merge into one finding.
+        "'value' is read before it is assigned on every path to this line",
+        ["ast", "pylint:possibly-used-before-assignment"],
     ),
     "CA-BUG-009": case(
         "from pkg.does_not_exist import helper\n\nHELPER = helper\n",
@@ -441,7 +442,8 @@ def test_each_pylint_code_maps_to_its_rule(tool_mappings, code):
     assert [r for r, _ in in_case] == [rule]
     finding = in_case[0][1]
     assert finding.line_start == line
-    assert finding.evidence["sources"][0].startswith("pylint:")
+    # Pylint's code is among the sources (CA-BUG-008 is also reported by the ast check).
+    assert any(s.startswith("pylint:") for s in finding.evidence["sources"])
 
 
 @pytest.mark.parametrize("code", sorted(MYPY_CASES))

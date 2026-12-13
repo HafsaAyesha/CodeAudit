@@ -5,6 +5,10 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
+from app.business.services.analysis.analysers._definite import (
+    check_function as _definite,
+)
+from app.business.services.analysis.analysers._definite import no_return_functions
 from app.business.services.analysis.analysers._flow import (
     OUTSIDE,
     Definition,
@@ -257,6 +261,7 @@ def check(tree: ast.Module) -> list[Hit]:
         for item in node.items
     }
     hits.extend(_check_secrets(tree))
+    no_return = no_return_functions(tree)
     aliases = import_aliases(tree)
     parents: dict[int, ast.AST] = {}
     for parent in ast.walk(tree):
@@ -268,6 +273,7 @@ def check(tree: ast.Module) -> list[Hit]:
             hits.extend(_check_call(node, in_with, parents, aliases))
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             hits.extend(_check_function(node))
+            hits.extend(Hit("CA-BUG-008", u.node, u.message) for u in _definite(node, no_return))
         elif isinstance(node, ast.ExceptHandler):
             if node.type is None:
                 hits.append(Hit("CA-REL-001", node, "Bare except: catches every exception."))
