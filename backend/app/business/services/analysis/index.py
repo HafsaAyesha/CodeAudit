@@ -81,6 +81,9 @@ class RepositoryIndex:
     graph: nx.DiGraph  # module -> imported repository module
     trees: dict[str, ast.Module] = field(default_factory=dict, repr=False)  # by path
     sources: dict[str, str] = field(default_factory=dict, repr=False)  # by path
+    # Paths whose entries were built in this run. The rest were reused from a saved index
+    # (FR11.4); a full build lists every parsed path.
+    reindexed: list[str] = field(default_factory=list)
 
     @property
     def parsed_paths(self) -> list[str]:
@@ -233,10 +236,9 @@ def _syntax_message(exc: SyntaxError) -> str:
     return f"syntax error at line {exc.lineno}"
 
 
-def parse_file(root: Path, rel_path: str) -> tuple[ModuleInfo, ast.Module, str] | ParseFailure:
-    full = root / rel_path
+def _read_and_parse(root: Path, rel_path: str) -> tuple[bytes, str, ast.Module] | ParseFailure:
     try:
-        raw = fs.read_bytes(full)
+        raw = fs.read_bytes(root / rel_path)
         source = raw.decode("utf-8-sig")
         tree = ast.parse(
             source, filename=rel_path, type_comments=False, feature_version=PYTHON_GRAMMAR
@@ -247,6 +249,10 @@ def parse_file(root: Path, rel_path: str) -> tuple[ModuleInfo, ast.Module, str] 
         return ParseFailure(rel_path, f"cannot be decoded ({type(exc).__name__})", None)
     except RecursionError:
         return ParseFailure(rel_path, "is too deeply nested to parse", None)
+    return raw, source, tree
+
+
+def _collect(rel_path: str, raw: bytes, source: str, tree: ast.Module) -> ModuleInfo:
     name, is_package = module_name_for(rel_path)
     module = ModuleInfo(
         name=name,
@@ -257,27 +263,58 @@ def parse_file(root: Path, rel_path: str) -> tuple[ModuleInfo, ast.Module, str] 
         has_docstring=ast.get_docstring(tree) is not None,
     )
     _Collector(module).visit(tree)
-    return module, tree, source
+    return module
 
 
-def build_index(root: Path, rel_paths: list[str]) -> RepositoryIndex:
+def parse_file(root: Path, rel_path: str) -> tuple[ModuleInfo, ast.Module, str] | ParseFailure:
+    parsed = _read_and_parse(root, rel_path)
+    if isinstance(parsed, ParseFailure):
+        return parsed
+    raw, source, tree = parsed
+    return _collect(rel_path, raw, source, tree), tree, source
+
+
+def build_index(
+    root: Path,
+    rel_paths: list[str],
+    saved: dict[str, ModuleInfo] | None = None,
+    changed: set[str] | None = None,
+) -> RepositoryIndex:
+    """Index the files. Every file is read and parsed, so analysers get every syntax tree.
+
+    With ``saved`` (entries of a saved index, by path) and ``changed`` (the paths of a
+    diff-aware scan's change set), an entry is reused when its file is not in the change set
+    and its content hash still matches; only the other files are indexed again (FR11.4).
+    Entries of deleted files, and the old path of a renamed file, are not carried over.
+    """
+    saved = saved or {}
+    changed = changed or set()
     modules: dict[str, ModuleInfo] = {}
     by_path: dict[str, ModuleInfo] = {}
     failures: list[ParseFailure] = []
     trees: dict[str, ast.Module] = {}
     sources: dict[str, str] = {}
+    reindexed: list[str] = []
     for rel in sorted(rel_paths):
-        result = parse_file(root, rel)
-        if isinstance(result, ParseFailure):
-            failures.append(result)
+        parsed = _read_and_parse(root, rel)
+        if isinstance(parsed, ParseFailure):
+            failures.append(parsed)
             continue
-        module, tree, source = result
+        raw, source, tree = parsed
+        module = saved.get(rel)
+        # The hash check also covers changes the change set doesn't list (a three-dot
+        # compare starts at the merge base, not at the revision the index was saved from).
+        if module is None or rel in changed or module.sha1 != hashlib.sha1(raw).hexdigest():
+            module = _collect(rel, raw, source, tree)
+            reindexed.append(rel)
         # Two files can map to one module name (e.g. a.py and a/__init__.py); keep the first.
         modules.setdefault(module.name, module)
         by_path[rel] = module
         trees[rel] = tree
         sources[rel] = source
-    index = RepositoryIndex(root, modules, by_path, failures, nx.DiGraph(), trees, sources)
+    index = RepositoryIndex(
+        root, modules, by_path, failures, nx.DiGraph(), trees, sources, reindexed
+    )
     index.graph.add_nodes_from(modules)
     for src, dst, imp in index.import_edges():
         if imp.type_only:

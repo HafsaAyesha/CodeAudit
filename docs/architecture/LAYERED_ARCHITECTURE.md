@@ -100,7 +100,7 @@ app/
     llm/                       Gemini, OpenAI and Anthropic clients
     email/smtp.py              SMTP
     filesystem/                workspaces, ZIP checks and extraction, dataset files (M10)
-    storage/file_store.py      archive storage (database or local disk)
+    storage/file_store.py      archive and saved-index storage (database or local disk)
     static_tools/              Bandit, Pylint, mypy, detect-secrets processes; Radon,
                                pycodestyle and Vulture as libraries
     ml/                        manifest file reading, GraphCodeBERT runtime, training loop
