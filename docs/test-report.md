@@ -282,7 +282,7 @@ Tests: backend test_analysers.py, test_diff_scans.py, test_scans.py.
 | --- | --- | --- |
 | FR11.1 | The system shall discover and parse the Python files of a snapshot, skipping excluded paths, without executing repository code. | Implemented, tests pass |
 | FR11.2 | The system shall record each file's modules, classes, functions, methods, symbols, imports and source locations, and the module dependency graph, in the shared Repository Index. | Implemented, tests pass |
-| FR11.3 | The system shall record files that cannot be parsed and continue indexing the other files. | Implemented, tests pass |
+| FR11.3 | The system shall record files that cannot be parsed and continue indexing the other files. | Implemented, tests pass. Since 16 Dec 2026 files are parsed with the Python 3.12 grammar (OE-10), so syntax newer than 3.12 is recorded as a parse failure (SRS Table 2.22; `tests/unit/test_index_grammar.py`) |
 | FR11.4 | The system shall update only the affected index entries for a diff-aware scan while keeping repository-wide context. | Partially implemented: changed files are detected and the whole repository is indexed for context, but no saved index is written, so nothing is updated incrementally ([issue 31](https://github.com/HafsaAyesha/CodeAudit/issues/31)) |
 | FR11.5 | The system shall make the completed Repository Index available to all analysers of the scan. | Implemented, tests pass |
 

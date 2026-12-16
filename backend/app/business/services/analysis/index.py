@@ -3,6 +3,9 @@
 Parses Python files with the standard-library ast module (never importing or executing them)
 and records modules, classes, functions, methods, imports and source locations, plus the
 module dependency graph between repository modules.
+
+Files are parsed with the Python 3.12 grammar (OE-10). Syntax from a newer Python version is a
+parse failure (SRS Table 2.22), even when the worker runs a newer interpreter.
 """
 
 import ast
@@ -13,6 +16,8 @@ from pathlib import Path
 import networkx as nx
 
 from app.persistence.filesystem import workspace as fs
+
+PYTHON_GRAMMAR = (3, 12)  # OE-10: the Python 3.12 parser
 
 
 @dataclass
@@ -219,14 +224,25 @@ class _Collector(ast.NodeVisitor):
         self.generic_visit(node)
 
 
+def _syntax_message(exc: SyntaxError) -> str:
+    # With feature_version, CPython reports newer syntax as "... only supported in Python
+    # 3.N and greater". The message names no repository text, so nothing needs redaction.
+    if "only supported in Python" in (exc.msg or ""):
+        major, minor = PYTHON_GRAMMAR
+        return f"uses syntax newer than Python {major}.{minor} at line {exc.lineno}"
+    return f"syntax error at line {exc.lineno}"
+
+
 def parse_file(root: Path, rel_path: str) -> tuple[ModuleInfo, ast.Module, str] | ParseFailure:
     full = root / rel_path
     try:
         raw = fs.read_bytes(full)
         source = raw.decode("utf-8-sig")
-        tree = ast.parse(source, filename=rel_path, type_comments=False)
+        tree = ast.parse(
+            source, filename=rel_path, type_comments=False, feature_version=PYTHON_GRAMMAR
+        )
     except SyntaxError as exc:
-        return ParseFailure(rel_path, f"syntax error at line {exc.lineno}", exc.lineno)
+        return ParseFailure(rel_path, _syntax_message(exc), exc.lineno)
     except (UnicodeDecodeError, ValueError) as exc:
         return ParseFailure(rel_path, f"cannot be decoded ({type(exc).__name__})", None)
     except RecursionError:
