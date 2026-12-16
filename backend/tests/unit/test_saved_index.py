@@ -61,7 +61,11 @@ def test_unreadable_or_other_format_is_not_used():
     assert saved_index.decode(b"[]") is None
     assert saved_index.decode(json.dumps({"format": 999, "grammar": [3, 12]}).encode()) is None
     assert saved_index.decode(json.dumps({"format": 1, "grammar": [3, 13]}).encode()) is None
-    bad = {"format": 1, "grammar": [3, 12], "modules": [{"path": "a.py", "unknown": 1}]}
+    bad = {
+        "format": saved_index.FORMAT,
+        "grammar": [3, 12],
+        "modules": [{"path": "a.py", "unknown": 1}],
+    }
     assert saved_index.decode(json.dumps(bad).encode()) is None
 
 
@@ -107,8 +111,8 @@ def test_a_file_outside_the_change_set_with_new_content_is_reindexed(tmp_path: P
     _tree(tmp_path, {"app/util.py": "def helper(x, y):\n    return x + y\n"})
     paths = sorted(BASE)
     index = build_index(tmp_path, paths, saved=saved, changed=set())
-    assert index.reindexed == ["app/util.py"]
-    assert [f.args for f in index.by_path["app/util.py"].functions] == [["x", "y"]]
+    assert list(index.reindexed) == ["app/util.py"]
+    assert [f.args for f in index.by_path["app/util.py"].functions] == [("x", "y")]
     assert _summary(index) == _summary(build_index(tmp_path, paths))
 
 
@@ -123,4 +127,4 @@ def test_parse_failures_are_found_again(tmp_path: Path):
 def test_without_a_saved_index_everything_is_indexed(tmp_path: Path):
     paths = _tree(tmp_path, BASE)
     index = build_index(tmp_path, paths, saved=None, changed={"app/api.py"})
-    assert index.reindexed == paths
+    assert list(index.reindexed) == paths

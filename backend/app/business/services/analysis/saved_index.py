@@ -27,7 +27,7 @@ from app.business.transactions import UnitOfWork
 from app.persistence.repositories import projects as projects_repo
 from app.persistence.storage import file_store
 
-FORMAT = 1  # raise when the saved shape or the indexer's output changes
+FORMAT = 2  # raise when the saved shape or the indexer's output changes (2: frozen model)
 
 
 def exclusions_hash(exclusions: list[str]) -> str:
@@ -58,11 +58,23 @@ def decode(raw: bytes) -> dict[str, ModuleInfo] | None:
         entries: dict[str, ModuleInfo] = {}
         for item in data["modules"]:
             module = ModuleInfo(
-                **{k: v for k, v in item.items() if k not in ("classes", "functions", "imports")}
+                **{
+                    k: v
+                    for k, v in item.items()
+                    if k not in ("classes", "functions", "imports", "symbols")
+                },
+                classes=tuple(
+                    ClassInfo(**{**c, "bases": tuple(c["bases"])}) for c in item["classes"]
+                ),
+                functions=tuple(
+                    FunctionInfo(**{**f, "args": tuple(f["args"])}) for f in item["functions"]
+                ),
+                imports=tuple(
+                    ImportInfo(**{**i, "names": tuple(i["names"]), "aliases": tuple(i["aliases"])})
+                    for i in item["imports"]
+                ),
+                symbols=tuple(item["symbols"]),
             )
-            module.classes = [ClassInfo(**c) for c in item["classes"]]
-            module.functions = [FunctionInfo(**f) for f in item["functions"]]
-            module.imports = [ImportInfo(**i) for i in item["imports"]]
             entries[module.path] = module
         return entries
     except (ValueError, TypeError, KeyError, AttributeError):

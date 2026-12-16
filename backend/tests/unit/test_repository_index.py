@@ -1,0 +1,216 @@
+"""Module 5 Phase 1: the Repository Index data model (FE-2, FR11.2; SDS Figure 3.13).
+
+The records name modules, packages, classes, methods, functions, symbols, imports (with their
+aliases), source locations, parse failures and the dependency graph. The finished index is
+read-only for the analysers, and running every analyser leaves every syntax tree unchanged.
+"""
+
+import ast
+from dataclasses import FrozenInstanceError
+from pathlib import Path
+
+import networkx as nx
+import pytest
+
+from app.business.rules.registry import get_analyser
+from app.business.services.analysis.analysers import ml as ml_analyser
+from app.business.services.analysis.index import ImportInfo, build_index
+from app.business.services.analysis.ml_model import parse_manifest
+from tests.integration.test_ml import FakePredictor, manifest_data
+from tests.integration.test_ml import model_dir as model_dir  # noqa: F401  (fixture)
+from tests.unit.test_analysers import LAYERS, context
+from tests.unit.test_analysers import sample as sample  # noqa: F401  (fixture)
+
+FILES = {
+    "shop/__init__.py": '"""Shop package."""\n',
+    "shop/models.py": (
+        "import json as js\n"  # 1
+        "import os.path\n"  # 2
+        "from typing import TYPE_CHECKING\n"  # 3
+        "from .util import slug, clean as tidy\n"  # 4
+        "if TYPE_CHECKING:\n"  # 5
+        "    from decimal import Decimal\n"  # 6
+        "RATE = 0.2\n"  # 7
+        "first, *rest = (1, 2, 3)\n"  # 8
+        "count: int = 0\n"  # 9
+        "label: str\n"  # 10
+        "\n"  # 11
+        "\n"  # 12
+        "class Item(Base):\n"  # 13
+        '    """An item."""\n'  # 14
+        "\n"  # 15
+        "    size = 1\n"  # 16
+        "\n"  # 17
+        "    def price(self, qty, *, vat=True):\n"  # 18
+        "        local = 1\n"  # 19
+        "        return local\n"  # 20
+        "\n"  # 21
+        "    async def save(self):\n"  # 22
+        "        def inner():\n"  # 23
+        "            return 2\n"  # 24
+        "        return inner()\n"  # 25
+        "\n"  # 26
+        "\n"  # 27
+        "def total(items):\n"  # 28
+        "    return sum(items)\n"  # 29
+    ),
+    "shop/util.py": "def slug(s):\n    return s\n\n\ndef clean(s):\n    return s\n",
+    "shop/broken.py": "def oops(:\n",
+}
+
+
+@pytest.fixture
+def index(tmp_path: Path):
+    for rel, text in FILES.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    return build_index(tmp_path, sorted(FILES), revision="a" * 40, exclusions_hash="h1")
+
+
+# ------------------------------------------------------------------ records (FR11.2)
+
+
+def test_modules_and_packages(index):
+    assert [m.name for m in index.get_modules()] == ["shop", "shop.models", "shop.util"]
+    package = index.modules["shop"]
+    assert package.path == "shop/__init__.py" and package.is_package and package.has_docstring
+    models = index.by_path["shop/models.py"]
+    assert models.name == "shop.models" and not models.is_package
+    assert models.line_count == 29
+
+
+def test_classes_methods_and_functions(index):
+    models = index.modules["shop.models"]
+    [item] = models.classes
+    assert (item.name, item.qualname, item.lineno, item.end_lineno) == ("Item", "Item", 13, 25)
+    assert item.bases == ("Base",) and item.has_docstring
+    functions = {f.qualname: f for f in models.functions}
+    assert list(functions) == ["Item.price", "Item.save", "Item.save.inner", "total"]
+    price = functions["Item.price"]
+    assert (price.name, price.lineno, price.end_lineno) == ("price", 18, 20)
+    assert price.is_method and not price.is_async
+    assert price.args == ("self", "qty", "vat")
+    save = functions["Item.save"]
+    assert save.is_method and save.is_async and (save.lineno, save.end_lineno) == (22, 25)
+    inner = functions["Item.save.inner"]
+    assert not inner.is_method and (inner.lineno, inner.end_lineno) == (23, 24)
+    total = functions["total"]
+    assert not total.is_method and (total.lineno, total.end_lineno) == (28, 29)
+    # Every method lies inside its class.
+    for f in models.functions:
+        if f.qualname.startswith("Item."):
+            assert item.lineno <= f.lineno <= f.end_lineno <= item.end_lineno
+
+
+def test_symbols_are_module_level_names(index):
+    symbols = index.modules["shop.models"].symbols
+    # Variables and constants, classes, functions, imported names by their alias.
+    assert set(symbols) == {
+        "js",
+        "os",
+        "TYPE_CHECKING",
+        "slug",
+        "tidy",
+        "RATE",
+        "first",
+        "rest",
+        "count",
+        "Item",
+        "total",
+    }
+    # Not symbols: type-only imports, annotations without a value, class and local names.
+    assert not {"Decimal", "label", "size", "local", "price", "inner"} & set(symbols)
+
+
+def test_imports_keep_their_aliases_and_locations(index):
+    imports = index.modules["shop.models"].imports
+    assert imports[0] == ImportInfo("json", (), 1, 0, False, ("js",))
+    assert imports[1] == ImportInfo("os.path", (), 2, 0, False, (None,))
+    assert imports[3] == ImportInfo("shop.util", ("slug", "clean"), 4, 1, False, (None, "tidy"))
+    assert imports[4] == ImportInfo("decimal", ("Decimal",), 6, 0, True, (None,))
+
+
+def test_parse_failures_and_graph(index):
+    assert [(f.path, f.line) for f in index.parse_failures] == [("shop/broken.py", 1)]
+    assert "shop/broken.py" not in index.by_path
+    graph = index.get_import_graph()
+    assert set(graph.nodes) == {"shop", "shop.models", "shop.util"}
+    assert list(graph.edges(data=True)) == [("shop.models", "shop.util", {"lineno": 4})]
+
+
+def test_get_functions_covers_every_module(index):
+    names = [(f.qualname) for f in index.get_functions()]
+    assert names == ["Item.price", "Item.save", "Item.save.inner", "total", "slug", "clean"]
+
+
+def test_matches(index, tmp_path: Path):
+    assert index.revision == "a" * 40 and index.exclusions_hash == "h1"
+    assert index.matches("a" * 40, "h1")
+    assert not index.matches("b" * 40, "h1")
+    assert not index.matches("a" * 40, "h2")
+    bare = build_index(tmp_path, ["shop/util.py"])
+    assert bare.revision is None and bare.exclusions_hash is None
+    assert not bare.matches(None, None)
+    assert not bare.matches("a" * 40, "h1")
+
+
+# ------------------------------------------------------------------ read-only
+
+
+def test_records_are_frozen(index):
+    module = index.modules["shop.models"]
+    with pytest.raises(FrozenInstanceError):
+        module.name = "x"
+    with pytest.raises(FrozenInstanceError):
+        module.classes[0].name = "x"
+    with pytest.raises(FrozenInstanceError):
+        module.functions[0].lineno = 1
+    with pytest.raises(FrozenInstanceError):
+        module.imports[0].module = "x"
+    with pytest.raises(FrozenInstanceError):
+        index.parse_failures[0].message = "x"
+    with pytest.raises(FrozenInstanceError):
+        index.revision = "x"
+    with pytest.raises(AttributeError):
+        module.symbols.append("x")  # a tuple
+    with pytest.raises(AttributeError):
+        index.parse_failures.append(None)
+
+
+def test_mappings_are_read_only(index):
+    for mapping in (index.modules, index.by_path, index.trees, index.sources):
+        with pytest.raises(TypeError):
+            mapping["x"] = None
+        with pytest.raises(TypeError):
+            del mapping[next(iter(mapping))]
+
+
+def test_graph_is_frozen(index):
+    graph = index.get_import_graph()
+    assert nx.is_frozen(graph)
+    with pytest.raises(nx.NetworkXError):
+        graph.add_edge("shop.util", "shop.models")
+    with pytest.raises(nx.NetworkXError):
+        graph.remove_node("shop")
+
+
+def _dumps(index) -> dict[str, str]:
+    return {path: ast.dump(tree, include_attributes=True) for path, tree in index.trees.items()}
+
+
+@pytest.mark.parametrize("analyser", ["STATIC", "ARCHITECTURE", "SE_STANDARDS"])
+def test_analysers_leave_the_trees_unchanged(sample, analyser):  # noqa: F811
+    ctx = context(sample, architecture=LAYERS)
+    before = _dumps(ctx.index)
+    get_analyser(analyser).run(ctx)
+    assert _dumps(ctx.index) == before
+
+
+def test_ml_leaves_the_trees_unchanged(sample, model_dir, monkeypatch):  # noqa: F811
+    predictor = FakePredictor(parse_manifest(manifest_data()))
+    monkeypatch.setattr(ml_analyser, "get_predictor", lambda: predictor)
+    ctx = context(sample)
+    before = _dumps(ctx.index)
+    get_analyser("ML").run(ctx)
+    assert predictor.seen  # the classifier did look at the functions
+    assert _dumps(ctx.index) == before
