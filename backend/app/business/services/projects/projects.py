@@ -24,6 +24,7 @@ from app.business.rules.catalogue import (
     DEFAULT_THRESHOLDS,
     RULES,
 )
+from app.business.services.analysis import saved_index
 from app.business.services.analysis.analysers.ml import current_threshold
 from app.business.services.fixes.validations import active_validation
 from app.business.services.repositories import github_connections
@@ -251,6 +252,7 @@ def delete_project(uow: UnitOfWork, user: User, project_id: int) -> None:
             "work_running",
             "Wait for the running scan, fix generation or validation to finish.",
         )
+    saved_index.delete(uow, project)
     projects_repo.delete_project(uow, project)
     uow.commit()
 

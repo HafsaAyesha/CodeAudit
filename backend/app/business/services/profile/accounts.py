@@ -8,7 +8,12 @@ from app.business.services.scans.scans import active_scan
 from app.business.transactions import UnitOfWork
 from app.core.config import get_settings
 from app.persistence.repositories import fixes, projects, users
-from app.persistence.storage.file_store import get_store, user_prefix, user_uploads_prefix
+from app.persistence.storage.file_store import (
+    get_store,
+    user_index_prefix,
+    user_prefix,
+    user_uploads_prefix,
+)
 
 
 def hold_account_work_lock(uow: UnitOfWork, user_id: int) -> None:
@@ -40,9 +45,10 @@ def account_has_running_work(uow: UnitOfWork, user: User) -> bool:
 def delete_account(uow: UnitOfWork, user: User) -> None:
     """Delete the user and, through ON DELETE CASCADE, every row they own.
 
-    Stored archives are removed too (FR3.6).
+    Stored archives and saved Repository Indexes are removed too (FR3.6).
     """
     get_store(uow).delete_prefix(user_prefix(user.id))
     get_store(uow).delete_prefix(user_uploads_prefix(user.id))
+    get_store(uow).delete_prefix(user_index_prefix(user.id))  # saved Repository Indexes
     users.delete(uow, user)
     uow.commit()

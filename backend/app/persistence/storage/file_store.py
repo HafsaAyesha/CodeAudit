@@ -1,4 +1,5 @@
-"""Private file storage for uploaded repository archives (Repository Storage, SDS 3.5).
+"""Private file storage for uploaded repository archives and saved Repository Indexes
+(Repository Storage, SDS 3.5).
 
 Two backends share one interface: a local directory for development and PostgreSQL for
 production. Stored files are never executed; the worker only extracts them into a temporary
@@ -128,6 +129,17 @@ def put_bytes(store: FileStore, key: str, data: bytes) -> None:
         store.put(key, path)
 
 
+def get_bytes(store: FileStore, key: str) -> bytes | None:
+    """A stored file's content, or None when the key holds nothing."""
+    with temporary_directory("codeaudit-get-") as tmp:
+        path = tmp / "file"
+        try:
+            store.get_to(key, path)
+        except FileNotFoundError:
+            return None
+        return path.read_bytes()
+
+
 def join_parts(store: FileStore, keys: list[str], dest: Path, max_bytes: int) -> Path:
     """Concatenate stored parts into ``dest``; ValueError once past ``max_bytes``."""
     size = 0
@@ -157,3 +169,16 @@ def upload_prefix(user_id: int, upload_id: str) -> str:
 
 def user_uploads_prefix(user_id: int) -> str:
     return f"uploads/{user_id}/"
+
+
+def index_key(user_id: int, project_id: int) -> str:
+    """Where a project's saved Repository Index is kept (SDS 3.5.8 index_path)."""
+    return f"{index_prefix(user_id, project_id)}index.json"
+
+
+def index_prefix(user_id: int, project_id: int) -> str:
+    return f"index/{user_id}/{project_id}/"
+
+
+def user_index_prefix(user_id: int) -> str:
+    return f"index/{user_id}/"

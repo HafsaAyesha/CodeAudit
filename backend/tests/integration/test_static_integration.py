@@ -55,8 +55,8 @@ def test_a_scan_builds_one_index_and_static_parses_nothing(
     built = []
     real_build = scan_workflow.build_index
 
-    def counting_build(root, files):
-        index = real_build(root, files)
+    def counting_build(root, files, **kwargs):
+        index = real_build(root, files, **kwargs)
         built.append(index)
 
         def no_parse(*args, **kwargs):  # any parse after indexing would be M8's own

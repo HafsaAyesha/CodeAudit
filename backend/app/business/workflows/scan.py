@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 
 from app.business.entities import Project, Scan, ScanAnalyserCoverage
 from app.business.rules.registry import get_analyser
-from app.business.services.analysis import aggregator, pr_comments, redaction
+from app.business.services.analysis import aggregator, pr_comments, redaction, saved_index
 from app.business.services.analysis.base import AnalysisContext, config_hash
 from app.business.services.analysis.index import build_index
 from app.business.services.analysis.snapshot import Snapshot, SnapshotError, prepare
@@ -83,6 +83,18 @@ def _changed_files(uow: UnitOfWork, project: Project, scan: Scan) -> dict[str, g
     return {f.path: f for f in files if f.status != "removed" and f.path.endswith(".py")}
 
 
+def _save_index(
+    uow: UnitOfWork, project: Project, index, revision: str, exclusions: list[str]
+) -> None:
+    """Save a full scan's index (SDS 3.5). A failed save never fails the completed scan."""
+    try:
+        saved_index.save(uow, project.id, index, revision, exclusions)
+        uow.commit()
+    except Exception as exc:
+        uow.rollback()
+        log.warning("Saving the index of project %s failed: %s", project.id, type(exc).__name__)
+
+
 def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> None:
     scan = scans_repo.get(uow, scan_id)
     if scan is None or scan.status != "QUEUED":
@@ -118,7 +130,14 @@ def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> No
         check_time()
 
         _stage(uow, scan, "INDEXING")
-        index = build_index(snapshot.root, snapshot.target_files)
+        saved = None
+        if changed is not None:
+            # FR11.4: reuse the saved index when it was built from this scan's base revision
+            # with the same exclusions; otherwise build it in full.
+            saved = saved_index.load(uow, project, scan.base_revision, config["exclusions"])
+        index = build_index(
+            snapshot.root, snapshot.target_files, saved=saved, changed=set(changed or ())
+        )
         warnings: list[dict] = [
             {
                 "type": "PARSE_FAILED",
@@ -242,6 +261,8 @@ def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> No
         scan.summary = summary
         scans_repo.save(uow, scan)
         uow.commit()  # findings are saved before anything is posted to GitHub
+        if changed is None:
+            _save_index(uow, project, index, snapshot.revision, config["exclusions"])
         if diff and diff.get("pr_comments") and changed is not None:
             posted, failed = pr_comments.post(uow, project, scan, changed)
             scan.summary = {**summary, "pr_comments_posted": posted}
