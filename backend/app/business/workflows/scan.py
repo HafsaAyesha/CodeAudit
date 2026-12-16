@@ -136,7 +136,12 @@ def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> No
             # with the same exclusions; otherwise build it in full.
             saved = saved_index.load(uow, project, scan.base_revision, config["exclusions"])
         index = build_index(
-            snapshot.root, snapshot.target_files, saved=saved, changed=set(changed or ())
+            snapshot.root,
+            snapshot.target_files,
+            saved=saved,
+            changed=set(changed or ()),
+            revision=snapshot.revision,
+            exclusions_hash=saved_index.exclusions_hash(config["exclusions"]),
         )
         warnings: list[dict] = [
             {

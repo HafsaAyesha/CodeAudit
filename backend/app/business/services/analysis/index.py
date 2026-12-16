@@ -10,8 +10,10 @@ parse failure (SRS Table 2.22), even when the worker runs a newer interpreter.
 
 import ast
 import hashlib
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 
 import networkx as nx
 
@@ -20,38 +22,41 @@ from app.persistence.filesystem import workspace as fs
 PYTHON_GRAMMAR = (3, 12)  # OE-10: the Python 3.12 parser
 
 
-@dataclass
+@dataclass(frozen=True)
 class FunctionInfo:
     name: str
-    qualname: str
+    qualname: str  # dotted path inside the module, e.g. "Repo.get" for a method
     lineno: int
     end_lineno: int
     is_method: bool
     is_async: bool
-    args: list[str]
+    args: tuple[str, ...]
     has_docstring: bool
 
 
-@dataclass
+@dataclass(frozen=True)
 class ClassInfo:
     name: str
     qualname: str
     lineno: int
     end_lineno: int
-    bases: list[str]
+    bases: tuple[str, ...]
     has_docstring: bool
 
 
-@dataclass
+@dataclass(frozen=True)
 class ImportInfo:
     module: str  # absolute dotted name as written or resolved from a relative import
-    names: list[str]
+    names: tuple[str, ...]  # names of `from module import ...`; empty for `import module`
     lineno: int
     level: int
     type_only: bool = False  # inside `if TYPE_CHECKING:`; never runs, so not a real dependency
+    # The `as` name of each entry of `names` (or of the module, for `import module as x`),
+    # None where there is none.
+    aliases: tuple[str | None, ...] = ()
 
 
-@dataclass
+@dataclass(frozen=True)
 class ModuleInfo:
     name: str
     path: str  # repository-relative POSIX path
@@ -59,63 +64,96 @@ class ModuleInfo:
     line_count: int
     sha1: str
     has_docstring: bool
-    classes: list[ClassInfo] = field(default_factory=list)
-    functions: list[FunctionInfo] = field(default_factory=list)
-    imports: list[ImportInfo] = field(default_factory=list)
-    symbols: list[str] = field(default_factory=list)  # top-level names defined
+    classes: tuple[ClassInfo, ...] = ()
+    functions: tuple[FunctionInfo, ...] = ()  # functions and methods, nested ones too
+    imports: tuple[ImportInfo, ...] = ()
+    # Module-level names: variables and constants, classes, functions and imported names
+    # (by their alias when there is one). Type-only imports are left out.
+    symbols: tuple[str, ...] = ()
 
 
-@dataclass
+@dataclass(frozen=True)
 class ParseFailure:
     path: str
     message: str
     line: int | None
 
 
-@dataclass
+def _resolve(modules: Mapping[str, ModuleInfo], module: str, names: Iterable[str]) -> list[str]:
+    found = [candidate for n in names if (candidate := f"{module}.{n}" if module else n) in modules]
+    if found:
+        return found
+    parts = module.split(".") if module else []
+    while parts:
+        name = ".".join(parts)
+        if name in modules:
+            return [name]
+        parts.pop()
+    return []
+
+
+def _import_edges(modules: Mapping[str, ModuleInfo]) -> list[tuple[str, str, ImportInfo]]:
+    edges = []
+    for mod in modules.values():
+        for imp in mod.imports:
+            for t in _resolve(modules, imp.module, imp.names):
+                if t != mod.name:
+                    edges.append((mod.name, t, imp))
+    return edges
+
+
+@dataclass(frozen=True)
 class RepositoryIndex:
+    """The shared Repository Index of one scan (FR11.2, FR11.5; SDS Figure 3.13).
+
+    Read-only for the analysers: the records are frozen dataclasses with tuples, the mappings
+    are read-only views and the dependency graph is frozen. Syntax trees cannot be frozen
+    cheaply, so analysers must treat ``trees`` as read-only too (they never change a node;
+    tests/unit/test_repository_index.py checks this for M8, M9, M11 and M12).
+    """
+
     root: Path
-    modules: dict[str, ModuleInfo]  # by module name
-    by_path: dict[str, ModuleInfo]
-    parse_failures: list[ParseFailure]
-    graph: nx.DiGraph  # module -> imported repository module
-    trees: dict[str, ast.Module] = field(default_factory=dict, repr=False)  # by path
-    sources: dict[str, str] = field(default_factory=dict, repr=False)  # by path
+    modules: Mapping[str, ModuleInfo]  # by module name
+    by_path: Mapping[str, ModuleInfo]
+    parse_failures: tuple[ParseFailure, ...]
+    graph: nx.DiGraph  # module -> imported repository module (frozen)
+    trees: Mapping[str, ast.Module] = field(default_factory=dict, repr=False)  # by path
+    sources: Mapping[str, str] = field(default_factory=dict, repr=False)  # by path
     # Paths whose entries were built in this run. The rest were reused from a saved index
     # (FR11.4); a full build lists every parsed path.
-    reindexed: list[str] = field(default_factory=list)
+    reindexed: tuple[str, ...] = ()
+    revision: str | None = None  # commit SHA or "v<N>" the files came from
+    exclusions_hash: str | None = None  # of the exclusions used (saved_index.exclusions_hash)
 
     @property
     def parsed_paths(self) -> list[str]:
         return sorted(self.by_path)
 
+    def get_modules(self) -> list[ModuleInfo]:
+        """Every parsed module, in path order."""
+        return [self.by_path[p] for p in self.parsed_paths]
+
+    def get_functions(self) -> list[FunctionInfo]:
+        """Every function and method of every module, in path order."""
+        return [f for m in self.get_modules() for f in m.functions]
+
+    def get_import_graph(self) -> nx.DiGraph:
+        """The module dependency graph (frozen)."""
+        return self.graph
+
+    def matches(self, revision: str | None, exclusions_hash: str | None) -> bool:
+        """True when the index was built from this revision with these exclusions."""
+        if self.revision is None or self.exclusions_hash is None:
+            return False
+        return self.revision == revision and self.exclusions_hash == exclusions_hash
+
     def import_edges(self) -> list[tuple[str, str, ImportInfo]]:
         """(importer module, imported module, import) for every repository-internal import."""
-        edges = []
-        for mod in self.modules.values():
-            for imp in mod.imports:
-                target = self.resolve(imp.module, imp.names)
-                for t in target:
-                    if t != mod.name:
-                        edges.append((mod.name, t, imp))
-        return edges
+        return _import_edges(self.modules)
 
-    def resolve(self, module: str, names: list[str]) -> list[str]:
+    def resolve(self, module: str, names: Iterable[str]) -> list[str]:
         """Repository modules an import refers to (empty for third-party imports)."""
-        found: list[str] = []
-        for n in names:
-            candidate = f"{module}.{n}" if module else n
-            if candidate in self.modules:
-                found.append(candidate)
-        if found:
-            return found
-        parts = module.split(".") if module else []
-        while parts:
-            name = ".".join(parts)
-            if name in self.modules:
-                return [name]
-            parts.pop()
-        return []
+        return _resolve(self.modules, module, names)
 
 
 def module_name_for(rel_path: str) -> tuple[str, bool]:
@@ -140,34 +178,44 @@ def _resolve_relative(current: str, is_package: bool, level: int, module: str | 
 
 
 class _Collector(ast.NodeVisitor):
-    def __init__(self, module: ModuleInfo):
-        self.module = module
+    """Gathers one module's records into lists; _collect freezes them."""
+
+    def __init__(self, module_name: str, is_package: bool):
+        self.module_name = module_name
+        self.is_package = is_package
+        self.classes: list[ClassInfo] = []
+        self.functions: list[FunctionInfo] = []
+        self.imports: list[ImportInfo] = []
+        self.symbols: list[str] = []
         self.stack: list[tuple[str, str]] = []  # (kind, name)
         self.type_checking = 0
 
     def _qual(self, name: str) -> str:
         return ".".join([n for _, n in self.stack] + [name])
 
+    def _symbol(self, name: str) -> None:
+        if not self.stack and name not in self.symbols:
+            self.symbols.append(name)
+
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
-        self.module.classes.append(
+        self.classes.append(
             ClassInfo(
                 name=node.name,
                 qualname=self._qual(node.name),
                 lineno=node.lineno,
                 end_lineno=node.end_lineno or node.lineno,
-                bases=[ast.unparse(b) for b in node.bases],
+                bases=tuple(ast.unparse(b) for b in node.bases),
                 has_docstring=ast.get_docstring(node) is not None,
             )
         )
-        if not self.stack:
-            self.module.symbols.append(node.name)
+        self._symbol(node.name)
         self.stack.append(("class", node.name))
         self.generic_visit(node)
         self.stack.pop()
 
     def _function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         args = [a.arg for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs]
-        self.module.functions.append(
+        self.functions.append(
             FunctionInfo(
                 name=node.name,
                 qualname=self._qual(node.name),
@@ -175,12 +223,11 @@ class _Collector(ast.NodeVisitor):
                 end_lineno=node.end_lineno or node.lineno,
                 is_method=bool(self.stack) and self.stack[-1][0] == "class",
                 is_async=isinstance(node, ast.AsyncFunctionDef),
-                args=args,
+                args=tuple(args),
                 has_docstring=ast.get_docstring(node) is not None,
             )
         )
-        if not self.stack:
-            self.module.symbols.append(node.name)
+        self._symbol(node.name)
         self.stack.append(("def", node.name))
         self.generic_visit(node)
         self.stack.pop()
@@ -189,10 +236,13 @@ class _Collector(ast.NodeVisitor):
     visit_AsyncFunctionDef = _function
 
     def visit_Import(self, node: ast.Import) -> None:
+        type_only = self.type_checking > 0
         for alias in node.names:
-            self.module.imports.append(
-                ImportInfo(alias.name, [], node.lineno, 0, self.type_checking > 0)
+            self.imports.append(
+                ImportInfo(alias.name, (), node.lineno, 0, type_only, (alias.asname,))
             )
+            if not type_only:  # `import a.b` binds "a"; `import a.b as c` binds "c"
+                self._symbol(alias.asname or alias.name.split(".")[0])
 
     def visit_If(self, node: ast.If) -> None:
         test = node.test
@@ -208,22 +258,41 @@ class _Collector(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
-        names = [a.name for a in node.names if a.name != "*"]
+        entries = [a for a in node.names if a.name != "*"]
         if node.level:
-            target = _resolve_relative(
-                self.module.name, self.module.is_package, node.level, node.module
-            )
+            target = _resolve_relative(self.module_name, self.is_package, node.level, node.module)
         else:
             target = node.module or ""
-        self.module.imports.append(
-            ImportInfo(target, names, node.lineno, node.level, self.type_checking > 0)
+        type_only = self.type_checking > 0
+        self.imports.append(
+            ImportInfo(
+                target,
+                tuple(a.name for a in entries),
+                node.lineno,
+                node.level,
+                type_only,
+                tuple(a.asname for a in entries),
+            )
         )
+        if not type_only:
+            for a in entries:
+                self._symbol(a.asname or a.name)
+
+    def _targets(self, target: ast.expr) -> None:
+        if isinstance(target, ast.Name):
+            self._symbol(target.id)
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            for element in target.elts:
+                self._targets(element.value if isinstance(element, ast.Starred) else element)
 
     def visit_Assign(self, node: ast.Assign) -> None:
-        if not self.stack:
-            for t in node.targets:
-                if isinstance(t, ast.Name):
-                    self.module.symbols.append(t.id)
+        for t in node.targets:
+            self._targets(t)
+        self.generic_visit(node)
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        if node.value is not None:  # `x: int` alone binds nothing
+            self._targets(node.target)
         self.generic_visit(node)
 
 
@@ -254,16 +323,20 @@ def _read_and_parse(root: Path, rel_path: str) -> tuple[bytes, str, ast.Module] 
 
 def _collect(rel_path: str, raw: bytes, source: str, tree: ast.Module) -> ModuleInfo:
     name, is_package = module_name_for(rel_path)
-    module = ModuleInfo(
+    collector = _Collector(name, is_package)
+    collector.visit(tree)
+    return ModuleInfo(
         name=name,
         path=rel_path,
         is_package=is_package,
         line_count=len(source.splitlines()),
         sha1=hashlib.sha1(raw).hexdigest(),
         has_docstring=ast.get_docstring(tree) is not None,
+        classes=tuple(collector.classes),
+        functions=tuple(collector.functions),
+        imports=tuple(collector.imports),
+        symbols=tuple(collector.symbols),
     )
-    _Collector(module).visit(tree)
-    return module
 
 
 def parse_file(root: Path, rel_path: str) -> tuple[ModuleInfo, ast.Module, str] | ParseFailure:
@@ -277,8 +350,10 @@ def parse_file(root: Path, rel_path: str) -> tuple[ModuleInfo, ast.Module, str] 
 def build_index(
     root: Path,
     rel_paths: list[str],
-    saved: dict[str, ModuleInfo] | None = None,
+    saved: Mapping[str, ModuleInfo] | None = None,
     changed: set[str] | None = None,
+    revision: str | None = None,
+    exclusions_hash: str | None = None,
 ) -> RepositoryIndex:
     """Index the files. Every file is read and parsed, so analysers get every syntax tree.
 
@@ -312,13 +387,22 @@ def build_index(
         by_path[rel] = module
         trees[rel] = tree
         sources[rel] = source
-    index = RepositoryIndex(
-        root, modules, by_path, failures, nx.DiGraph(), trees, sources, reindexed
-    )
-    index.graph.add_nodes_from(modules)
-    for src, dst, imp in index.import_edges():
+    graph = nx.DiGraph()
+    graph.add_nodes_from(modules)
+    for src, dst, imp in _import_edges(modules):
         if imp.type_only:
             continue
-        if not index.graph.has_edge(src, dst):
-            index.graph.add_edge(src, dst, lineno=imp.lineno)
-    return index
+        if not graph.has_edge(src, dst):
+            graph.add_edge(src, dst, lineno=imp.lineno)
+    return RepositoryIndex(
+        root=root,
+        modules=MappingProxyType(modules),
+        by_path=MappingProxyType(by_path),
+        parse_failures=tuple(failures),
+        graph=nx.freeze(graph),
+        trees=MappingProxyType(trees),
+        sources=MappingProxyType(sources),
+        reindexed=tuple(reindexed),
+        revision=revision,
+        exclusions_hash=exclusions_hash,
+    )

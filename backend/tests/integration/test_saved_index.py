@@ -98,8 +98,8 @@ def test_pull_request_scan_reuses_unchanged_entries(
     assert body["status"] == "COMPLETED", body
 
     full, incremental = built
-    assert full.reindexed == ["app/a.py", "app/b.py", "app/c.py"]
-    assert incremental.reindexed == ["app/a.py", "app/c.py"]  # b.py came from the saved index
+    assert list(full.reindexed) == ["app/a.py", "app/b.py", "app/c.py"]
+    assert list(incremental.reindexed) == ["app/a.py", "app/c.py"]  # b.py came from the saved index
     assert sorted(incremental.trees) == ["app/a.py", "app/b.py", "app/c.py"]  # full context
     # Same analysis as without a saved index (test_diff_scans): only a.py is reported.
     assert body["summary"]["reported"] == 1
@@ -117,7 +117,7 @@ def test_pull_request_scan_without_a_saved_index_builds_in_full(
     project_id = github_project(user_client)
     body = pr_scan(user_client, project_id)
     assert body["status"] == "COMPLETED", body
-    assert built[0].reindexed == ["app/a.py", "app/b.py", "app/c.py"]
+    assert list(built[0].reindexed) == ["app/a.py", "app/b.py", "app/c.py"]
     assert body["summary"]["reported"] == 1
     assert project_row(db, project_id).index_path is None  # diff-aware scans don't save
 
@@ -133,7 +133,7 @@ def test_changed_exclusions_mean_a_full_build(
     scan(user_client, project_id)
     set_exclusions(user_client, project_id, ["docs"])
     assert pr_scan(user_client, project_id)["status"] == "COMPLETED"
-    assert built[1].reindexed == ["app/a.py", "app/b.py", "app/c.py"]
+    assert list(built[1].reindexed) == ["app/a.py", "app/b.py", "app/c.py"]
 
 
 def test_another_base_revision_means_a_full_build(
@@ -149,7 +149,7 @@ def test_another_base_revision_means_a_full_build(
     row.index_revision = "c" * 40  # saved from another commit than the PR's base
     db.commit()
     assert pr_scan(user_client, project_id)["status"] == "COMPLETED"
-    assert built[1].reindexed == ["app/a.py", "app/b.py", "app/c.py"]
+    assert list(built[1].reindexed) == ["app/a.py", "app/b.py", "app/c.py"]
 
 
 def test_unreadable_saved_index_means_a_full_build(
@@ -166,7 +166,7 @@ def test_unreadable_saved_index_means_a_full_build(
         file_store.put_bytes(file_store.get_store(uow), key, b"{broken")
         uow.commit()
     assert pr_scan(user_client, project_id)["status"] == "COMPLETED"
-    assert built[1].reindexed == ["app/a.py", "app/b.py", "app/c.py"]
+    assert list(built[1].reindexed) == ["app/a.py", "app/b.py", "app/c.py"]
 
 
 def test_local_project_saves_its_version(user_client, inline, db):  # noqa: F811

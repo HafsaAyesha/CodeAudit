@@ -41,7 +41,7 @@ def test_the_grammar_is_python_312():
 
 def test_python_312_syntax_is_indexed(tmp_path: Path):
     index = build_index(tmp_path, _write(tmp_path, PYTHON_312))
-    assert index.parse_failures == []
+    assert index.parse_failures == ()
     assert sorted(index.by_path) == sorted(PYTHON_312)
     assert [f.qualname for f in index.by_path["generic_def.py"].functions] == ["first"]
     assert [c.name for c in index.by_path["generic_class.py"].classes] == ["Box"]
