@@ -63,3 +63,35 @@ The finished index is read-only for the analysers:
 
 Only `index.py` builds index records, plus `saved_index.decode`, which rebuilds the frozen
 records from a saved index.
+
+## Discovery and exclusions
+
+M5 indexes only the files it is given. Discovery, exclusions and limits happen once, in
+M7's snapshot step (`business/services/analysis/snapshot.py`), before indexing
+(FE-1, FR11.1, FR5.19 to FR5.21, FR12.3).
+
+| Module | Owns |
+| --- | --- |
+| M6 | The snapshot (ZIP extraction or GitHub download) and, for diff-aware scans, the change set |
+| M7 | `collect_targets()`: the target-file list from the project's exclusions (`is_excluded`), the 50 MB and 500-Python-file limits after exclusions (FR12.3), and the failed scan when no file is left |
+| M5 | `build_index()` on exactly the target files. No limits, no exclusion logic, no folder walking |
+| M13 | Never marks a finding Fixed in a file that was not covered (FR17.4) |
+
+- `collect_targets()` walks the snapshot with `persistence/filesystem/workspace.walk_files`.
+  Excluded folders are never entered, and symbolic links are never followed or listed
+  (SEC-7).
+- New projects get the default exclusions `.git`, `venv`, `.venv` and `__pycache__`
+  (`DEFAULT_EXCLUSIONS`). They are stored in the project's settings, so the user can remove
+  them (FR5.21). Nothing else is excluded.
+- Uploads are also checked against 50 MB and 500 Python files when the archive arrives
+  (`persistence/filesystem/archives.py`, M6, FR3.17). That checks the whole archive. The
+  scan-time check above counts only the files left after the exclusions.
+- **Nothing left after the exclusions.** The SRS does not say what happens. CodeAudit
+  fails the scan with "No Python files to analyse after exclusions." Because the scan
+  fails, earlier findings stay unchanged (FR12.7).
+- **mypy.** The static tools get explicit lists of target files, run in the snapshot
+  folder, and never get the folder itself. mypy runs with `--follow-imports=silent`, so it
+  may read an excluded module for type information, but it reports nothing in it. No
+  finding is raised in an excluded file (FR5.20).
+- M12's duplication and unused-code checks read every *indexed* file for context and
+  report only in target files. Excluded files are not in the index, so they are not read.

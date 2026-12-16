@@ -9,15 +9,17 @@ prints nothing when it finds nothing, so its empty output is a clean result.
 """
 
 import subprocess
+from dataclasses import replace
 
 import pytest
 
 from app.business.services.analysis.analysers import static
+from app.business.services.analysis.index import build_index
 from app.persistence.static_tools import runner
 from app.persistence.static_tools.runner import ToolError
 from tests.integration.test_scans import findings, inline_real, scan, upload_project
 from tests.integration.test_static_pipeline import coverage
-from tests.unit.test_analysers import context, write
+from tests.unit.test_analysers import CLEAN_TOOL_OUTPUT, context, write
 
 assert inline_real  # fixture used by name
 
@@ -201,3 +203,33 @@ def test_a_mypy_crash_never_marks_its_findings_fixed(user_client, inline_real, d
         "mypy exited with code 1 (ImportError) and printed nothing"
     )
     assert [(f.rule_id, f.status) for f in findings(db)] == [("CA-BUG-005", "OPEN")]
+
+
+def test_static_tools_receive_only_target_files(tmp_path, monkeypatch):
+    """M5 Phase 2 (FR5.20): every tool gets explicit target paths, never the root folder or
+    an excluded file, even when excluded files sit in the snapshot next to the targets."""
+    root = write(
+        tmp_path,
+        {"app/a.py": CODE, "app/b.py": "X = 1\n", "legacy/old.py": CODE, "venv/v.py": CODE},
+    )
+    targets = ["app/a.py", "app/b.py"]  # what M7 left after the exclusions
+    ctx = context(root, architecture={})
+    ctx = replace(ctx, index=build_index(root, targets), target_files=targets)
+    calls: list[tuple[str, list[str]]] = []
+
+    def fake(module, args, cwd, **kwargs):
+        assert cwd == root
+        calls.append((module, list(args)))
+        return CLEAN_TOOL_OUTPUT[module]
+
+    monkeypatch.setattr(static, "run_module", fake)
+    result = static.StaticAnalyser().run(ctx)
+
+    assert {module for module, _ in calls} == set(TOOLS)
+    for module, args in calls:
+        files = [a for a in args if a.endswith(".py")]
+        assert files == targets, module
+        for a in args:
+            assert a not in (".", "./", str(root), "app", "legacy", "venv"), (module, a)
+            assert "legacy" not in a and "venv" not in a, (module, a)
+    assert sorted(result.covered_files) == targets
