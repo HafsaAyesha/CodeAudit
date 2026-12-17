@@ -180,11 +180,6 @@ def user_uploads_prefix(user_id: int) -> str:
     return f"uploads/{user_id}/"
 
 
-def index_key(user_id: int, project_id: int) -> str:
-    """Where a project's saved Repository Index is kept (SDS 3.5.8 index_path)."""
-    return f"{index_prefix(user_id, project_id)}index.json"
-
-
 def index_prefix(user_id: int, project_id: int) -> str:
     return f"index/{user_id}/{project_id}/"
 

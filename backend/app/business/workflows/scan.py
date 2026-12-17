@@ -84,12 +84,17 @@ def _changed_files(uow: UnitOfWork, project: Project, scan: Scan) -> dict[str, g
 
 
 def _save_index(
-    uow: UnitOfWork, project: Project, index, revision: str, exclusions: list[str]
+    uow: UnitOfWork,
+    project: Project,
+    index,
+    revision: str,
+    exclusions: list[str],
+    expected_path: str | None,
 ) -> None:
-    """Save a full scan's index (SDS 3.5). A failed save never fails the completed scan."""
+    """Save a completed full scan's index (SDS 3.5). A failed save never fails the scan; the
+    next diff-aware scan then builds the index in full."""
     try:
-        saved_index.save(uow, project.id, index, revision, exclusions)
-        uow.commit()
+        saved_index.save(uow, project.id, index, revision, exclusions, expected_path)
     except Exception as exc:
         uow.rollback()
         log.warning("Saving the index of project %s failed: %s", project.id, type(exc).__name__)
@@ -102,6 +107,7 @@ def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> No
     project = projects_repo.get(uow, scan.project_id)
     if project is None:
         return
+    index_path_at_start = project.index_path  # compare-and-set guard for saving the index
     config = scan.config_snapshot
     scan.status = "RUNNING"
     scan.started_at = _now()
@@ -269,8 +275,6 @@ def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> No
         scan.summary = summary
         scans_repo.save(uow, scan)
         uow.commit()  # findings are saved before anything is posted to GitHub
-        if changed is None:
-            _save_index(uow, project, index, snapshot.revision, config["exclusions"])
         if diff and diff.get("pr_comments") and changed is not None:
             posted, failed = pr_comments.post(uow, project, scan, changed)
             scan.summary = {**summary, "pr_comments_posted": posted}
@@ -288,6 +292,10 @@ def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> No
         scan.finished_at = _now()
         scans_repo.save(uow, scan)
         uow.commit()
+        if changed is None:  # only a completed full scan describes the project's revision
+            _save_index(
+                uow, project, index, snapshot.revision, config["exclusions"], index_path_at_start
+            )
     except ScanTimeout:
         fail(uow, scan.id, TIMED_OUT)
     except Exception as exc:

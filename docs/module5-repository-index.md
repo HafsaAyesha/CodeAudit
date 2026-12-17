@@ -156,12 +156,47 @@ Diff-aware scans reuse it (FR11.4, `saved_index.load`).
   overwritten while the new one is written; `read` raises `FileNotFoundError` for a missing
   key; `delete_others` removes every other key under the project's prefix; and
   `delete_project_indexes` and `delete_user_indexes` remove a project's or a user's indexes.
-  The scan still saves under `index/{user_id}/{project_id}/index.json` until Phase 8B moves
-  it to `index_store`.
 - **Atomic local writes.** `LocalFileStore.put` copies to a temporary file in the same
   folder and renames it into place, so an interrupted write leaves the old file intact (this
   also protects uploaded archives). The database backend writes inside the caller's
   transaction.
+
+## Saving, loading and deleting
+
+- **When.** Only after a full scan has finished as COMPLETED or COMPLETED_WITH_WARNINGS
+  (`workflows/scan.py`, `_save_index`). A FAILED or timed-out scan, and a diff-aware scan,
+  save nothing.
+- **Save order** (`saved_index.save`):
+  1. encode the index (`to_data`, JSON, gzip) and check the bytes load back;
+  2. write them under a new key with `index_store.write` (the previous index is untouched);
+  3. lock the project row (`projects_repo.get_for_update`) and compare `index_path` with
+     the value read when the scan started;
+  4. if they match, write `index_path`, `index_revision` and `index_exclusions_hash`
+     (metadata last) and commit; if not, another job saved a newer index meanwhile, so the
+     new blob is deleted and the metadata is left alone;
+  5. `index_store.delete_others` removes every other blob under the project's prefix
+     (older and orphaned ones).
+- **Compare-and-set guard.** Revisions such as commit SHAs can't be ordered, so the check is
+  "the index this job started from is still the current one", made under the row lock.
+- **On an error** the new blob is deleted, the old metadata stays, a warning is logged and
+  the scan still completes. The next diff-aware scan then builds the index in full.
+- **Loading** (`saved_index.load_index(uow, project, revision, exclusions_hash, root)`)
+  returns None, meaning "build the full index", and logs the reason at info level, when:
+  - `index_path` is empty, or there is no revision;
+  - the key is not under this project's `index/{user_id}/{project_id}/` prefix
+    (cross-project or cross-user);
+  - `index_revision` or `index_exclusions_hash` on the project differs from the scan's;
+  - the blob is missing or unreadable;
+  - gzip or JSON fails, or `from_data` rejects the data (corrupt or another format
+    version);
+  - the data's own `revision` or `exclusions_hash` differs.
+  It never raises. Diff-aware scans (FR11.4, Phase 9) use it through `saved_index.load`,
+  which returns the saved entries for the incremental update.
+- **Deleting.** Deleting a project removes `index/{user_id}/{project_id}/` in the same
+  transaction, before the row (`index_store.delete_project_indexes`). Deleting an account
+  removes `index/{user_id}/` (`index_store.delete_user_indexes`).
+- **Access.** No API route returns a saved index. Only the worker reads it, through the
+  owning project's row, and `load_index` rejects keys outside that project's prefix.
 
 ## Module names
 

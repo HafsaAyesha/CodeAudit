@@ -23,6 +23,7 @@ from app.business.workflows import scan as scan_workflow
 from app.business.workflows.scan import run_scan
 from app.persistence.database.models import Finding, Project, Scan
 from app.persistence.database.models.scan import ScanAnalyserCoverage
+from app.persistence.storage import file_store
 from tests.conftest import login, register
 from tests.integration.test_local_repositories import zip_bytes
 
@@ -630,6 +631,9 @@ def test_timeout_during_indexing_fails_safely(user_client, inline, db, monkeypat
     assert {f.id: f.status for f in findings(db)} == before
     assert not roots[0].exists()  # the snapshot workspace is removed
     assert _saved_index_fields(db, project_id) == saved
+    with new_unit_of_work() as uow:  # and no new blob was written (Phase 8)
+        store = file_store.get_store(uow)
+        assert store.keys(saved[0].rsplit("/", 1)[0] + "/") == [saved[0]]
 
 
 def _saved_index_fields(db, project_id: int) -> tuple:

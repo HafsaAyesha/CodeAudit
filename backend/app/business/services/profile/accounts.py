@@ -8,12 +8,8 @@ from app.business.services.scans.scans import active_scan
 from app.business.transactions import UnitOfWork
 from app.core.config import get_settings
 from app.persistence.repositories import fixes, projects, users
-from app.persistence.storage.file_store import (
-    get_store,
-    user_index_prefix,
-    user_prefix,
-    user_uploads_prefix,
-)
+from app.persistence.storage import index_store
+from app.persistence.storage.file_store import get_store, user_prefix, user_uploads_prefix
 
 
 def hold_account_work_lock(uow: UnitOfWork, user_id: int) -> None:
@@ -49,6 +45,6 @@ def delete_account(uow: UnitOfWork, user: User) -> None:
     """
     get_store(uow).delete_prefix(user_prefix(user.id))
     get_store(uow).delete_prefix(user_uploads_prefix(user.id))
-    get_store(uow).delete_prefix(user_index_prefix(user.id))  # saved Repository Indexes
+    index_store.delete_user_indexes(uow, user.id)  # saved Repository Indexes
     users.delete(uow, user)
     uow.commit()
