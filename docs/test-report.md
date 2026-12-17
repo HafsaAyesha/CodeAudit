@@ -267,6 +267,8 @@ SEC-1 on the M6 routes (Phase 1A, 17 Dec 2026): `tests/integration/test_m6_cross
 
 SEC-2, SEC-3 and SEC-4 on the M6 GitHub path (Phase 1B, 17 Dec 2026): `tests/integration/test_m6_credentials.py` runs the whole GitHub flow (connect, repositories, refresh, branches, project, folders, pull requests, full and PR scans with a PR review, revoke) and three failures (installation refused, GitHub 500, network error), and finds no App key, client secret, App JWT, installation token, OAuth token or download token in any response, redirect, log line, traceback or table row. One leak was found and fixed: the zipball download token in httpx's request log. `tests/unit/test_config.py` shows production refuses `http://` addresses; `tests/unit/test_committed_credentials.py` finds no real token or private key in committed files. The LLM provider path (M4) is not covered here.
 
+CON-3 and SEC-7 on the M6 paths (Phase 1C, 17 Dec 2026): `tests/integration/test_m6_isolation.py` uploads a hostile repository whose files and tool configuration would each leave a marker if imported, run or loaded, and runs a full scan with the real STATIC tools and a fix validation: no marker appears. Escaping archives are rejected through the API and leave no file anywhere; the snapshot root is inside WORKSPACE_DIR and M5 reads only under it. `tests/architecture/test_m6_boundaries.py` pins the M6 routers to the M6 services. Not exercised: GitHub snapshot extraction through the API, the ARCHITECTURE, SE_STANDARDS and ML analysers, and M4 delivery.
+
 | Requirement | Description | Result |
 | --- | --- | --- |
 | FR10.1 | The system shall check, extract and register an uploaded ZIP archive in isolated storage. | Implemented, tests pass (GitHub API mocked) |
