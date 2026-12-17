@@ -102,6 +102,12 @@ def _save_index(
 
 
 def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> None:
+    """Run a queued scan. GitHub calls never wait past the job deadline (FR10.6, FR12.7)."""
+    with github.deadline(deadline):
+        _run_scan(uow, scan_id, deadline)
+
+
+def _run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None) -> None:
     scan = scans_repo.get(uow, scan_id)
     if scan is None or scan.status != "QUEUED":
         return

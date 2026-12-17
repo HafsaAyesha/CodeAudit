@@ -26,6 +26,7 @@ from app.business.services.fixes.fixes import is_current
 from app.business.services.scans.targets import select_targets
 from app.business.transactions import UnitOfWork
 from app.persistence.filesystem import workspace as fs
+from app.persistence.github import client as github
 from app.persistence.repositories import findings as findings_repo
 from app.persistence.repositories import fixes as fixes_repo
 from app.persistence.repositories import projects as projects_repo
@@ -129,6 +130,12 @@ def _verdict(vf: ValidationFix, reason: str | None) -> None:
 
 
 def run_validation(uow: UnitOfWork, validation_id: int, deadline: float | None = None) -> None:
+    """Run a queued validation. GitHub calls never wait past the job deadline (FR10.6)."""
+    with github.deadline(deadline):
+        _run_validation(uow, validation_id, deadline)
+
+
+def _run_validation(uow: UnitOfWork, validation_id: int, deadline: float | None) -> None:
     v = validations_repo.get(uow, validation_id)
     if v is None or v.status != "QUEUED":
         return

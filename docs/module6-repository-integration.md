@@ -51,3 +51,33 @@ logged and retried; uploaded local archives remain in storage."
   15-minute margin. A folder's modification time changes only when entries directly inside it
   change, so age is a policy, not proof that no job is using the folder; it is safe because no
   job may run past 30 minutes and the sweep runs only at worker start.
+
+## GitHub errors and retries (M6 Phase 5A, FR10.6)
+
+Table 2.20, GitHub API Error or Rate Limit: "Retry once; stop if the job's execution limit
+would be passed; then fail with GitHub's message." Everything is in
+`persistence/github/client.py`.
+
+- `classify(response)` follows GitHub's "Rate limits for the REST API". Rate limits are
+  decided first: 403 or 429 with `x-ratelimit-remaining: 0` is a primary limit; 403 or 429
+  with `retry-after`, or whose message mentions a secondary rate limit, and any other 429, is
+  a secondary limit. Then 401 is `auth`, another 403 `permission`, 5xx `temporary`, and other
+  4xx `client_error`. `_check` builds on it, so a secondary limit never marks a connection
+  Invalid (it used to, on installation calls). `GitHubError.http_status` keeps GitHub's own
+  status; `status` keeps its earlier values.
+- Read calls (every GET, and the installation-token POST, which is harmless to repeat) go
+  through `_request`, which retries once: after `x-ratelimit-reset` for a primary limit, after
+  `retry-after` (or the reset time, or 60 seconds) for a secondary limit, and after 1 second
+  for a 5xx or a network error. `auth`, `permission` and `client_error` are never retried.
+- **Deadline.** Scans and validations enter `github.deadline(deadline)` with the job's
+  deadline (FR12.7, 30 minutes). Neither a request (its timeout is cut to what remains) nor a
+  wait goes past it; if the wait would, the call fails at once with GitHub's message. Outside
+  a job (API requests, and fix generation, whose worker task has no job deadline) each call
+  has its own 60-second budget, **our safeguard, not an SRS number**.
+- The zipball download is retried only before any byte is written; a failure after that
+  deletes the partial file and fails.
+- The OAuth code exchange is never retried (the code is single-use). Write calls (trees,
+  commits, refs, pull requests, reviews, comments) are not retried yet (Phase 5B).
+- Every network error becomes `GitHubError("GitHub could not be reached while trying to
+  ...", 503, temporary=True)`, without the httpx error text or chained traceback (a URL can
+  hold a token). No raw httpx exception leaves the client.
