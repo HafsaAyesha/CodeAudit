@@ -1,3 +1,71 @@
+"""Local repositories and uploads (M6): FE-1, FR3.15 to FR3.21, FR10.1, FR10.2, FR4.11;
+MK3.3, MK4.2; UC Upload Local Repository; Activity 3.4, Sequence 3.15.
+
+Requirement -> tests. Tests without a file name are in this file. ``test_m6_uploads.py``
+holds the tests that also scan or request fixes (it imports ``test_scans.py``, which imports
+this file). "Vitest" names a frontend test.
+
+FR3.15 start a project from a repository:
+    Vitest LocalReposTab.test.tsx "offers Create Project only for an unlinked repository,
+    with it preselected (FR3.15)"; Vitest GitHubTab.test.tsx "shows the account, repository
+    count, manage link and repositories when connected" (Create Project link with
+    source=github&repo=...); Vitest projects.test.tsx "creates a local project" (form opened
+    with ?source=local&local=3).
+FR3.16 list fields (version, upload date, size, Python files, linked project):
+    test_m6_uploads.py::test_local_repository_list_shows_the_fr3_16_fields;
+    test_upload_registers_version_1.
+FR3.17 archive rules and names:
+    SRS cases in tests/unit/test_archives.py (below) and through the API in
+    test_m6_uploads.py::test_srs_rejection_cases_return_the_reason_and_store_nothing;
+    names: test_names_are_unique_per_user; test_invalid_name;
+    test_name_is_trimmed_and_still_unique.
+FR3.18 upload progress and result; PER-3: Part B.
+FR3.19 a new version is current; unfinished fix work cancelled; fix only after a new scan:
+    test_new_version_becomes_current_and_history_is_kept;
+    test_ai_fixes.py::test_new_version_cancels_generating_fixes;
+    test_validation.py::test_new_version_cancels_queued_validation;
+    test_ai_fixes.py::test_local_project_needs_scan_of_current_version;
+    test_m6_uploads.py::test_findings_can_be_fixed_only_after_a_scan_of_the_new_version.
+FR3.20 version metadata kept, only the latest archive stored, scans per version:
+    test_m6_uploads.py::test_version_lifecycle_keeps_metadata_and_only_the_latest_archive;
+    test_new_version_keeps_the_current_archive_until_accepted;
+    test_archive_stored_under_the_old_name_is_replaced.
+FR3.21 delete (blocked while linked):
+    test_delete_removes_repository_and_archive;
+    test_m6_uploads.py::test_delete_removes_every_version_and_archive;
+    test_projects.py::test_linked_local_repository_cannot_be_deleted.
+FR4.11 one project per local repository:
+    test_projects.py::test_local_repository_links_to_only_one_project.
+FR10.1 check, extract and register: test_upload_registers_version_1;
+    test_upload_in_parts_creates_repository_and_version; test_database_storage_backend;
+    test_archives.py::test_accepts_a_normal_repository,
+    test_safe_extract_writes_files_inside_target.
+FR10.2 reject, delete and report the reason: the SRS cases below;
+    test_upload_rejects_archive_without_python_and_keeps_nothing;
+    test_rejected_upload_in_parts_leaves_no_parts.
+Table 2.20 (ZIP Archive Rejected) a rejected upload changes nothing:
+    test_m6_uploads.py::test_rejected_new_version_changes_nothing;
+    test_rejected_new_version_leaves_current_unchanged.
+
+Archive cases, SRS (FR3.17, FR10.2), in tests/unit/test_archives.py unless named:
+    not a ZIP: test_rejects_non_zip; test_upload_rejects_non_zip_filename.
+    corrupt: test_rejects_corrupt_member; test_truncated_archive_is_rejected.
+    over 50 MB extracted: test_rejects_over_50mb_extracted (compressed size under the cap).
+    500 Python files accepted, 501 refused: test_accepts_exactly_500_python_files;
+    test_rejects_more_than_500_python_files.
+    no .py file: test_rejects_archive_without_python; test_rejects_an_empty_archive;
+    test_only_directories_is_rejected.
+    path escape: test_rejects_path_traversal; test_safe_extract_refuses_traversal.
+Archive cases, defensive (ours, not named by the SRS):
+    links: test_rejects_symlinks. device files: test_rejects_device_entries.
+    encrypted: test_rejects_encrypted_entries. backslash paths:
+    test_rejects_traversal_with_backslashes. understated header:
+    test_header_that_understates_the_size_is_caught. more than 20,000 entries:
+    test_rejects_more_than_20000_entries. compressed upload over 50 MB (the SDS
+    archive_size_bytes limit, not FR3.17): test_rejects_compressed_archive_over_the_upload_cap;
+    test_upload_in_parts_is_checked_like_a_single_upload.
+"""
+
 import io
 import zipfile
 
