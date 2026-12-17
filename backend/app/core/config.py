@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -94,6 +94,23 @@ class Settings(BaseSettings):
         if url.startswith("rediss://") and "ssl_cert_reqs" not in url:
             return url + ("&" if "?" in url else "?") + "ssl_cert_reqs=CERT_REQUIRED"
         return url
+
+    @model_validator(mode="after")
+    def _https_in_production(self) -> "Settings":
+        """SEC-2: in production every address the browser or GitHub traffic uses is HTTPS.
+        Development and test keep http://localhost."""
+        if self.environment != "production":
+            return self
+        urls = [
+            ("FRONTEND_URL", self.frontend_url),
+            *(("CORS_ORIGINS", origin) for origin in self.cors_origin_list),
+            ("GITHUB_API_URL", self.github_api_url),
+            ("GITHUB_WEB_URL", self.github_web_url),
+        ]
+        for name, url in urls:
+            if not url.startswith("https://"):
+                raise ValueError(f"{name} must start with https:// in production (got {url!r}).")
+        return self
 
     @property
     def is_production(self) -> bool:
