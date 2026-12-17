@@ -261,7 +261,9 @@ Tests: backend test_ai_fixes.py, test_validation.py; frontend fixes.test.tsx.
 
 ### Repository Integration (M6)
 
-Tests: backend test_github.py, test_diff_scans.py, test_archives.py, test_scans.py.
+Tests: backend test_github.py, test_diff_scans.py, test_archives.py, test_scans.py, test_m6_cross_account.py.
+
+SEC-1 on the M6 routes (Phase 1A, 17 Dec 2026): `tests/integration/test_m6_cross_account.py` (40 cases, local and database storage) shows a second account gets no access to another user's GitHub connection, repositories, branches, local repositories, versions, uploads, pull requests or folders, including with guessed ids. No leak found. Other modules' endpoints are not part of this sweep.
 
 | Requirement | Description | Result |
 | --- | --- | --- |
