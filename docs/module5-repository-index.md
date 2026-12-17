@@ -38,15 +38,36 @@ FR11.2. Saving and incremental update (FR11.4) are in `saved_index.py`; see
 | `sha1`, `line_count`, `has_docstring`, `is_package` | ModuleInfo | Content hash (used by the incremental update), size, docstring and package flag |
 | `qualname`, `end_lineno` | ClassInfo, FunctionInfo | Dotted name inside the module (`Item.price`, `Item.save.inner`) and last line |
 | `args`, `is_method`, `is_async`, `bases` | FunctionInfo, ClassInfo | Used by M12 and the fix context |
-| `names`, `aliases`, `level`, `type_only` | ImportInfo | Imported names and their `as` names, relative-import level, and imports under `if TYPE_CHECKING:` (no graph edge) |
+| `names`, `aliases`, `level`, `type_only` | ImportInfo | Imported names; `(name, alias)` pairs for names imported with `as` (empty when none); relative-import level; and imports under `if TYPE_CHECKING:` (no graph edge) |
+| `symbol_info` | ModuleInfo | One `SymbolInfo(name, kind, lineno)` per module-level symbol; see `docs/analysers.md` |
 
 ## Symbols
 
-`ModuleInfo.symbols` holds the module-level names a file defines: variables and constants
-(including names unpacked from tuples and annotated names that get a value), classes,
-functions, and imported names (by their alias when there is one; `import a.b` binds `a`).
+`ModuleInfo.symbol_info` holds one `SymbolInfo(name, kind, lineno)` for each name a file
+binds at module level. `ModuleInfo.symbols` holds the same names, in the same order, as plain
+strings. The kinds and line rules are in `docs/analysers.md` ("Symbols and locations").
 Imports under `if TYPE_CHECKING:` are left out, because they don't exist at run time. Names
 inside classes and functions are not symbols.
+
+## Module names
+
+`module_name_for(path)` turns a repository path into a dotted module name.
+
+| Path | Module name | Package |
+| --- | --- | --- |
+| `main.py` | `main` | No |
+| `app/services/billing.py` | `app.services.billing` | No |
+| `app/services/__init__.py` | `app.services` | Yes |
+| `src/pkg/mod.py` | `pkg.mod` (src layout: a leading `src/` folder is dropped) | No |
+| `ns/mod.py` | `ns.mod` | No |
+| `src.py` | `src` (a top-level file named `src.py` is kept) | No |
+| `__init__.py` (repository root) | `__init__` | Yes |
+
+- **Namespace packages.** A folder without `__init__.py` still gives dotted names
+  (`ns/mod.py` is `ns.mod`), and imports of those names resolve to the file.
+- **Root `__init__.py`.** A package file at the repository root has no folder name to use,
+  so it is named `__init__`. Imports rarely name it, so it is usually a graph node with no
+  incoming edges. This is kept as is.
 
 ## Read-only rule
 

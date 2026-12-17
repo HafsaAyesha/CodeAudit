@@ -22,12 +22,13 @@ from app.business.services.analysis.index import (
     ImportInfo,
     ModuleInfo,
     RepositoryIndex,
+    SymbolInfo,
 )
 from app.business.transactions import UnitOfWork
 from app.persistence.repositories import projects as projects_repo
 from app.persistence.storage import file_store
 
-FORMAT = 2  # raise when the saved shape or the indexer's output changes (2: frozen model)
+FORMAT = 3  # raise when the saved shape or the indexer's output changes (3: symbol_info)
 
 
 def exclusions_hash(exclusions: list[str]) -> str:
@@ -61,7 +62,7 @@ def decode(raw: bytes) -> dict[str, ModuleInfo] | None:
                 **{
                     k: v
                     for k, v in item.items()
-                    if k not in ("classes", "functions", "imports", "symbols")
+                    if k not in ("classes", "functions", "imports", "symbols", "symbol_info")
                 },
                 classes=tuple(
                     ClassInfo(**{**c, "bases": tuple(c["bases"])}) for c in item["classes"]
@@ -74,6 +75,7 @@ def decode(raw: bytes) -> dict[str, ModuleInfo] | None:
                     for i in item["imports"]
                 ),
                 symbols=tuple(item["symbols"]),
+                symbol_info=tuple(SymbolInfo(**x) for x in item["symbol_info"]),
             )
             entries[module.path] = module
         return entries

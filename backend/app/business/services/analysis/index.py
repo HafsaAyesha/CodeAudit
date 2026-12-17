@@ -11,6 +11,7 @@ parse failure (SRS Table 2.22), even when the worker runs a newer interpreter.
 import ast
 import hashlib
 import io
+import re
 import tokenize
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -53,9 +54,27 @@ class ImportInfo:
     lineno: int
     level: int
     type_only: bool = False  # inside `if TYPE_CHECKING:`; never runs, so not a real dependency
-    # The `as` name of each entry of `names` (or of the module, for `import module as x`),
-    # None where there is none.
-    aliases: tuple[str | None, ...] = ()
+    # (name, alias) for each aliased entry only: `import os.path as osp` gives
+    # (("os.path", "osp"),), `from typing import Any as A` gives (("Any", "A"),).
+    aliases: tuple[tuple[str, str], ...] = ()
+
+
+SYMBOL_KINDS = ("variable", "constant", "class", "function", "import")
+_CONSTANT = re.compile(r"^_*[A-Z][A-Z0-9_]*$")  # PEP 8 ALL_CAPS, e.g. MAX or API_URL
+
+
+@dataclass(frozen=True)
+class SymbolInfo:
+    """A symbol: a name bound at module level. It is a variable, a constant (an ALL_CAPS
+    variable), a class, a function, or an imported name (its alias when there is one).
+    Names inside functions and classes are not symbols; classes, functions and methods are
+    recorded separately with qualified names. Type-only imports and annotations without a
+    value bind nothing at run time and are left out. A name bound twice keeps its first
+    binding."""
+
+    name: str
+    kind: str  # one of SYMBOL_KINDS
+    lineno: int
 
 
 @dataclass(frozen=True)
@@ -69,9 +88,9 @@ class ModuleInfo:
     classes: tuple[ClassInfo, ...] = ()
     functions: tuple[FunctionInfo, ...] = ()  # functions and methods, nested ones too
     imports: tuple[ImportInfo, ...] = ()
-    # Module-level names: variables and constants, classes, functions and imported names
-    # (by their alias when there is one). Type-only imports are left out.
+    # The names of symbol_info, in order (see SymbolInfo for what a symbol is).
     symbols: tuple[str, ...] = ()
+    symbol_info: tuple[SymbolInfo, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -188,16 +207,16 @@ class _Collector(ast.NodeVisitor):
         self.classes: list[ClassInfo] = []
         self.functions: list[FunctionInfo] = []
         self.imports: list[ImportInfo] = []
-        self.symbols: list[str] = []
+        self.symbol_info: list[SymbolInfo] = []
         self.stack: list[tuple[str, str]] = []  # (kind, name)
         self.type_checking = 0
 
     def _qual(self, name: str) -> str:
         return ".".join([n for _, n in self.stack] + [name])
 
-    def _symbol(self, name: str) -> None:
-        if not self.stack and name not in self.symbols:
-            self.symbols.append(name)
+    def _symbol(self, name: str, kind: str, lineno: int) -> None:
+        if not self.stack and all(s.name != name for s in self.symbol_info):
+            self.symbol_info.append(SymbolInfo(name, kind, lineno))
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         self.classes.append(
@@ -210,7 +229,7 @@ class _Collector(ast.NodeVisitor):
                 has_docstring=ast.get_docstring(node) is not None,
             )
         )
-        self._symbol(node.name)
+        self._symbol(node.name, "class", node.lineno)
         self.stack.append(("class", node.name))
         self.generic_visit(node)
         self.stack.pop()
@@ -229,7 +248,7 @@ class _Collector(ast.NodeVisitor):
                 has_docstring=ast.get_docstring(node) is not None,
             )
         )
-        self._symbol(node.name)
+        self._symbol(node.name, "function", node.lineno)
         self.stack.append(("def", node.name))
         self.generic_visit(node)
         self.stack.pop()
@@ -240,11 +259,10 @@ class _Collector(ast.NodeVisitor):
     def visit_Import(self, node: ast.Import) -> None:
         type_only = self.type_checking > 0
         for alias in node.names:
-            self.imports.append(
-                ImportInfo(alias.name, (), node.lineno, 0, type_only, (alias.asname,))
-            )
+            aliases = ((alias.name, alias.asname),) if alias.asname else ()
+            self.imports.append(ImportInfo(alias.name, (), node.lineno, 0, type_only, aliases))
             if not type_only:  # `import a.b` binds "a"; `import a.b as c` binds "c"
-                self._symbol(alias.asname or alias.name.split(".")[0])
+                self._symbol(alias.asname or alias.name.split(".")[0], "import", node.lineno)
 
     def visit_If(self, node: ast.If) -> None:
         test = node.test
@@ -273,16 +291,17 @@ class _Collector(ast.NodeVisitor):
                 node.lineno,
                 node.level,
                 type_only,
-                tuple(a.asname for a in entries),
+                tuple((a.name, a.asname) for a in entries if a.asname),
             )
         )
         if not type_only:
             for a in entries:
-                self._symbol(a.asname or a.name)
+                self._symbol(a.asname or a.name, "import", node.lineno)
 
     def _targets(self, target: ast.expr) -> None:
         if isinstance(target, ast.Name):
-            self._symbol(target.id)
+            kind = "constant" if _CONSTANT.match(target.id) else "variable"
+            self._symbol(target.id, kind, target.lineno)
         elif isinstance(target, (ast.Tuple, ast.List)):
             for element in target.elts:
                 self._targets(element.value if isinstance(element, ast.Starred) else element)
@@ -363,7 +382,8 @@ def _collect(rel_path: str, raw: bytes, source: str, tree: ast.Module) -> Module
         classes=tuple(collector.classes),
         functions=tuple(collector.functions),
         imports=tuple(collector.imports),
-        symbols=tuple(collector.symbols),
+        symbols=tuple(s.name for s in collector.symbol_info),
+        symbol_info=tuple(collector.symbol_info),
     )
 
 
