@@ -14,6 +14,30 @@ Bandit, detect-secrets, Pylint and mypy run as separate processes, with these pr
 - **Time limit:** 15 minutes per tool run, and never past the scan's 30-minute deadline.
 - **Empty configuration files:** a `pylintrc`, `mypy.ini` or `setup.cfg` in the repository can't load plugins or run init hooks. A test checks this.
 
+## Symbols and locations
+
+Every analyser reads names and lines from the Repository Index (M5), so all findings use the
+same locations.
+
+- **Symbol:** a name bound at module level by an assignment (also names unpacked from a
+  tuple or list, and annotated names that get a value), a class, a function or an import.
+  Names inside classes and functions are not symbols. A name bound twice keeps its first
+  binding.
+- **Kinds:** `variable`, `constant`, `class`, `function` and `import`.
+- **Constant rule:** an assigned name in ALL_CAPS (letters, digits and underscores, with at
+  least one capital letter, leading underscores allowed) is a `constant`; any other
+  assigned name is a `variable`.
+- **Imports:** an import binds its `as` name when there is one, else its name;
+  `import a.b` binds `a`; `from m import *` binds nothing.
+- **Qualified names:** classes and functions are named by their dotted path inside the
+  module: `C.D.m` for a method of a nested class, and `f.g` for a function inside `f`
+  (not `f.<locals>.g`).
+- **Lines:** line numbers start at 1. `lineno` is the first line of the definition and
+  `end_lineno` the last. A decorated function or class starts at its `def` or `class`
+  line, not at the decorator.
+- The same lines are used for findings, for the enclosing symbol shown with a finding, and
+  for the code shown on the Finding Details screen (MK8.2).
+
 ## Static Analysis (STATIC)
 
 | Rule | Checked with |

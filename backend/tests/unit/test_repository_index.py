@@ -14,7 +14,13 @@ import pytest
 
 from app.business.rules.registry import get_analyser
 from app.business.services.analysis.analysers import ml as ml_analyser
-from app.business.services.analysis.index import ImportInfo, ParseFailure, build_index, parse_file
+from app.business.services.analysis.index import (
+    SYMBOL_KINDS,
+    ImportInfo,
+    ParseFailure,
+    build_index,
+    parse_file,
+)
 from app.business.services.analysis.ml_model import parse_manifest
 from app.core.config import get_settings
 from tests.integration.test_ml import FakePredictor, manifest_data
@@ -126,10 +132,12 @@ def test_symbols_are_module_level_names(index):
 
 def test_imports_keep_their_aliases_and_locations(index):
     imports = index.modules["shop.models"].imports
-    assert imports[0] == ImportInfo("json", (), 1, 0, False, ("js",))
-    assert imports[1] == ImportInfo("os.path", (), 2, 0, False, (None,))
-    assert imports[3] == ImportInfo("shop.util", ("slug", "clean"), 4, 1, False, (None, "tidy"))
-    assert imports[4] == ImportInfo("decimal", ("Decimal",), 6, 0, True, (None,))
+    assert imports[0] == ImportInfo("json", (), 1, 0, False, (("json", "js"),))
+    assert imports[1] == ImportInfo("os.path", (), 2, 0, False, ())
+    assert imports[3] == ImportInfo(
+        "shop.util", ("slug", "clean"), 4, 1, False, (("clean", "tidy"),)
+    )
+    assert imports[4] == ImportInfo("decimal", ("Decimal",), 6, 0, True, ())
 
 
 def test_parse_failures_and_graph(index):
@@ -355,3 +363,120 @@ def test_one_bad_file_does_not_stop_the_others(tmp_path: Path):
         "encoding.py": "cannot be decoded (unknown encoding)",
         "deep.py": "is too deeply nested to parse",
     }
+
+
+# ------------------------------------------------------------------ symbols and locations (Phase 4)
+# FE-2, FR11.2, SDS Figure 3.13.
+
+SAMPLE_SOURCE = (
+    "import os.path as osp, json\n"  # 1
+    "from typing import Any as A\n"  # 2
+    "MAX: int = 3\n"  # 3
+    "a, b = 1, 2\n"  # 4
+    'VERSION = "1"\n'  # 5
+    "@dec\n"  # 6
+    "def f():\n"  # 7
+    "    def g(): pass\n"  # 8
+    "class C:\n"  # 9
+    "    X = 1\n"  # 10
+    "    class D:\n"  # 11
+    "        def m(self): pass\n"  # 12
+)
+
+
+def _module(tmp_path: Path, source: str, name: str = "sample.py"):
+    result = _parse(tmp_path, name, source.encode())
+    assert isinstance(result, tuple), result
+    return result[0]
+
+
+@pytest.mark.parametrize(
+    ("path", "name", "package"),
+    [
+        ("main.py", "main", False),
+        ("app/services/billing.py", "app.services.billing", False),
+        ("app/services/__init__.py", "app.services", True),
+        ("src/pkg/mod.py", "pkg.mod", False),  # src layout
+        ("ns/mod.py", "ns.mod", False),  # namespace package (no __init__.py)
+        ("src.py", "src", False),
+        ("__init__.py", "__init__", True),  # root __init__.py: edge case, kept
+    ],
+)
+def test_module_names(tmp_path: Path, path: str, name: str, package: bool):
+    module = _module(tmp_path, "X = 1\n", path)
+    assert (module.name, module.is_package) == (name, package)
+
+
+def test_namespace_package_modules_resolve(tmp_path: Path):
+    files = {"ns/mod.py": "X = 1\n", "app.py": "from ns import mod\n"}
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    index = build_index(tmp_path, sorted(files))
+    assert "ns.mod" in index.modules and "ns" not in index.modules  # no fake entry
+    [imp] = index.modules["app"].imports
+    assert index.resolve(imp.module, imp.names) == ["ns.mod"]
+    assert ("app", "ns.mod") in index.get_import_graph().edges
+
+
+def test_nested_qualified_names(tmp_path: Path):
+    source = SAMPLE_SOURCE + "class E:\n    async def run(self): pass\n"
+    functions = {f.qualname: f for f in _module(tmp_path, source).functions}
+    assert functions["C.D.m"].is_method
+    assert not functions["f.g"].is_method  # nested in a function, not a class
+    assert functions["E.run"].is_method and functions["E.run"].is_async
+    assert not functions["f"].is_async
+
+
+def test_start_and_end_lines(tmp_path: Path):
+    source = SAMPLE_SOURCE + "def h(\n    x,\n    y,\n):\n    return x\n"  # 13 to 17
+    module = _module(tmp_path, source)
+    lines = {i.qualname: (i.lineno, i.end_lineno) for i in (*module.functions, *module.classes)}
+    assert lines["f"] == (7, 8)  # decorated: starts on its def line, not on @dec (6)
+    assert lines["f.g"] == (8, 8)
+    assert lines["C"] == (9, 12)
+    assert lines["C.D"] == (11, 12)
+    assert lines["C.D.m"] == (12, 12)
+    assert lines["h"] == (13, 17)  # multi-line signature
+
+
+def test_symbols_and_kinds(tmp_path: Path):
+    module = _module(tmp_path, SAMPLE_SOURCE)
+    assert [(s.name, s.kind, s.lineno) for s in module.symbol_info] == [
+        ("osp", "import", 1),
+        ("json", "import", 1),
+        ("A", "import", 2),
+        ("MAX", "constant", 3),
+        ("a", "variable", 4),
+        ("b", "variable", 4),
+        ("VERSION", "constant", 5),
+        ("f", "function", 7),
+        ("C", "class", 9),
+    ]
+    assert module.symbols == ("osp", "json", "A", "MAX", "a", "b", "VERSION", "f", "C")
+    assert {s.kind for s in module.symbol_info} <= set(SYMBOL_KINDS)
+
+
+def test_names_inside_functions_and_classes_are_not_symbols(tmp_path: Path):
+    source = SAMPLE_SOURCE + "def k():\n    local = 1\n    LIMIT = 2\n    return local\n"
+    symbols = _module(tmp_path, source).symbols
+    assert not {"X", "D", "m", "g", "local", "LIMIT"} & set(symbols)
+
+
+def test_import_aliases_recorded(tmp_path: Path):
+    source = "import x.y as z\nfrom m import a as b, c\nimport plain\n"
+    imports = _module(tmp_path, source).imports
+    assert [(i.module, i.names, i.aliases) for i in imports] == [
+        ("x.y", (), (("x.y", "z"),)),
+        ("m", ("a", "c"), (("a", "b"),)),
+        ("plain", (), ()),
+    ]
+
+
+def test_findings_use_index_locations(tmp_path: Path):
+    (tmp_path / "sample.py").write_text(SAMPLE_SOURCE)
+    ctx = context(tmp_path, architecture={})
+    assert ctx.enclosing_symbol("sample.py", 12) == "C.D.m"
+    assert ctx.enclosing_symbol("sample.py", 8) == "f.g"
+    assert ctx.enclosing_symbol("sample.py", 10) == "C"
+    assert ctx.enclosing_symbol("sample.py", 3) == ""  # module level
