@@ -16,6 +16,7 @@ from app.business.services.analysis import aggregator, pr_comments, redaction, s
 from app.business.services.analysis.base import AnalysisContext, config_hash
 from app.business.services.analysis.index import build_index
 from app.business.services.analysis.snapshot import Snapshot, SnapshotError, prepare
+from app.business.services.scans.targets import select_targets
 from app.business.transactions import UnitOfWork
 from app.persistence.github import client as github
 from app.persistence.repositories import github_connections
@@ -125,7 +126,8 @@ def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> No
         changed: dict[str, github.ChangedFile] | None = None
         try:
             ref = scan.head_revision if diff else None
-            snapshot = prepare(uow, project, config["exclusions"], ref=ref)
+            snapshot = prepare(uow, project, ref=ref)
+            selection = select_targets(snapshot.root, config["exclusions"])
             if diff:
                 changed = _changed_files(uow, project, scan)
         except SnapshotError as exc:
@@ -143,7 +145,7 @@ def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> No
             saved = saved_index.load(uow, project, scan.base_revision, config["exclusions"])
         index = build_index(
             snapshot.root,
-            snapshot.target_files,
+            selection.target_files,
             saved=saved,
             changed=set(changed or ()),
             revision=snapshot.revision,
@@ -166,7 +168,7 @@ def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> No
         check_time()
 
         _stage(uow, scan, "ANALYSING")
-        targets = [p for p in snapshot.target_files if p in index.by_path]
+        targets = [p for p in selection.target_files if p in index.by_path]
         if changed is not None:
             # FR6.13: only changed Python files are analysed; the index keeps the whole
             # repository as context (imports, duplicates, unused code).

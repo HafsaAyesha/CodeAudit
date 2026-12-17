@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from app.business.services.analysis.snapshot import collect_targets
+from app.business.services.scans.targets import select_targets
 from app.persistence.filesystem.archives import ArchiveRejected, inspect_archive, safe_extract
 
 
@@ -234,6 +234,6 @@ def test_collect_targets_never_follows_symlinks(tmp_path):
     (root / "app" / "a.py").write_text("X = 1\n")
     (root / "linked").symlink_to(outside, target_is_directory=True)
     (root / "app" / "link.py").symlink_to(outside / "secret.py")
-    targets, total = collect_targets(root, [])
-    assert targets == ["app/a.py"]
-    assert total == len("X = 1\n")
+    selection = select_targets(root, [])
+    assert selection.target_files == ["app/a.py"]
+    assert selection.extracted_size == len("X = 1\n")

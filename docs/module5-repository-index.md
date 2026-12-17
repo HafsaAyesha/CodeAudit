@@ -237,17 +237,18 @@ records from a saved index.
 ## Discovery and exclusions
 
 M5 indexes only the files it is given. Discovery, exclusions and limits happen once, in
-M7's snapshot step (`business/services/analysis/snapshot.py`), before indexing
+M7's target selection (`business/services/scans/targets.py`), right after M6 prepares the
+snapshot (`business/services/analysis/snapshot.py`) and before indexing
 (FE-1, FR11.1, FR5.19 to FR5.21, FR12.3).
 
 | Module | Owns |
 | --- | --- |
 | M6 | The snapshot (ZIP extraction or GitHub download) and, for diff-aware scans, the change set |
-| M7 | `collect_targets()`: the target-file list from the project's exclusions (`is_excluded`), the 50 MB and 500-Python-file limits after exclusions (FR12.3), and the failed scan when no file is left |
+| M7 | `select_targets()` in `business/services/scans/targets.py` (since M6 Phase 4A; before that `collect_targets()` in `snapshot.py`): the target-file list from the project's exclusions (`is_excluded`), the 50 MB and 500-Python-file limits after exclusions (FR12.3), and the failed scan when no file is left |
 | M5 | `build_index()` on exactly the target files. No limits, no exclusion logic, no folder walking |
 | M13 | Never marks a finding Fixed in a file that was not covered (FR17.4) |
 
-- `collect_targets()` walks the snapshot with `persistence/filesystem/workspace.walk_files`.
+- `select_targets()` walks the snapshot with `persistence/filesystem/workspace.walk_files`.
   Excluded folders are never entered, and symbolic links are never followed or listed
   (SEC-7).
 - New projects get the default exclusions `.git`, `venv`, `.venv` and `__pycache__`

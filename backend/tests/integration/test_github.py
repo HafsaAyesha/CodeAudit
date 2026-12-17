@@ -482,7 +482,7 @@ def test_worker_checks_access_again(user_client, gh, analysers, db):
     uow = UnitOfWork(db)
     project = projects_repo.get(uow, project_id)
     with pytest.raises(SnapshotError, match="isn't accessible"):
-        prepare(uow, project, [])
+        prepare(uow, project)
 
 
 def test_no_token_or_secret_reaches_the_browser_or_logs(user_client, gh, caplog):

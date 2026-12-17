@@ -23,6 +23,7 @@ from app.business.services.analysis.index import RepositoryIndex, build_index
 from app.business.services.analysis.snapshot import SnapshotError, prepare
 from app.business.services.fixes.apply import ApplyError, FileChange, apply_to_file
 from app.business.services.fixes.fixes import is_current
+from app.business.services.scans.targets import select_targets
 from app.business.transactions import UnitOfWork
 from app.persistence.filesystem import workspace as fs
 from app.persistence.repositories import findings as findings_repo
@@ -151,7 +152,8 @@ def run_validation(uow: UnitOfWork, validation_id: int, deadline: float | None =
     try:
         try:
             ref = scan.head_revision if project.source_type == "GITHUB" else None
-            snapshot = prepare(uow, project, scan.config_snapshot.get("exclusions", []), ref=ref)
+            snapshot = prepare(uow, project, ref=ref)
+            selection = select_targets(snapshot.root, scan.config_snapshot.get("exclusions", []))
         except SnapshotError as exc:
             fail(uow, validation_id, f"The scanned code could not be prepared: {exc}")
             return
@@ -197,12 +199,12 @@ def run_validation(uow: UnitOfWork, validation_id: int, deadline: float | None =
         _stage(uow, v, "ANALYSING")
         if changes:
             targets = sorted(changes)
-            before_index = build_index(snapshot.root, snapshot.target_files)
+            before_index = build_index(snapshot.root, selection.target_files)
             before = {n.fingerprint for n in _analyse(snapshot.root, before_index, targets, scan)}
             check_time()
             for path, change in changes.items():
                 fs.write_text(snapshot.root / path, change.after)
-            after_index = build_index(snapshot.root, snapshot.target_files)
+            after_index = build_index(snapshot.root, selection.target_files)
             after = _analyse(snapshot.root, after_index, targets, scan)
             check_time()
             after_fps = {n.fingerprint for n in after}
