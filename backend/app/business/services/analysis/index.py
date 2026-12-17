@@ -499,11 +499,19 @@ def build_index(
         sources[rel] = source
     graph = nx.DiGraph()
     graph.add_nodes_from(modules)
+    # One edge per module pair holding every import between them; nothing is overwritten.
+    pairs: dict[tuple[str, str], list[ImportInfo]] = {}
     for src, dst, imp in _import_edges(modules):
-        if imp.type_only:
-            continue
-        if not graph.has_edge(src, dst):
-            graph.add_edge(src, dst, lineno=imp.lineno)
+        pairs.setdefault((src, dst), []).append(imp)
+    for (src, dst), imports in pairs.items():
+        imports.sort(key=lambda i: i.lineno)
+        graph.add_edge(
+            src,
+            dst,
+            imports=tuple(imports),
+            lineno=imports[0].lineno,
+            type_only=all(i.type_only for i in imports),
+        )
     return RepositoryIndex(
         root=root,
         modules=MappingProxyType(modules),

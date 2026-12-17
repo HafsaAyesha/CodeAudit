@@ -145,7 +145,10 @@ def test_parse_failures_and_graph(index):
     assert "shop/broken.py" not in index.by_path
     graph = index.get_import_graph()
     assert set(graph.nodes) == {"shop", "shop.models", "shop.util"}
-    assert list(graph.edges(data=True)) == [("shop.models", "shop.util", {"lineno": 4})]
+    assert list(graph.edges) == [("shop.models", "shop.util")]
+    edge = graph.edges["shop.models", "shop.util"]
+    assert (edge["lineno"], edge["type_only"]) == (4, False)
+    assert [i.lineno for i in edge["imports"]] == [4]
 
 
 def test_get_functions_covers_every_module(index):
@@ -595,3 +598,40 @@ def test_unresolved_imports_are_kept(tmp_path: Path):
     assert (imp.module, imp.names) == ("app.missing", ("x",))
     assert index.resolve(imp.module, imp.names) == []
     assert list(index.graph.edges) == []
+
+
+# M5 Phase 5B: the graph keeps every import between two modules, type-only ones included.
+
+TC_HEADER = "from typing import TYPE_CHECKING\n"
+
+
+def test_type_only_edges_kept_in_graph(tmp_path: Path):
+    files = {
+        "pkg/__init__.py": "",
+        "pkg/a.py": "def f(): pass\n",
+        "pkg/b.py": "def g(): pass\n",
+        "pkg/only.py": TC_HEADER + "if TYPE_CHECKING:\n    from pkg import a\n",
+        "pkg/mixed.py": TC_HEADER
+        + "from pkg import b\nif TYPE_CHECKING:\n    from pkg.b import g\n",
+    }
+    graph = _index(tmp_path, files).get_import_graph()
+    only = graph.edges["pkg.only", "pkg.a"]
+    assert only["type_only"] is True
+    assert [i.kind for i in only["imports"]] == ["type_only"]
+    mixed = graph.edges["pkg.mixed", "pkg.b"]
+    assert mixed["type_only"] is False
+    assert [(i.lineno, i.kind) for i in mixed["imports"]] == [(2, "runtime"), (4, "type_only")]
+
+
+def test_multiple_imports_keep_every_location(tmp_path: Path):
+    files = {
+        "pkg/__init__.py": "",
+        "pkg/b.py": "def f(): pass\ndef g(): pass\n",
+        "pkg/a.py": "import os\nfrom pkg.b import f\n\nimport pkg.b\n\n\nfrom pkg.b import g\n",
+    }
+    graph = _index(tmp_path, files).get_import_graph()
+    assert [e for e in graph.edges if e[0] == "pkg.a"] == [("pkg.a", "pkg.b")]  # one edge
+    edge = graph.edges["pkg.a", "pkg.b"]
+    assert [i.lineno for i in edge["imports"]] == [2, 4, 7]
+    assert edge["lineno"] == 2
+    assert edge["type_only"] is False
