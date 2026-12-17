@@ -9,8 +9,11 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from app.business.services.scans import scans as scan_service
+from app.business.transactions import new_unit_of_work
 from app.business.workflows import scan as scan_workflow
-from app.persistence.database.models import Finding, PrComment
+from app.business.workflows.scan import run_scan
+from app.persistence.database.models import Finding, GitHubConnection, PrComment, Scan
 from app.persistence.database.models.scan import ScanAnalyserCoverage
 from app.persistence.github import client as github
 from tests.integration.test_github import connect
@@ -389,3 +392,54 @@ def test_local_projects_have_no_diff_aware(user_client, analysers):
     assert "GitHub projects only" in response.json()["detail"]["message"]
     options = user_client.get(f"/api/projects/{project_id}/scan-options").json()
     assert options["diff_aware_supported"] is False
+
+
+# ------------------------------------------------- M6 Phase 2B: FR10.7 during a queued job
+
+
+def test_installation_refused_while_scan_queued_fails_the_scan_and_changes_nothing(
+    user_client, repo_gh, inline, db, monkeypatch
+):
+    """Table 2.20 "GitHub Authorization Invalid" (FR10.7): GitHub refuses the installation
+    while a scan waits in the queue. The worker marks the connection Invalid and fails that
+    scan with the reason; the project, the earlier scan and every finding stay as they were.
+    The repository itself stays reachable, so this can't be a repository-access failure."""
+    project_id = github_project(user_client)
+    first = scan(user_client, project_id)
+    assert first["status"] == "COMPLETED", first
+    db.expire_all()
+    findings_before = sorted((f.fingerprint, f.status) for f in db.scalars(select(Finding)).all())
+    assert findings_before
+
+    monkeypatch.setattr(scan_service, "_enqueue", lambda scan_id: None)  # stays queued
+    queued = user_client.post(f"/api/projects/{project_id}/scans", json={"analysers": ["STATIC"]})
+    assert queued.status_code == 201, queued.text
+    second = user_client.get(f"/api/projects/{project_id}/scans/2").json()
+    assert second["status"] == "QUEUED"
+
+    repo_gh.installation_status = 401  # the installation call only (App credentials refused)
+    session = new_unit_of_work()
+    try:
+        run_scan(session, queued.json()["id"])
+    finally:
+        session.close()
+
+    db.expire_all()
+    assert db.scalar(select(GitHubConnection)).status == "INVALID"
+    failed = user_client.get(f"/api/projects/{project_id}/scans/2").json()
+    assert failed["status"] == "FAILED", failed
+    assert failed["failure_reason"].startswith("GitHub error: GitHub refused access")
+    assert user_client.get(f"/api/projects/{project_id}").status_code == 200
+    again = user_client.get(f"/api/projects/{project_id}/scans/1").json()
+    assert (again["status"], again["summary"]) == (first["status"], first["summary"])
+    assert sorted((f.fingerprint, f.status) for f in db.scalars(select(Finding)).all()) == (
+        findings_before
+    )
+    assert db.scalar(select(Scan).where(Scan.scan_number == 2)).status == "FAILED"
+    # E3.16: the user is asked to authorize again.
+    assert user_client.get("/api/github/connection").json()["status"] == "INVALID"
+    start_again = user_client.post(
+        f"/api/projects/{project_id}/scans", json={"analysers": ["STATIC"]}
+    )
+    assert start_again.status_code == 409
+    assert start_again.json()["detail"]["message"] == "GitHub authorization required."
