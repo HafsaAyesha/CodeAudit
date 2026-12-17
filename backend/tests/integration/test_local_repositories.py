@@ -19,7 +19,13 @@ FR3.17 archive rules and names:
     test_m6_uploads.py::test_srs_rejection_cases_return_the_reason_and_store_nothing;
     names: test_names_are_unique_per_user; test_invalid_name;
     test_name_is_trimmed_and_still_unique.
-FR3.18 upload progress and result; PER-3: Part B.
+FR3.18 upload progress, then success or the rejection reason:
+    Vitest LocalReposTab.test.tsx "shows upload progress, then success, for a new
+    repository (FR3.18)", "shows the rejection reason when the archive is refused
+    (FR3.18)", "shows progress and the result for a new version (FR3.18)", "shows the
+    reason for a rejected version and keeps the current one (FR3.18)".
+PER-3 validation starts within 5 seconds of the final part (marker ``benchmark``):
+    test_per3_validation_starts_within_5_seconds_of_the_final_part.
 FR3.19 a new version is current; unfinished fix work cancelled; fix only after a new scan:
     test_new_version_becomes_current_and_history_is_kept;
     test_ai_fixes.py::test_new_version_cancels_generating_fixes;
@@ -67,11 +73,15 @@ Archive cases, defensive (ours, not named by the SRS):
 """
 
 import io
+import os
+import time
 import zipfile
 
 from sqlalchemy import func, select
 
+from app.business.services.repositories import local_repositories as local_service
 from app.persistence.database.models import LocalRepository, RepositoryVersion
+from app.persistence.filesystem.archives import inspect_archive
 from tests.conftest import login, register
 
 
@@ -382,3 +392,53 @@ def test_name_is_trimmed_and_still_unique(user_client):
 
 def test_upload_needs_a_session(client):
     assert upload(client).status_code == 401
+
+
+# ------------------------------------------------------------------ PER-3 timing
+
+
+@pytest.mark.benchmark
+def test_per3_validation_starts_within_5_seconds_of_the_final_part(
+    user_client, store_backend, monkeypatch
+):
+    """PER-3: archive validation starts within 5 s of the final part reaching the server.
+
+    The last part's PUT ends the upload; validation starts when ``inspect_archive`` is
+    called by the create request. The finish time is printed, not asserted."""
+    filler = os.urandom(48 * 1000 * 1000)  # random, so the archive is about as large
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:
+        for i in range(5):
+            zf.writestr(f"app/m{i}.py", f"x = {i}\n")
+        zf.writestr("data/blob.bin", filler)
+        extracted = sum(info.file_size for info in zf.infolist())
+    data = buf.getvalue()
+    limit = get_settings().upload_max_bytes
+    assert extracted < limit and len(data) < limit
+
+    times: dict[str, float] = {}
+
+    def timed_inspect(path):
+        times["start"] = time.perf_counter()
+        try:
+            return inspect_archive(path)
+        finally:
+            times["end"] = time.perf_counter()
+
+    monkeypatch.setattr(local_service, "inspect_archive", timed_inspect)
+    upload_id = upload_in_parts(user_client, data, part=4 * 1024 * 1024)
+    last_part = time.perf_counter()
+    response = user_client.post(
+        "/api/local-repositories", data={"name": "per3", "upload_id": upload_id}
+    )
+    done = time.perf_counter()
+    assert response.status_code == 201, response.text
+    assert response.json()["current"]["python_file_count"] == 5
+
+    start = times["start"] - last_part
+    finish = times["end"] - times["start"]
+    print(
+        f"\nPER-3 [{store_backend}] archive {len(data) / 1e6:.1f} MB: start {start:.3f} s, "
+        f"finish {finish:.3f} s, total {done - last_part:.3f} s"
+    )
+    assert start < 5.0
