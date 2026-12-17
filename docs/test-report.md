@@ -123,7 +123,7 @@ Tests: backend test_profile.py, test_github.py, test_local_repositories.py, test
 | FR3.6 | The system shall allow the user to permanently delete their account after confirming with their password. | Implemented, tests pass (blocked while a scan, fix generation, validation or Pull Request creation runs, since Module 1 Phase 4) |
 | FR3.7 | The system shall display the repository permissions the CodeAudit GitHub App requests or holds. | Implemented, tests pass |
 | FR3.8 | The system shall allow the user to authorize the CodeAudit GitHub App and link the installation to their account. | Implemented, tests pass (GitHub API mocked) |
-| FR3.9 | The system shall display the connected GitHub account or organization and the number of accessible repositories. | Implemented, tests pass (GitHub API mocked) |
+| FR3.9 | The system shall display the connected GitHub account or organization and the number of accessible repositories. | Implemented, tests pass (GitHub API mocked). Since M6 Phase 2A, a connection whose repository list failed at install shows "Repository count unknown. Use Refresh." (Sequence 3.14) |
 | FR3.10 | The system shall provide a link to the GitHub installation settings for changing which repositories the App can access. | Implemented, tests pass (GitHub API mocked) |
 | FR3.11 | The system shall allow the user to revoke the GitHub authorization after confirming. | Implemented, tests pass (GitHub API mocked) |
 | FR3.12 | The system shall display the GitHub repositories accessible through the installation. | Implemented, tests pass (GitHub API mocked) |

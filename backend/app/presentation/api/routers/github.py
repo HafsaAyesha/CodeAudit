@@ -112,6 +112,8 @@ def callback(
         return RedirectResponse(github_connections.install_url(state), status_code=303)
     if result.error:
         return _back_to_settings(error=result.error)
+    if result.list_error:
+        return _back_to_settings(connected="1", error=result.list_error)
     return _back_to_settings(connected="1")
 
 

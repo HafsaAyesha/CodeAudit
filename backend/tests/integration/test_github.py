@@ -47,6 +47,9 @@ class FakeGitHub:
         self.installation_status = 200
         self.repos = list(REPOS)  # repositories the installation grants
         self.calls: list[str] = []
+        # The list call's answer: None (the repositories), an HTTP status, or an exception.
+        self.list_failure: int | Exception | None = None
+        self.list_headers: dict[str, str] = {}
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -77,6 +80,12 @@ class FakeGitHub:
         if path == "/installation/repositories":
             assert auth == "Bearer inst-token"
             assert request.headers["x-github-api-version"] == "2026-03-10"  # SI-1.1
+            if isinstance(self.list_failure, Exception):
+                raise self.list_failure
+            if self.list_failure is not None:
+                return httpx.Response(
+                    self.list_failure, headers=self.list_headers, json={"message": "failed"}
+                )
             return httpx.Response(200, json={"repositories": self.repos})
         if path == "/repos/acme-labs/payments-service/branches":
             return httpx.Response(200, json=[{"name": "main"}, {"name": "feature/x"}])
@@ -414,3 +423,103 @@ def test_connection_requires_a_session(client):
     assert client.get("/api/github/connection").status_code == 401
     assert client.post("/api/github/connect").status_code == 401
     assert client.delete("/api/github/connection").status_code == 401
+
+
+# ------------------------------------------- M6 Phase 2A: list failures after install
+
+
+LIST_FAILED = (
+    "GitHub is connected, but the repository list could not be loaded. Use Refresh to try again."
+)
+
+
+def _query(response) -> dict[str, list[str]]:
+    return parse_qs(urlparse(response.headers["location"]).query)
+
+
+def _connected_without_count(response, db) -> None:
+    assert response.status_code == 303
+    query = _query(response)
+    assert query["connected"] == ["1"] and query["error"] == [LIST_FAILED]
+    db.expire_all()
+    conn = db.scalar(select(GitHubConnection))
+    assert (conn.status, conn.installation_id, conn.account_login) == (
+        "CONNECTED",
+        42,
+        "acme-labs",
+    )
+    assert conn.repository_count is None and conn.last_refreshed_at is None
+    assert conn.connected_at is not None
+
+
+def test_list_failure_after_install_still_saves_the_connection(user_client, gh, db):
+    gh.list_failure = 503
+    _connected_without_count(connect(user_client), db)
+    body = user_client.get("/api/github/connection").json()
+    assert body["connected"] is True and body["status"] == "CONNECTED"
+    assert body["repository_count"] is None
+
+
+def test_list_timeout_after_install_still_saves_the_connection(user_client, gh, db):
+    gh.list_failure = httpx.ConnectTimeout("timed out")
+    _connected_without_count(connect(user_client), db)
+
+
+def test_list_rate_limited_after_install_still_saves_the_connection(user_client, gh, db):
+    gh.list_failure = 403
+    gh.list_headers = {"x-ratelimit-remaining": "0"}
+    _connected_without_count(connect(user_client), db)
+
+
+def test_list_404_still_saves_the_connection(user_client, gh, db):
+    gh.list_failure = 404
+    _connected_without_count(connect(user_client), db)
+
+
+def test_refresh_after_a_failed_list_fills_the_count(user_client, gh, db):
+    gh.list_failure = 503
+    connect(user_client)
+    gh.list_failure = None
+    body = user_client.get("/api/github/repositories").json()
+    assert [r["full_name"] for r in body["repositories"]] == [r["full_name"] for r in REPOS]
+    db.expire_all()
+    conn = db.scalar(select(GitHubConnection))
+    assert conn.repository_count == 2 and conn.last_refreshed_at is not None
+    assert user_client.get("/api/github/connection").json()["repository_count"] == 2
+
+
+def test_refresh_network_error_is_a_github_error_not_a_500(user_client, gh, db):
+    connect(user_client)
+    gh.list_failure = httpx.ConnectError("connection reset")
+    response = user_client.get("/api/github/repositories")
+    assert response.status_code == 502
+    assert response.json()["detail"]["message"] == (
+        "GitHub could not be reached while listing repositories."
+    )
+    db.expire_all()
+    assert db.scalar(select(GitHubConnection)).status == "CONNECTED"
+
+
+def test_list_auth_failure_after_install_is_not_connected(user_client, gh, db):
+    gh.list_failure = 401
+    response = connect(user_client)
+    query = _query(response)
+    assert "connected" not in query
+    assert query["error"] == ["GitHub refused access while trying to list repositories."]
+    db.expire_all()
+    conn = db.scalar(select(GitHubConnection))
+    assert conn is None or conn.status == "INVALID"
+    assert user_client.get("/api/github/connection").json()["status"] != "CONNECTED"
+
+
+@pytest.mark.parametrize("status", [401, 404])
+def test_installation_refused_saves_nothing(user_client, gh, db, status):
+    """``get_installation`` fails (401: the App's own credentials refused; 404: the
+    installation is gone). Nothing is saved, and the reason reaches the settings page."""
+    gh.installation_status = status
+    response = connect(user_client)
+    query = _query(response)
+    assert "connected" not in query
+    assert query["error"] == ["GitHub refused access while trying to read the installation."]
+    db.expire_all()
+    assert db.scalar(select(GitHubConnection)) is None
