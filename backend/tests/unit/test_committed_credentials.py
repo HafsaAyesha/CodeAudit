@@ -19,13 +19,16 @@ PRIVATE_KEY = re.compile(
 )
 KEY_BODY_MIN = 200  # base64 characters; real keys have far more, truncated examples fewer
 
-# Deliberate fake tokens: test inputs for the Module 8 secret rule (CA-SEC-004).
+# Deliberate fake tokens: test inputs for the Module 8 secret rule (CA-SEC-004). Each is
+# written in two pieces so that this file doesn't hold the token it allows.
+FAKE_M8 = "ghp" + "_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789"
+FAKE_HELDOUT = "ghp" + "_4fT9kLm2Qx7Rz1Vb8Nc3Yd6Wp0Hs5Je2Ga1K"
 KNOWN_FAKES = {
-    ("backend/tests/unit/test_redaction.py", "ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789"),
-    ("backend/tests/unit/test_static_engine.py", "ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789"),
+    ("backend/tests/unit/test_redaction.py", FAKE_M8),
+    ("backend/tests/unit/test_static_engine.py", FAKE_M8),
     (
         "backend/pipeline/data/static_eval/heldout_v2.json",
-        "ghp_4fT9kLm2Qx7Rz1Vb8Nc3Yd6Wp0Hs5Je2Ga1K",
+        FAKE_HELDOUT,
     ),
 }
 
@@ -98,6 +101,6 @@ def test_the_patterns_find_real_looking_credentials():
     assert suspicious("x.py", "github_pat_" + "x" * 30)
     assert suspicious("x.py", "inst-token ghs_short") == []
     # A known fake is allowed only in the file it belongs to.
-    fake = "ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789"
+    fake = FAKE_M8
     assert suspicious("backend/tests/unit/test_redaction.py", fake) == []
     assert suspicious("backend/app/main.py", fake) != []
