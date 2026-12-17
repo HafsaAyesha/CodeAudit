@@ -126,6 +126,7 @@ class FakeGitHub:
     def __init__(self):
         self.user_installations = [42]
         self.installation_status = 200
+        self.installation_headers: dict[str, str] = {}
         self.repos = list(REPOS)  # repositories the installation grants
         self.calls: list[str] = []
         # The list call's answer: None (the repositories), an HTTP status, or an exception.
@@ -149,7 +150,11 @@ class FakeGitHub:
             claims = jwt.decode(auth.removeprefix("Bearer "), KEY.public_key(), ["RS256"])
             assert claims["iss"] == "1234"
             if self.installation_status != 200:
-                return httpx.Response(self.installation_status, json={"message": "Not Found"})
+                return httpx.Response(
+                    self.installation_status,
+                    headers=self.installation_headers,
+                    json={"message": "Not Found"},
+                )
             if path.endswith("/access_tokens"):
                 return httpx.Response(201, json={"token": "inst-token"})
             installation = int(path.split("/")[3])
@@ -756,3 +761,24 @@ def test_state_removed_on_account_deletion(user_client, gh, db):
     response = user_client.post("/api/me/delete", json={"password": "Secret123"})
     assert response.status_code == 204
     assert _status(db) is None
+
+
+# ------------------------------------------------------------------ M6 Phase 5A (FR10.6)
+
+
+def test_secondary_limit_on_an_installation_call_keeps_the_connection_connected(
+    user_client, gh, db
+):
+    """A secondary rate limit is not a refusal: before Phase 5A this 403 marked the
+    connection Invalid."""
+    connect(user_client)
+    gh.installation_status = 403
+    gh.installation_headers = {"retry-after": "1"}
+    gh.calls.clear()
+    response = user_client.get("/api/github/repositories")
+    assert response.status_code == 502
+    assert response.json()["detail"]["message"] == "GitHub rate limit reached. Try again later."
+    assert gh.calls.count("POST /app/installations/42/access_tokens") == 2  # retried once
+    db.expire_all()
+    assert db.scalar(select(GitHubConnection)).status == "CONNECTED"
+    assert user_client.get("/api/github/connection").json()["status"] == "CONNECTED"

@@ -443,3 +443,23 @@ def test_installation_refused_while_scan_queued_fails_the_scan_and_changes_nothi
     )
     assert start_again.status_code == 409
     assert start_again.json()["detail"]["message"] == "GitHub authorization required."
+
+
+def test_scan_retries_a_temporary_github_error_once(user_client, repo_gh, inline, db):
+    """FR10.6: the zipball answers 503 once, then works; the scan completes (M6 Phase 5A)."""
+    failures = {"zipball": 1}
+    seen: list[str] = []
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        if "/zipball/" in request.url.path:
+            seen.append(request.url.path)
+            if failures["zipball"]:
+                failures["zipball"] -= 1
+                return httpx.Response(503, json={"message": "Service Unavailable"})
+        return repo_gh(request)
+
+    github.set_transport(httpx.MockTransport(flaky))
+    project_id = github_project(user_client)
+    result = scan(user_client, project_id)
+    assert result["status"] == "COMPLETED", result
+    assert len(seen) == 2

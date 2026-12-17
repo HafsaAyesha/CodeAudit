@@ -13,6 +13,7 @@ from sqlalchemy import text  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.persistence.database.models import Base  # noqa: E402
 from app.persistence.database.session import get_engine, get_sessionmaker  # noqa: E402
+from app.persistence.github import client as github_client  # noqa: E402
 
 PASSWORD = "Secret123"
 
@@ -24,6 +25,13 @@ def _schema():
     Base.metadata.create_all(engine)
     yield
     Base.metadata.drop_all(engine)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_github_waits(monkeypatch):
+    """GitHub retries (M6 Phase 5A) wait before retrying; tests don't wait for real.
+    Tests that check the waits replace ``_sleep`` themselves."""
+    monkeypatch.setattr(github_client, "_sleep", lambda seconds: None)
 
 
 @pytest.fixture(autouse=True)

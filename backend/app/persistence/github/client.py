@@ -5,9 +5,12 @@ installation access token, and calls the REST API with that token. Only reposito
 to the user's installation are reachable.
 """
 
+import contextvars
 import logging
 import re
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -44,11 +47,13 @@ class GitHubError(Exception):
         status: int | None = None,
         auth_failed: bool = False,
         temporary: bool = False,
+        http_status: int | None = None,
     ):
         super().__init__(message)
         self.status = status
         self.auth_failed = auth_failed
         self.temporary = temporary
+        self.http_status = http_status  # GitHub's own status code; None for network errors
 
 
 class GitHubNotConfigured(GitHubError):
@@ -109,28 +114,180 @@ def _client(token: str | None = None, base: str | None = None) -> httpx.Client:
     )
 
 
+RATE_LIMITED = "GitHub rate limit reached. Try again later."
+
+
+def _github_message(response: httpx.Response) -> str:
+    try:
+        data = response.json()
+    except ValueError:
+        return ""
+    return str(data.get("message") or "") if isinstance(data, dict) else ""
+
+
+def classify(response: httpx.Response) -> str:
+    """The kind of a GitHub response (FR10.6), following GitHub's "Rate limits for the REST
+    API": rate limits are decided first, so a secondary limit is never taken for a refusal."""
+    status = response.status_code
+    if status < 400:
+        return "ok"
+    headers = response.headers
+    if status in (403, 429):
+        if headers.get("x-ratelimit-remaining") == "0":
+            return "primary_limit"
+        if headers.get("retry-after") is not None:
+            return "secondary_limit"
+        if "secondary rate limit" in _github_message(response).lower():
+            return "secondary_limit"
+        if status == 429:
+            return "secondary_limit"
+    if status == 401:
+        return "auth"
+    if status == 403:
+        return "permission"
+    if status >= 500:
+        return "temporary"
+    return "client_error"
+
+
 def _check(response: httpx.Response, what: str, installation: bool = False) -> Any:
     """`installation` marks calls about the installation itself: a 403 or 404 there means the
     App was uninstalled or suspended (E3.16). Elsewhere a 403 or 404 concerns one repository
-    or object only, so it doesn't end the connection; a 401 always does."""
-    if response.status_code in (401, 403, 404):
-        remaining = response.headers.get("x-ratelimit-remaining")
-        if response.status_code == 403 and remaining == "0":
-            raise GitHubError("GitHub rate limit reached. Try again later.", 403, temporary=True)
+    or object only, so it doesn't end the connection; a 401 always does. A rate limit never
+    ends the connection, whatever the call."""
+    kind = classify(response)
+    if kind == "ok":
+        return response.json() if response.content else None
+    status = response.status_code
+    if kind in ("primary_limit", "secondary_limit"):
+        raise GitHubError(RATE_LIMITED, status, temporary=True, http_status=status)
+    if status in (401, 403, 404):
         raise GitHubError(
             f"GitHub refused access while trying to {what}.",
-            response.status_code,
-            auth_failed=installation or response.status_code == 401,
+            status,
+            auth_failed=installation or kind == "auth",
+            http_status=status,
         )
-    if response.status_code == 429:
-        raise GitHubError("GitHub rate limit reached. Try again later.", 429, temporary=True)
-    if response.status_code >= 400:
-        raise GitHubError(
-            f"GitHub could not {what} (HTTP {response.status_code}).",
-            502,
-            temporary=response.status_code >= 500,
-        )
-    return response.json() if response.content else None
+    raise GitHubError(
+        f"GitHub could not {what} (HTTP {status}).",
+        502,
+        temporary=kind == "temporary",
+        http_status=status,
+    )
+
+
+# ---------------------------------------------------------------- retries (FR10.6, Table 2.20)
+#
+# "GitHub API Error or Rate Limit: retry once; stop if the job's execution limit would be
+# passed; then fail with GitHub's message." Read calls retry once; write calls don't (Phase 5B).
+
+# Tests replace these to run without real waiting.
+_sleep = time.sleep
+_now = time.monotonic
+_epoch = time.time
+
+REQUEST_TIMEOUT_SECONDS = 30
+# Our safeguard, not an SRS number: a call made outside a job (an API request) may spend at
+# most this long, waits included. A job's own deadline (FR12.7, 30 minutes) wins when set.
+API_CALL_BUDGET_SECONDS = 60
+SECONDARY_LIMIT_WAIT_SECONDS = 60  # GitHub: "wait at least one minute"
+TEMPORARY_WAIT_SECONDS = 1
+
+_deadline: contextvars.ContextVar[float | None] = contextvars.ContextVar(
+    "github_deadline", default=None
+)
+
+
+@contextmanager
+def deadline(at: float | None) -> Iterator[None]:
+    """Jobs pass their absolute monotonic deadline; the retry helper never waits past it."""
+    token = _deadline.set(at)
+    try:
+        yield
+    finally:
+        _deadline.reset(token)
+
+
+def _end() -> float:
+    at = _deadline.get()
+    return at if at is not None else _now() + API_CALL_BUDGET_SECONDS
+
+
+def _unreachable(what: str, message: str | None = None) -> GitHubError:
+    # No original text or chained traceback: an httpx error can hold a URL, and a URL can hold
+    # a token.
+    return GitHubError(
+        message or f"GitHub could not be reached while trying to {what}.", 503, temporary=True
+    )
+
+
+def _out_of_time(what: str) -> GitHubError:
+    return GitHubError(
+        f"GitHub did not answer in time while trying to {what}.", 503, temporary=True
+    )
+
+
+def _retry_wait(response: httpx.Response, kind: str) -> float | None:
+    """Seconds to wait before the one retry, or None if this kind is never retried."""
+    headers = response.headers
+    reset = headers.get("x-ratelimit-reset")
+    if kind == "primary_limit":
+        if reset and reset.isdigit():
+            return max(0.0, int(reset) - _epoch())
+        return float(SECONDARY_LIMIT_WAIT_SECONDS)
+    if kind == "secondary_limit":
+        retry_after = headers.get("retry-after")
+        if retry_after and retry_after.isdigit():
+            return float(retry_after)
+        if headers.get("x-ratelimit-remaining") == "0" and reset and reset.isdigit():
+            return max(0.0, int(reset) - _epoch())
+        return float(SECONDARY_LIMIT_WAIT_SECONDS)
+    if kind == "temporary":
+        return float(TEMPORARY_WAIT_SECONDS)
+    return None
+
+
+def _request(
+    client: httpx.Client,
+    method: str,
+    url: str,
+    *,
+    what: str,
+    retry: bool = True,
+    unreachable: str | None = None,
+    **kwargs: Any,
+) -> httpx.Response:
+    """Send one GitHub request; retry a rate limit, a 5xx or a network error once.
+
+    Returns the last response, which the caller checks with _check (so a failure after the
+    retry, or one not worth retrying, carries GitHub's message). Network errors become
+    GitHubError. Neither the request nor the wait goes past the job deadline, or the 60-second
+    budget outside a job."""
+    end = _end()
+    attempts = 2 if retry else 1
+    for attempt in range(1, attempts + 1):
+        remaining = end - _now()
+        if remaining <= 0:
+            raise _out_of_time(what)
+        try:
+            response = client.request(
+                method, url, timeout=min(REQUEST_TIMEOUT_SECONDS, remaining), **kwargs
+            )
+        except httpx.TransportError:
+            if attempt == attempts or _now() + TEMPORARY_WAIT_SECONDS > end:
+                raise _unreachable(what, unreachable) from None
+            _sleep(TEMPORARY_WAIT_SECONDS)
+            continue
+        wait = _retry_wait(response, classify(response))
+        if wait is None or attempt == attempts or _now() + wait > end:
+            return response
+        response.close()
+        _sleep(wait)
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _get(client: httpx.Client, url: str, what: str, **kwargs: Any) -> httpx.Response:
+    return _request(client, "GET", url, what=what, **kwargs)
 
 
 def app_jwt() -> str:
@@ -170,8 +327,14 @@ def exchange_user_code(code: str) -> str:
     """OAuth code from the install redirect -> user access token (used once, never stored)."""
     settings = get_settings()
     with _client(base=settings.github_web_url) as client:
-        response = client.post(
+        # Never retried: the code is single-use, so a second try after an unclear failure
+        # could not succeed.
+        response = _request(
+            client,
+            "POST",
             "/login/oauth/access_token",
+            what="complete authorization",
+            retry=False,
             data={
                 "client_id": settings.github_app_client_id,
                 "client_secret": settings.github_app_client_secret,
@@ -192,9 +355,10 @@ def user_installation_ids(user_token: str) -> set[int]:
     with _client(user_token) as client:
         page = 1
         while True:
+            what = "list your installations"
             data = _check(
-                client.get("/user/installations", params={"per_page": 100, "page": page}),
-                "list your installations",
+                _get(client, "/user/installations", what, params={"per_page": 100, "page": page}),
+                what,
             )
             batch = data.get("installations", [])
             ids.update(int(i["id"]) for i in batch)
@@ -205,9 +369,10 @@ def user_installation_ids(user_token: str) -> set[int]:
 
 def get_installation(installation_id: int) -> Installation:
     with _client(app_jwt()) as client:
+        what = "read the installation"
         data = _check(
-            client.get(f"/app/installations/{installation_id}"),
-            "read the installation",
+            _get(client, f"/app/installations/{installation_id}", what),
+            what,
             installation=True,
         )
     account = data["account"]
@@ -220,9 +385,13 @@ def get_installation(installation_id: int) -> Installation:
 
 def installation_token(installation_id: int) -> str:
     with _client(app_jwt()) as client:
+        what = "access the installation"
+        # Minting a token twice is harmless, so this POST is retried like a read.
         data = _check(
-            client.post(f"/app/installations/{installation_id}/access_tokens"),
-            "access the installation",
+            _request(
+                client, "POST", f"/app/installations/{installation_id}/access_tokens", what=what
+            ),
+            what,
             installation=True,
         )
     return data["token"]
@@ -239,15 +408,7 @@ class Repo:
 
 
 def list_repositories(installation_id: int) -> list[Repo]:
-    token = installation_token(installation_id)
-    try:
-        return _list_repositories(token)
-    except httpx.TransportError:
-        # No original text or chained traceback: an httpx error can hold a URL, and a URL
-        # can hold a token.
-        raise GitHubError(
-            "GitHub could not be reached while listing repositories.", 503, temporary=True
-        ) from None
+    return _list_repositories(installation_token(installation_id))
 
 
 def _list_repositories(token: str) -> list[Repo]:
@@ -256,7 +417,13 @@ def _list_repositories(token: str) -> list[Repo]:
         page = 1
         while True:
             data = _check(
-                client.get("/installation/repositories", params={"per_page": 100, "page": page}),
+                _get(
+                    client,
+                    "/installation/repositories",
+                    "list repositories",
+                    unreachable="GitHub could not be reached while listing repositories.",
+                    params={"per_page": 100, "page": page},
+                ),
                 "list repositories",
             )
             batch = data.get("repositories", [])
@@ -297,8 +464,9 @@ def list_branches(installation_id: int, full_name: str) -> list[str]:
     with _client(token) as client:
         page = 1
         while True:
+            url = f"/repos/{full_name}/branches"
             data = _check(
-                client.get(f"/repos/{full_name}/branches", params={"per_page": 100, "page": page}),
+                _get(client, url, "list branches", params={"per_page": 100, "page": page}),
                 "list branches",
             )
             branches.extend(b["name"] for b in data)
@@ -315,9 +483,10 @@ def list_directories(installation_id: int, full_name: str, ref: str) -> list[str
     """All directory paths in the repository at ref (for the folder picker, FR5.3)."""
     token = installation_token(installation_id)
     with _client(token) as client:
+        what = "read the repository tree"
         data = _check(
-            client.get(f"/repos/{full_name}/git/trees/{ref}", params={"recursive": "1"}),
-            "read the repository tree",
+            _get(client, f"/repos/{full_name}/git/trees/{ref}", what, params={"recursive": "1"}),
+            what,
         )
     return sorted(e["path"] for e in data.get("tree", []) if e.get("type") == "tree")
 
@@ -325,29 +494,70 @@ def list_directories(installation_id: int, full_name: str, ref: str) -> list[str
 def branch_head(installation_id: int, full_name: str, branch: str) -> str:
     token = installation_token(installation_id)
     with _client(token) as client:
-        data = _check(client.get(f"/repos/{full_name}/commits/{branch}"), "read the branch")
+        what = "read the branch"
+        data = _check(_get(client, f"/repos/{full_name}/commits/{branch}", what), what)
     return data["sha"]
 
 
 def download_zipball(
     installation_id: int, full_name: str, ref: str, dest: Path, max_bytes: int
 ) -> None:
-    """Download the repository at ref as a ZIP (top-level folder "<owner>-<repo>-<sha>/")."""
+    """Download the repository at ref as a ZIP (top-level folder "<owner>-<repo>-<sha>/").
+
+    Retried once like a read, but only while nothing has been written: a failure after the
+    first bytes reach ``dest`` deletes the partial file and fails, so a second response is
+    never appended to a first."""
     token = installation_token(installation_id)
+    what = "download the repository"
+    end = _end()
+    with _client(token) as client:
+        for attempt in (1, 2):
+            remaining = end - _now()
+            if remaining <= 0:
+                raise _out_of_time(what)
+            written = False
+            wait: float | None = None
+            try:
+                with client.stream(
+                    "GET",
+                    f"/repos/{full_name}/zipball/{ref}",
+                    follow_redirects=True,
+                    timeout=min(REQUEST_TIMEOUT_SECONDS, remaining),
+                ) as r:
+                    if r.status_code >= 400:
+                        r.read()
+                        wait = _retry_wait(r, classify(r))
+                        if wait is None or attempt == 2 or _now() + wait > end:
+                            _check(r, what)
+                    else:
+                        written = True
+                        _write_stream(r, dest, max_bytes)
+                        return
+            except httpx.TransportError:
+                _delete_partial(dest)
+                if written or attempt == 2 or _now() + TEMPORARY_WAIT_SECONDS > end:
+                    raise _unreachable(what) from None
+                wait = TEMPORARY_WAIT_SECONDS
+            assert wait is not None
+            _sleep(wait)
+
+
+def _write_stream(response: httpx.Response, dest: Path, max_bytes: int) -> None:
     size = 0
-    with (
-        _client(token) as client,
-        client.stream("GET", f"/repos/{full_name}/zipball/{ref}", follow_redirects=True) as r,
-    ):
-        if r.status_code >= 400:
-            r.read()
-            _check(r, "download the repository")
+    try:
         with open(dest, "wb") as out:
-            for chunk in r.iter_bytes(1024 * 1024):
+            for chunk in response.iter_bytes(1024 * 1024):
                 size += len(chunk)
                 if size > max_bytes:
                     raise GitHubError("The repository download is larger than the size limit.")
                 out.write(chunk)
+    except BaseException:
+        _delete_partial(dest)
+        raise
+
+
+def _delete_partial(dest: Path) -> None:
+    dest.unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------- diff-aware scans (FR6.11 to 6.13)
@@ -393,8 +603,10 @@ def list_pull_requests(installation_id: int, full_name: str, base: str) -> list[
         page = 1
         while True:
             data = _check(
-                client.get(
+                _get(
+                    client,
                     f"/repos/{full_name}/pulls",
+                    "list pull requests",
                     params={"state": "open", "base": base, "per_page": 100, "page": page},
                 ),
                 "list pull requests",
@@ -408,7 +620,7 @@ def list_pull_requests(installation_id: int, full_name: str, base: str) -> list[
 def get_pull_request(installation_id: int, full_name: str, number: int) -> PullRequest:
     token = installation_token(installation_id)
     with _client(token) as client:
-        r = client.get(f"/repos/{full_name}/pulls/{number}")
+        r = _get(client, f"/repos/{full_name}/pulls/{number}", "read the pull request")
         _not_found(r, f"Pull Request #{number} was not found.")
         return _pull(_check(r, "read the pull request"))
 
@@ -417,7 +629,7 @@ def resolve_ref(installation_id: int, full_name: str, ref: str) -> str:
     """The commit SHA a branch name or commit points to."""
     token = installation_token(installation_id)
     with _client(token) as client:
-        r = client.get(f"/repos/{full_name}/commits/{ref}")
+        r = _get(client, f"/repos/{full_name}/commits/{ref}", "read the revision")
         _not_found(r, f"{ref} was not found in the repository.")
         return _check(r, "read the revision")["sha"]
 
@@ -460,8 +672,10 @@ def compare(installation_id: int, full_name: str, base: str, head: str) -> list[
     with _client(token) as client:
         page = 1
         while True:
-            r = client.get(
+            r = _get(
+                client,
                 f"/repos/{full_name}/compare/{base}...{head}",
+                "compare revisions",
                 params={"per_page": 100, "page": page},
             )
             _not_found(r, "The revisions could not be compared.")
@@ -493,8 +707,10 @@ def _review_comment_ids(
     client: httpx.Client, full_name: str, number: int, review_id: int, comments: list[dict]
 ) -> list[int | None]:
     """Match the review's created comments to the ones sent, by path, line and body."""
-    r = client.get(
+    r = _get(
+        client,
         f"/repos/{full_name}/pulls/{number}/reviews/{review_id}/comments",
+        "read the review comments",
         params={"per_page": 100},
     )
     if r.status_code != 200:
@@ -530,16 +746,24 @@ def post_review(
     the inline positions (for example after the PR moved on)."""
     token = installation_token(installation_id)
     with _client(token) as client:
-        r = client.post(
+        r = _request(
+            client,
+            "POST",
             f"/repos/{full_name}/pulls/{number}/reviews",
+            what="post pull request comments",
+            retry=False,
             json={"commit_id": commit_sha, "event": "COMMENT", "body": body, "comments": comments},
         )
         if r.status_code == 422 and comments:
             extra = "\n".join(
                 f"- `{c['path']}:{c['line']}` {c['body'].splitlines()[0]}" for c in comments
             )
-            r = client.post(
+            r = _request(
+                client,
+                "POST",
                 f"/repos/{full_name}/issues/{number}/comments",
+                what="post pull request comments",
+                retry=False,
                 json={"body": f"{body}\n\n{extra}"},
             )
             return PostedReview(issue_comment_id=_check(r, "post pull request comments")["id"])
@@ -570,10 +794,18 @@ def _write_check(response: httpx.Response, what: str) -> Any:
     return _check(response, what)
 
 
+def _post(client: httpx.Client, url: str, json: Any) -> httpx.Response:
+    """A write: not retried here (M6 Phase 5B decides when a write may be retried); a network
+    error still becomes GitHubError."""
+    return _request(client, "POST", url, what="write to the repository", retry=False, json=json)
+
+
 def branch_exists(installation_id: int, full_name: str, branch: str) -> bool:
     token = installation_token(installation_id)
     with _client(token) as client:
-        r = client.get(f"/repos/{full_name}/branches/{quote(branch, safe='')}")
+        r = _get(
+            client, f"/repos/{full_name}/branches/{quote(branch, safe='')}", "check the branch"
+        )
     if r.status_code == 404:
         return False
     _check(r, "check the branch")
@@ -584,8 +816,10 @@ def file_at(installation_id: int, full_name: str, path: str, ref: str) -> str:
     """Text of one file at a commit."""
     token = installation_token(installation_id)
     with _client(token) as client:
-        r = client.get(
+        r = _get(
+            client,
             f"/repos/{full_name}/contents/{quote(path)}",
+            "read a file",
             params={"ref": ref},
             headers={"Accept": "application/vnd.github.raw+json"},
         )
@@ -617,9 +851,13 @@ def create_fix_pull_request(
     Never writes to an existing branch: creating the ref fails if it already exists."""
     token = installation_token(installation_id)
     with _client(token) as client:
-        commit = _check(client.get(f"/repos/{full_name}/git/commits/{base_sha}"), "read the commit")
+        commit = _check(
+            _get(client, f"/repos/{full_name}/git/commits/{base_sha}", "read the commit"),
+            "read the commit",
+        )
         tree = _write_check(
-            client.post(
+            _post(
+                client,
                 f"/repos/{full_name}/git/trees",
                 json={
                     "base_tree": commit["tree"]["sha"],
@@ -632,13 +870,15 @@ def create_fix_pull_request(
             "create the commit",
         )
         new_commit = _write_check(
-            client.post(
+            _post(
+                client,
                 f"/repos/{full_name}/git/commits",
                 json={"message": message, "tree": tree["sha"], "parents": [base_sha]},
             ),
             "create the commit",
         )
-        ref = client.post(
+        ref = _post(
+            client,
             f"/repos/{full_name}/git/refs",
             json={"ref": f"refs/heads/{branch}", "sha": new_commit["sha"]},
         )
@@ -646,7 +886,8 @@ def create_fix_pull_request(
             raise GitHubError("Branch already exists.", 422)
         _write_check(ref, "create the branch")
         pull = _write_check(
-            client.post(
+            _post(
+                client,
                 f"/repos/{full_name}/pulls",
                 json={"title": title, "head": branch, "base": base_branch, "body": body},
             ),

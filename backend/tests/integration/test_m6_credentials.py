@@ -235,14 +235,18 @@ def test_no_credential_in_errors_or_tracebacks(user_client, fake, caplog, db, mo
 
 
 def test_transport_failure_traceback_holds_no_credential(user_client, fake):
-    """An unhandled transport error reaches the server log as a traceback (uvicorn prints it
-    in production; the test client doesn't log it), so the traceback is checked directly."""
+    """A transport error can reach the server log as a traceback (uvicorn prints it in
+    production; the test client doesn't log it), so the traceback is checked directly.
+    Since M6 Phase 5A it is a GitHubError without the httpx error chained to it."""
     github_project(user_client)
     fake.fail = "transport"
-    with pytest.raises(httpx.ConnectError) as raised:
+    with pytest.raises(github.GitHubError) as raised:
         github.list_repositories(42)
+    assert str(raised.value) == (
+        "GitHub could not be reached while trying to access the installation."
+    )
     text = "".join(traceback.format_exception(raised.value))
-    assert "Connection reset" in text
+    assert "httpx" not in text and "Connection reset" not in text
     assert_no_secret(text, fake.secrets(), "the traceback")
 
 
