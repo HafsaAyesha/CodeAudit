@@ -6,6 +6,7 @@ read-only for the analysers, and running every analyser leaves every syntax tree
 """
 
 import ast
+import json
 import sys
 from dataclasses import FrozenInstanceError
 from pathlib import Path
@@ -14,6 +15,7 @@ import networkx as nx
 import pytest
 
 from app.business.rules.registry import get_analyser
+from app.business.services.analysis import saved_index
 from app.business.services.analysis.analysers import ml as ml_analyser
 from app.business.services.analysis.index import (
     FAILURE_CATEGORIES,
@@ -705,3 +707,105 @@ def test_build_index_stops_when_check_raises(tmp_path: Path):
         result = build_index(tmp_path, sorted(files), check=check)
     assert len(calls) == 3 and result is None  # stopped at the third file; nothing returned
     assert len(build_index(tmp_path, sorted(files), check=lambda: None).by_path) == 5
+
+
+# M5 Phase 8A: the saved index format (plain JSON data, versioned; no trees or source text).
+
+SAVED_FILES = {
+    "app/__init__.py": "",
+    "app/util.py": "SECRET_TEXT = 'only-in-source'\n\ndef helper(x):\n    return x\n",
+    "app/api.py": (
+        "from typing import TYPE_CHECKING as TC\n"
+        "import app.util as u\n"
+        "from app.util import helper\n"
+        "from app.missing import nothing\n"
+        "try:\n    import ujson\nexcept ImportError:\n    import json\n"
+        "if TC:\n    from app import util\n"
+        "class Api:\n    def get(self):\n        return helper(1)\n"
+    ),
+    "app/broken.py": "def run(x:\n",
+}
+
+
+def _saved_round_trip(tmp_path: Path):
+    index = _index(tmp_path, SAVED_FILES)
+    data = saved_index.to_data(index, "a" * 40, saved_index.exclusions_hash(["venv"]))
+    return index, data, saved_index.from_data(json.loads(json.dumps(data)), tmp_path)
+
+
+def test_round_trip_keeps_structure(tmp_path: Path):
+    index, _, loaded = _saved_round_trip(tmp_path)
+    assert dict(loaded.by_path) == dict(index.by_path)  # modules, classes, functions, symbols
+    assert dict(loaded.modules) == dict(index.modules)
+    api = loaded.by_path["app/api.py"]
+    assert [(i.module, i.kind) for i in api.imports] == [
+        ("typing", "runtime"),
+        ("app.util", "runtime"),
+        ("app.util", "runtime"),
+        ("app.missing", "runtime"),  # unresolved, still kept
+        ("ujson", "conditional"),
+        ("json", "conditional"),
+        ("app", "type_only"),
+    ]
+    assert api.imports[1].aliases == (("app.util", "u"),)
+    assert [m.qualname for m in loaded.get_functions()] == [
+        m.qualname for m in index.get_functions()
+    ]
+    assert loaded.parse_failures == index.parse_failures
+    assert sorted(loaded.graph.edges(data=True)) == sorted(index.graph.edges(data=True))
+    assert [i.lineno for i in loaded.graph.edges["app.api", "app.util"]["imports"]] == [2, 3, 10]
+    assert (loaded.revision, loaded.exclusions_hash) == (
+        "a" * 40,
+        saved_index.exclusions_hash(["venv"]),
+    )
+    assert dict(loaded.trees) == {} and dict(loaded.sources) == {}
+
+
+def test_saved_data_is_plain_json(tmp_path: Path):
+    _, data, _ = _saved_round_trip(tmp_path)
+    text = json.dumps(data)
+    assert data["format"] == saved_index.FORMAT
+    assert "only-in-source" not in text and "return helper" not in text  # no source text
+    assert "trees" not in data and "sources" not in data
+
+
+def _break(data: dict, how: str) -> dict:
+    data = json.loads(json.dumps(data))
+    if how == "format":
+        data["format"] = 0
+    elif how == "missing_key":
+        del data["edges"]
+    elif how == "wrong_type":
+        data["modules"] = "app/api.py"
+    elif how == "wrong_module_field":
+        data["modules"][0]["unknown"] = 1
+    elif how == "edges_mismatch":
+        data["edges"] = data["edges"][1:]
+    elif how == "not_an_object":
+        data = []
+    return data
+
+
+@pytest.mark.parametrize(
+    "how",
+    [
+        "format",
+        "missing_key",
+        "wrong_type",
+        "wrong_module_field",
+        "edges_mismatch",
+        "not_an_object",
+    ],
+)
+def test_from_data_rejects_bad_input(tmp_path: Path, how: str):
+    _, data, _ = _saved_round_trip(tmp_path)
+    with pytest.raises(ValueError):
+        saved_index.from_data(_break(data, how), tmp_path)
+
+
+def test_exclusions_hash_is_canonical():
+    digest = saved_index.exclusions_hash(["venv", "tests/**", "docs"])
+    assert digest == saved_index.exclusions_hash([" docs", "venv", "tests/**", "venv", ""])
+    assert digest != saved_index.exclusions_hash(["venv", "tests/**"])
+    assert digest != saved_index.exclusions_hash(["venv", "tests/**", "docs", "build"])
+    assert len(digest) == 64  # SHA-256 hex

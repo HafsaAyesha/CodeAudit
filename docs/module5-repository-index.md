@@ -124,6 +124,45 @@ How M7 runs M5 and passes its result to the analysers (FE-4, FR11.5, FR7.1, FR7.
   one, and the project's saved index fields stay unchanged
   (`test_timeout_during_indexing_fails_safely`).
 
+## Saved index format and storage
+
+A completed full scan saves its index in Repository Storage (SDS 3.5) and records it on the
+project (`projects.index_path`, `index_revision`, `index_exclusions_hash`, SDS 3.5.8).
+Diff-aware scans reuse it (FR11.4, `saved_index.load`).
+
+- **Format.** `saved_index.to_data(index, revision, exclusions_hash)` gives plain JSON data,
+  saved gzip-compressed (`encode`). `FORMAT` is the version, now 5; it is raised whenever the
+  saved shape or the indexer's output changes, and a saved index of any other version (or
+  another grammar) is not used.
+- **Stored:** `format`, `grammar` (3.12), `revision`, `exclusions_hash`, every module record
+  (metadata, classes, functions and methods with qualified names, lines and flags,
+  `SymbolInfo` symbols, and every import with its kind, level, names, aliases and line,
+  unresolved imports included), the parse failures, and the edges as
+  `[importer, imported, [every import line], type_only]`.
+- **Not stored:** syntax trees, source text, paths on disk or any non-JSON value. JSON is
+  never pickle, so loading cannot run code (CON-3). Trees and sources are rebuilt by parsing
+  each file, so a loaded index has empty `trees` and `sources`.
+- **Loading.** `saved_index.from_data(data, root)` rebuilds the read-only records and the
+  graph with the same helper as `build_index` (`index.build_graph`), so the two cannot drift
+  apart. It raises `ValueError` for another version, a missing key, a wrong type, or saved
+  edges that differ from the edges rebuilt from the imports. `decode` turns any such error,
+  and bad gzip or JSON, into "not usable".
+- **Exclusions hash.** `exclusions_hash(patterns)`: strip each pattern, drop blanks and
+  duplicates, sort, and take the SHA-256 of the JSON list. The same set in any order gives
+  the same hash.
+- **Keys.** Everything lives under `index/{user_id}/{project_id}/`.
+  `persistence/storage/index_store.py` writes each save under a new key
+  (`index/{user_id}/{project_id}/{uuid}.json.gz`), so the previous index is never
+  overwritten while the new one is written; `read` raises `FileNotFoundError` for a missing
+  key; `delete_others` removes every other key under the project's prefix; and
+  `delete_project_indexes` and `delete_user_indexes` remove a project's or a user's indexes.
+  The scan still saves under `index/{user_id}/{project_id}/index.json` until Phase 8B moves
+  it to `index_store`.
+- **Atomic local writes.** `LocalFileStore.put` copies to a temporary file in the same
+  folder and renames it into place, so an interrupted write leaves the old file intact (this
+  also protects uploaded archives). The database backend writes inside the caller's
+  transaction.
+
 ## Module names
 
 `module_name_for(path)` turns a repository path into a dotted module name.

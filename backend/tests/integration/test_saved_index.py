@@ -4,6 +4,7 @@ SDS 3.5 (Repository Storage) and 3.5.8 (projects.index_path, index_revision,
 index_exclusions_hash); FR11.4 (issue 31).
 """
 
+import gzip
 import json
 
 import pytest
@@ -13,7 +14,7 @@ from app.business.transactions import new_unit_of_work
 from app.business.workflows import scan as scan_workflow
 from app.core.config import get_settings
 from app.persistence.database.models import Project
-from app.persistence.storage import file_store
+from app.persistence.storage import file_store, index_store
 from tests.conftest import PASSWORD
 from tests.integration.test_diff_scans import github_project, start
 from tests.integration.test_diff_scans import repo_gh as repo_gh  # noqa: F401  (fixture)
@@ -79,7 +80,7 @@ def test_full_scan_saves_the_index(user_client, repo_gh, inline, db, store_backe
     assert row.index_path == f"index/{row.user_id}/{project_id}/index.json"
     assert row.index_revision == MAIN
     assert row.index_exclusions_hash == saved_index.exclusions_hash(["venv", "docs"])
-    data = json.loads(stored(row.index_path))
+    data = json.loads(gzip.decompress(stored(row.index_path)))  # gzip JSON (Phase 8A)
     assert data["revision"] == MAIN
     assert [m["path"] for m in data["modules"]] == ["app/a.py", "app/b.py", "app/c.py"]
 
@@ -207,3 +208,43 @@ def test_index_is_deleted_with_the_account(user_client, inline, db, store_backen
     db.rollback()
     assert user_client.post("/api/me/delete", json={"password": PASSWORD}).status_code == 204
     assert stored(key) is None
+
+
+# M5 Phase 8A: index_store, on both storage backends (the database one is production).
+
+USER_ID = 990001  # storage keys only; no user row is needed
+
+
+def test_index_store_write_makes_a_new_key_each_time(store_backend):
+    with new_unit_of_work() as uow:
+        first = index_store.write(uow, USER_ID, 7, b"one")
+        second = index_store.write(uow, USER_ID, 7, b"two")
+        uow.commit()
+    assert first != second
+    for key in (first, second):
+        assert key.startswith(f"index/{USER_ID}/7/") and key.endswith(".json.gz")
+    with new_unit_of_work() as uow:
+        assert (index_store.read(uow, first), index_store.read(uow, second)) == (b"one", b"two")
+        index_store.delete_user_indexes(uow, USER_ID)
+        uow.commit()
+
+
+def test_index_store_read_raises_on_a_missing_key(store_backend):
+    with new_unit_of_work() as uow, pytest.raises(FileNotFoundError):
+        index_store.read(uow, f"index/{USER_ID}/7/missing.json.gz")
+
+
+def test_index_store_delete_others_keeps_only_the_given_key(store_backend):
+    with new_unit_of_work() as uow:
+        keys = [index_store.write(uow, USER_ID, 7, b"x") for _ in range(3)]
+        other_project = index_store.write(uow, USER_ID, 8, b"y")
+        uow.commit()
+        index_store.delete_others(uow, USER_ID, 7, keep_key=keys[1])
+        uow.commit()
+        store = file_store.get_store(uow)
+        assert store.keys(f"index/{USER_ID}/7/") == [keys[1]]
+        assert store.keys(f"index/{USER_ID}/8/") == [other_project]  # other projects untouched
+        index_store.delete_project_indexes(uow, USER_ID, 8)
+        index_store.delete_user_indexes(uow, USER_ID)
+        uow.commit()
+        assert store.keys(f"index/{USER_ID}/") == []

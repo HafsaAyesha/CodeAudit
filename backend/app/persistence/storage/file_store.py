@@ -6,7 +6,9 @@ production. Stored files are never executed; the worker only extracts them into 
 workspace for static analysis.
 """
 
+import os
 import shutil
+import uuid
 from pathlib import Path
 from typing import Protocol
 
@@ -41,9 +43,16 @@ class LocalFileStore:
         return self.root / _check_key(key)
 
     def put(self, key: str, source: Path) -> None:
+        # Copy to a temporary file in the same folder, then rename it into place, so an
+        # interrupted copy never leaves a half-written file under the key.
         dest = self._path(key)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, dest)
+        tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            shutil.copyfile(source, tmp)
+            os.replace(tmp, dest)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def get_to(self, key: str, dest: Path) -> None:
         shutil.copyfile(self._path(key), dest)
