@@ -473,6 +473,27 @@ def parse_file(root: Path, rel_path: str) -> tuple[ModuleInfo, ast.Module, str] 
     return module, tree, source
 
 
+def build_graph(modules: Mapping[str, ModuleInfo]) -> nx.DiGraph:
+    """The frozen module dependency graph. Shared by build_index and the saved-index loader,
+    so a loaded index has exactly the graph a fresh build would give."""
+    graph = nx.DiGraph()
+    graph.add_nodes_from(modules)
+    # One edge per module pair holding every import between them; nothing is overwritten.
+    pairs: dict[tuple[str, str], list[ImportInfo]] = {}
+    for src, dst, imp in _import_edges(modules):
+        pairs.setdefault((src, dst), []).append(imp)
+    for (src, dst), imports in pairs.items():
+        imports.sort(key=lambda i: i.lineno)
+        graph.add_edge(
+            src,
+            dst,
+            imports=tuple(imports),
+            lineno=imports[0].lineno,
+            type_only=all(i.type_only for i in imports),
+        )
+    return nx.freeze(graph)
+
+
 def build_index(
     root: Path,
     rel_paths: list[str],
@@ -523,27 +544,12 @@ def build_index(
         by_path[rel] = module
         trees[rel] = tree
         sources[rel] = source
-    graph = nx.DiGraph()
-    graph.add_nodes_from(modules)
-    # One edge per module pair holding every import between them; nothing is overwritten.
-    pairs: dict[tuple[str, str], list[ImportInfo]] = {}
-    for src, dst, imp in _import_edges(modules):
-        pairs.setdefault((src, dst), []).append(imp)
-    for (src, dst), imports in pairs.items():
-        imports.sort(key=lambda i: i.lineno)
-        graph.add_edge(
-            src,
-            dst,
-            imports=tuple(imports),
-            lineno=imports[0].lineno,
-            type_only=all(i.type_only for i in imports),
-        )
     return RepositoryIndex(
         root=root,
         modules=MappingProxyType(modules),
         by_path=MappingProxyType(by_path),
         parse_failures=tuple(failures),
-        graph=nx.freeze(graph),
+        graph=build_graph(modules),
         trees=MappingProxyType(trees),
         sources=MappingProxyType(sources),
         reindexed=tuple(reindexed),

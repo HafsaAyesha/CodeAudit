@@ -4,6 +4,7 @@ No database: these tests cover the JSON format and build_index with saved entrie
 workflow, storage and project columns are covered in tests/integration/test_saved_index.py.
 """
 
+import gzip
 import json
 from pathlib import Path
 
@@ -48,25 +49,34 @@ def _summary(index):
 def test_encode_decode_round_trip(tmp_path: Path):
     index = build_index(tmp_path, _tree(tmp_path, BASE))
     raw = saved_index.encode(index, "a" * 40)
-    data = json.loads(raw)
+    data = json.loads(gzip.decompress(raw))  # saved as gzip JSON (Phase 8A)
     assert data["format"] == saved_index.FORMAT
     assert data["grammar"] == [3, 12]
     assert data["revision"] == "a" * 40
-    assert ["app.api", "app.db", 1] in data["graph"]  # the dependency graph is saved too
+    assert ["app.api", "app.db", [1], False] in data["edges"]  # the graph is saved too
     assert saved_index.decode(raw) == index.by_path
 
 
+def _gz(data) -> bytes:
+    return gzip.compress(json.dumps(data).encode())
+
+
 def test_unreadable_or_other_format_is_not_used():
-    assert saved_index.decode(b"not json") is None
-    assert saved_index.decode(b"[]") is None
-    assert saved_index.decode(json.dumps({"format": 999, "grammar": [3, 12]}).encode()) is None
-    assert saved_index.decode(json.dumps({"format": 1, "grammar": [3, 13]}).encode()) is None
+    assert saved_index.decode(b"not gzip") is None
+    assert saved_index.decode(gzip.compress(b"not json")) is None
+    assert saved_index.decode(_gz([])) is None
+    assert saved_index.decode(_gz({"format": 999, "grammar": [3, 12]})) is None
+    assert saved_index.decode(_gz({"format": saved_index.FORMAT, "grammar": [3, 13]})) is None
     bad = {
         "format": saved_index.FORMAT,
         "grammar": [3, 12],
+        "revision": None,
+        "exclusions_hash": None,
         "modules": [{"path": "a.py", "unknown": 1}],
+        "parse_failures": [],
+        "edges": [],
     }
-    assert saved_index.decode(json.dumps(bad).encode()) is None
+    assert saved_index.decode(_gz(bad)) is None
 
 
 def test_exclusions_hash_ignores_order_and_blanks():
