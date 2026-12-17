@@ -3,15 +3,22 @@
 Uploads, snapshots, validations and patches work in a private temporary directory that is
 removed afterwards; nothing in it is ever executed."""
 
+import logging
 import os
 import shutil
 import tempfile
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
 from app.core.config import get_settings
+
+log = logging.getLogger(__name__)
+
+# Pause before the one retry of a failed cleanup.
+CLEANUP_RETRY_SECONDS = 0.5
 
 
 @contextmanager
@@ -41,8 +48,55 @@ def copy_tree(src: Path, dest: Path) -> None:
     shutil.copytree(src, dest, symlinks=False)
 
 
-def remove_tree(path: Path) -> None:
-    shutil.rmtree(path, ignore_errors=True)
+def remove_tree(path: Path) -> bool:
+    """Delete a workspace. Table 2.20 Workflow Ended: a failure is logged and retried once.
+
+    Returns False if it still exists after the retry. Never raises: our policy (not the
+    SRS's) is that a cleanup failure never changes the result of the job it ran for."""
+    for attempt in (1, 2):
+        try:
+            shutil.rmtree(path)
+            return True
+        except FileNotFoundError:
+            return True  # already gone
+        except OSError as exc:
+            if attempt == 1:
+                log.warning("Could not delete workspace %s (%s); retrying once.", path, exc)
+                time.sleep(CLEANUP_RETRY_SECONDS)
+            else:
+                log.error("Could not delete workspace %s after a retry (%s).", path, exc)
+    return not os.path.lexists(path)
+
+
+def remove_stale_workspaces(max_age_seconds: float) -> list[Path]:
+    """Delete workspace folders older than ``max_age_seconds``; return those removed.
+
+    Looks only at direct children of WORKSPACE_DIR. Files, and anything whose resolved path
+    is outside WORKSPACE_DIR (symbolic links), are left alone. A folder that still exists after
+    ``remove_tree``'s retry is logged there and not returned.
+
+    The age is the folder's modification time, which changes only when entries directly
+    inside it change, not when files deeper down are written. So age is a stale-workspace
+    policy, not proof that no job is using the folder. It is safe because no job may run past
+    30 minutes (FR12.7), the caller's limit adds a margin, and the sweep runs only when a
+    worker starts, before it takes any task."""
+    base = Path(get_settings().workspace_dir)
+    if not base.is_dir():
+        return []
+    root = base.resolve()
+    cutoff = time.time() - max_age_seconds
+    removed: list[Path] = []
+    for child in sorted(base.iterdir()):
+        if child.is_symlink() or not child.is_dir():
+            continue
+        resolved = child.resolve()
+        if resolved.parent != root:
+            continue
+        if child.stat().st_mtime >= cutoff:
+            continue
+        if remove_tree(child):
+            removed.append(child)
+    return removed
 
 
 def read_text(path: Path) -> str:
