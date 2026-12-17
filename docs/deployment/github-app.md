@@ -3,7 +3,7 @@
 CodeAudit reads repositories and opens fix pull requests through its own GitHub App (SRS SI-1).
 You register the App once. Its settings are then given to the backend as environment variables.
 
-You'll need the public URL of the frontend (for example `https://codeaudit.vercel.app`), written
+You'll need the public URL of the frontend (for example `https://codeaudit-seven.vercel.app`), written
 as `FRONTEND_URL` below. For local development, use `http://localhost:5173`.
 
 ## 1. Create the App
@@ -51,7 +51,7 @@ On the App's settings page:
 
 ## 3. Give them to the backend
 
-Set these environment variables on the API service. In production, the worker needs them too.
+Set these environment variables on the `api` and `worker` services on Railway ([railway.md](railway.md)).
 
 ```
 GITHUB_APP_ID=123456
@@ -59,7 +59,7 @@ GITHUB_APP_SLUG=codeaudit-hafsa
 GITHUB_APP_CLIENT_ID=Iv23li...
 GITHUB_APP_CLIENT_SECRET=...
 GITHUB_APP_PRIVATE_KEY="-----BEGIN RSA PRIVATE KEY-----\nMIIE...\n-----END RSA PRIVATE KEY-----\n"
-FRONTEND_URL=https://codeaudit.vercel.app
+FRONTEND_URL=https://codeaudit-seven.vercel.app
 ```
 
 `GITHUB_APP_PRIVATE_KEY` is the whole content of the `.pem` file. Either paste it with its real
