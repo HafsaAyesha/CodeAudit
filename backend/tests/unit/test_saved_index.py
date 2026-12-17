@@ -128,3 +128,23 @@ def test_without_a_saved_index_everything_is_indexed(tmp_path: Path):
     paths = _tree(tmp_path, BASE)
     index = build_index(tmp_path, paths, saved=None, changed={"app/api.py"})
     assert list(index.reindexed) == paths
+
+
+def test_round_trip_keeps_aliases_and_import_kinds(tmp_path: Path):
+    files = {
+        "app/__init__.py": "",
+        "app/util.py": "X = 1\n",
+        "app/api.py": (
+            "from typing import TYPE_CHECKING as TC\n"
+            "import app.util as u\n"
+            "from app.util import X as Y\n"
+            "try:\n    import ujson\nexcept ImportError:\n    import json\n"
+            "if TC:\n    from decimal import Decimal\n"
+        ),
+    }
+    index = build_index(tmp_path, _tree(tmp_path, files))
+    decoded = saved_index.decode(saved_index.encode(index, "a" * 40))
+    assert decoded == index.by_path
+    imports = decoded["app/api.py"].imports
+    assert imports[1].aliases == (("app.util", "u"),)
+    assert [i.kind for i in imports] == ["runtime"] * 3 + ["conditional"] * 2 + ["type_only"]

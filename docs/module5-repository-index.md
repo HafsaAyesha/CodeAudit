@@ -38,7 +38,7 @@ FR11.2. Saving and incremental update (FR11.4) are in `saved_index.py`; see
 | `sha1`, `line_count`, `has_docstring`, `is_package` | ModuleInfo | Content hash (used by the incremental update), size, docstring and package flag |
 | `qualname`, `end_lineno` | ClassInfo, FunctionInfo | Dotted name inside the module (`Item.price`, `Item.save.inner`) and last line |
 | `args`, `is_method`, `is_async`, `bases` | FunctionInfo, ClassInfo | Used by M12 and the fix context |
-| `names`, `aliases`, `level`, `type_only` | ImportInfo | Imported names; `(name, alias)` pairs for names imported with `as` (empty when none); relative-import level; and imports under `if TYPE_CHECKING:` (no graph edge) |
+| `names`, `aliases`, `level`, `type_only`, `kind` | ImportInfo | Imported names; `(name, alias)` pairs for names imported with `as` (empty when none); relative-import level; imports under `if TYPE_CHECKING:` (no graph edge); and the import kind (see "Imports and graph") |
 | `symbol_info` | ModuleInfo | One `SymbolInfo(name, kind, lineno)` per module-level symbol; see `docs/analysers.md` |
 
 ## Symbols
@@ -48,6 +48,45 @@ binds at module level. `ModuleInfo.symbols` holds the same names, in the same or
 strings. The kinds and line rules are in `docs/analysers.md` ("Symbols and locations").
 Imports under `if TYPE_CHECKING:` are left out, because they don't exist at run time. Names
 inside classes and functions are not symbols.
+
+## Imports and graph
+
+Every import statement becomes one `ImportInfo` on the importing module's `ModuleInfo`:
+
+| Field | Holds |
+| --- | --- |
+| `module` | Absolute dotted name; a relative import is resolved against the importing module |
+| `names` | Names after `from module import`; empty for `import module`. `*` is left out |
+| `lineno` | Line of the import statement |
+| `level` | Number of leading dots of a relative import; 0 for an absolute import |
+| `aliases` | `(name, alias)` pairs for names imported with `as` |
+| `kind` | `runtime`, `conditional` or `type_only` |
+| `type_only` | `True` exactly when `kind` is `type_only` (kept for existing readers) |
+
+**Kinds:**
+
+- `type_only`: inside an `if TYPE_CHECKING:` body, also when that `if` is nested in another
+  block or a function. It never runs.
+- `conditional`: inside a module-level or class-level `if`, `elif` or `else` body, or a
+  `try`, `except`, `else` or `finally` body (for example `try: import ujson` with
+  `except ImportError: import json`). The `else:` of `if TYPE_CHECKING:` is conditional,
+  not type-only.
+- `runtime`: everything else. Imports inside a function body are `runtime`, even under an
+  `if` in that function, because they run whenever the function is called.
+
+**TYPE_CHECKING detection.** The collector remembers which local names mean
+`TYPE_CHECKING`. These count: a bare `TYPE_CHECKING`; any name from
+`from typing import TYPE_CHECKING as TC` (also `typing_extensions`); and
+`<name>.TYPE_CHECKING` where `<name>` is `typing`, `typing_extensions` or an alias from
+`import typing as t`. Another `x.TYPE_CHECKING` (for example a project setting) does not
+count.
+
+**External and unresolved imports.** Standard-library and third-party imports, and imports
+that match no repository module, stay in `module.imports` but give no graph edge. A later
+incremental update can still resolve them.
+
+The graph keeps today's behaviour in this phase: one edge per module pair, without
+type-only imports. Phase 5B changes the edge data.
 
 ## Module names
 
