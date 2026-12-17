@@ -148,6 +148,8 @@ def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> No
                 "type": "PARSE_FAILED",
                 "file": f.path,
                 "message": f"{f.path} could not be parsed ({f.message}).",
+                "line": f.line,
+                "category": f.category,
             }
             for f in index.parse_failures
         ]

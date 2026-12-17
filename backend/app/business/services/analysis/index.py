@@ -112,6 +112,13 @@ class ParseFailure:
     path: str
     message: str
     line: int | None
+    category: str = "syntax"  # one of FAILURE_CATEGORIES
+
+
+# syntax: invalid Python; newer_syntax: valid only in a Python newer than 3.12 (detected only
+# when the worker's interpreter is newer); encoding: cannot be decoded; too_deep: nesting
+# too deep to parse or walk.
+FAILURE_CATEGORIES = ("syntax", "newer_syntax", "encoding", "too_deep")
 
 
 def _resolve(modules: Mapping[str, ModuleInfo], module: str, names: Iterable[str]) -> list[str]:
@@ -409,16 +416,28 @@ def _read_and_parse(root: Path, rel_path: str) -> tuple[bytes, str, ast.Module] 
         source = _decode(raw)
     except (SyntaxError, LookupError, UnicodeDecodeError) as exc:
         # detect_encoding reports encoding problems as SyntaxError; they are not syntax errors.
-        return ParseFailure(rel_path, f"cannot be decoded ({_decode_reason(exc)})", None)
+        return ParseFailure(
+            rel_path, f"cannot be decoded ({_decode_reason(exc)})", None, "encoding"
+        )
     try:
         tree = ast.parse(
             source, filename=rel_path, type_comments=False, feature_version=PYTHON_GRAMMAR
         )
     except SyntaxError as exc:
-        return ParseFailure(rel_path, _syntax_message(exc), exc.lineno)
+        return ParseFailure(rel_path, _syntax_message(exc), exc.lineno, _syntax_category(source))
     except (RecursionError, MemoryError):  # MemoryError: "Parser stack overflowed"
-        return ParseFailure(rel_path, TOO_DEEP, None)
+        return ParseFailure(rel_path, TOO_DEEP, None, "too_deep")
     return raw, source, tree
+
+
+def _syntax_category(source: str) -> str:
+    """newer_syntax when the interpreter's own grammar accepts what Python 3.12 rejects.
+    On a 3.12 interpreter both parses fail, so newer syntax is reported as syntax there."""
+    try:
+        ast.parse(source, type_comments=False)  # parsed only, never compiled or run (CON-3)
+    except Exception:  # any failure (SyntaxError, RecursionError, MemoryError) means syntax
+        return "syntax"
+    return "newer_syntax"
 
 
 def _collect(rel_path: str, raw: bytes, source: str, tree: ast.Module) -> ModuleInfo | ParseFailure:
@@ -427,7 +446,7 @@ def _collect(rel_path: str, raw: bytes, source: str, tree: ast.Module) -> Module
     try:
         collector.visit(tree)
     except RecursionError:  # parses, but too deep for the recursive tree walk
-        return ParseFailure(rel_path, TOO_DEEP, None)
+        return ParseFailure(rel_path, TOO_DEEP, None, "too_deep")
     return ModuleInfo(
         name=name,
         path=rel_path,

@@ -193,3 +193,33 @@ are indexed like any other file.
 | Parser stack overflow (`MemoryError`) or `RecursionError` while parsing or collecting records | `is too deeply nested to parse` |
 
 The reason texts never quote repository text, not even the declared encoding name.
+
+## Parse failures
+
+A file that cannot be read or parsed becomes a `ParseFailure` (FE-3, FR11.3):
+
+| Field | Holds |
+| --- | --- |
+| `path` | Repository path of the file |
+| `message` | The reason text from the table above |
+| `line` | Line of a syntax error; `None` for the other categories |
+| `category` | `syntax`, `newer_syntax`, `encoding` or `too_deep` |
+
+- `syntax`: not valid Python 3.12. `newer_syntax`: rejected by the 3.12 grammar but
+  accepted by the worker's own interpreter, found by a second `ast.parse` without
+  `feature_version` (parsed only, never run). `encoding`: the file cannot be decoded.
+  `too_deep`: too deeply nested to parse or to walk.
+- **Python 3.12 note.** On a 3.12 interpreter the second parse fails too, so newer syntax
+  is reported as `syntax` there. The worker image runs 3.12, so expect `syntax` in
+  production; the tests accept either value on 3.12.
+- **Warnings, not findings.** Each failure is a scan warning shown on the scan page
+  (MK7.1): `{"type": "PARSE_FAILED", "file", "message", "line", "category"}`. The other
+  files are still indexed and analysed, and the scan ends `COMPLETED_WITH_WARNINGS`.
+- **Not covered.** A failed file gets `PARSE_FAILED` coverage for every analyser, so M13
+  never marks its earlier findings Fixed (FR17.4, REL-3).
+- **Nothing parses.** If no file can be parsed, the scan fails with "No Python file could
+  be parsed." A failed scan changes no finding status.
+- **Rule for incremental updates (Phase 9).** When a file that was valid in the saved index
+  now fails, drop its old module and its graph edges, record the failure, and leave it
+  out of coverage. `build_index` re-parses every file, so this holds today;
+  `test_pr_scan_file_now_broken_is_not_stale` guards it.

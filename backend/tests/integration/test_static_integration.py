@@ -210,6 +210,40 @@ def test_no_parsable_python_file_fails_the_scan(user_client, inline_real, db):
     assert findings(db) == []
 
 
+def test_parse_warning_has_line_and_category(user_client, inline_real, db):
+    project_id, _ = upload_project(user_client, {"app/a.py": EVAL, "app/bad.py": BROKEN})
+    result = scan(user_client, project_id, ["STATIC"])
+    assert result["status"] == "COMPLETED_WITH_WARNINGS", result
+    assert result["warnings"] == [
+        {
+            "type": "PARSE_FAILED",
+            "file": "app/bad.py",
+            "message": "app/bad.py could not be parsed (syntax error at line 1).",
+            "line": 1,
+            "category": "syntax",
+        }
+    ]
+
+
+def test_failed_scan_keeps_earlier_statuses(user_client, inline_real, db):
+    files = {"app/a.py": EVAL, "app/b.py": EVAL}
+    project_id, repo_id = upload_project(user_client, files)
+    first = scan(user_client, project_id, ["STATIC"])
+    assert first["status"] == "COMPLETED", first
+    rows = findings(db)
+    assert {r.file_path for r in rows} == {"app/a.py", "app/b.py"}
+    assert {r.status for r in rows} == {"OPEN"}
+    rows[0].status = "IGNORED"
+    db.commit()
+    before = {r.id: (r.status, r.fixed_in_scan_id) for r in findings(db)}
+
+    new_version(user_client, repo_id, {"app/a.py": BROKEN, "app/b.py": BROKEN})
+    second = scan(user_client, project_id, ["STATIC"])
+    assert second["status"] == "FAILED", second
+    assert second["failure_reason"] == "No Python file could be parsed."
+    assert {r.id: (r.status, r.fixed_in_scan_id) for r in findings(db)} == before
+
+
 def coverage_all(db) -> dict:
     from app.persistence.database.models.scan import ScanAnalyserCoverage
 
