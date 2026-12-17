@@ -74,6 +74,7 @@ boundaries and the measured BO-3 and PER-5 results.
 
 - **How files map to layers:** each file belongs to the layer whose path is its longest prefix.
 - **What counts as a dependency:** imports between repository modules. Imports under `if TYPE_CHECKING:` are left out.
+- **Type-only imports:** M11 ignores graph edges where every import is type-only when it checks layers and cycles. A cycle is reported at the first runtime import of its first edge.
 - **With no layers configured:** only CA-ARCH-003 runs.
 
 | Rule | Checked with |

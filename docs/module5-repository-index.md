@@ -85,8 +85,18 @@ count.
 that match no repository module, stay in `module.imports` but give no graph edge. A later
 incremental update can still resolve them.
 
-The graph keeps today's behaviour in this phase: one edge per module pair, without
-type-only imports. Phase 5B changes the edge data.
+**Graph edges.** `get_import_graph()` has one node per repository module (also modules with
+no imports) and one edge `(importer, imported)` per module pair with at least one resolved
+import, type-only imports included. Each edge holds:
+
+| Attribute | Holds |
+| --- | --- |
+| `imports` | Every `ImportInfo` between the two modules, in line order. Nothing is overwritten |
+| `lineno` | The smallest line among `imports` |
+| `type_only` | `True` only when every import on the edge is type-only |
+
+The graph records what the code imports. Each analyser applies its own policy to it: M11,
+for example, leaves out type-only edges (see `docs/analysers.md`).
 
 ## Module names
 
