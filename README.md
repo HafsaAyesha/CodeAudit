@@ -68,8 +68,11 @@ uv run celery -A app.workers.celery_app worker  # worker, in a second terminal
 
 # frontend
 cd frontend
+nvm install && nvm use                         # Node 24.19.0, required by the frontend toolchain
 npm install
 npm run dev                                    # http://localhost:5173
+npm run test:e2e:install                       # install Playwright's Chromium browser
+npm run test:e2e                               # run browser tests (starts Vite automatically)
 ```
 
 ## Tests
@@ -77,6 +80,7 @@ npm run dev                                    # http://localhost:5173
 ```bash
 cd backend && uv run ruff check . && uv run pytest     # needs the codeaudit_test database
 cd frontend && npm run lint && npm run build && npm test
+cd frontend && npm run test:e2e                       # requires Chromium from test:e2e:install
 ```
 
 CI runs both on every pull request.

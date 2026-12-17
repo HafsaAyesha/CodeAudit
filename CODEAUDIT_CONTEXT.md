@@ -157,6 +157,7 @@ Module 1 phases 2 to 10 refers to the paths before P.15; the P.15 record maps ol
 | bandit, detect-secrets, pylint, mypy, pycodestyle, radon, vulture | Analysis tools (SI-6) | Persistence (`static_tools/`) / M8, M12 |
 | torch, transformers (optional `ml` extra) | GraphCodeBERT | Persistence (`ml/`) / M9, M10 |
 | pytest, ruff (dev) | Tests, lint, format | Dev |
+| Playwright (`@playwright/test`) (dev) | Chromium browser end-to-end tests | Frontend test tooling |
 | react, react-dom, react-router, axios | Frontend (axios only in `persistence/api`) | Frontend |
 | vite, typescript, vitest, testing-library, jsdom, oxlint (dev) | Build, tests, lint | Frontend |
 
