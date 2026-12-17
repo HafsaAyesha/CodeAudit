@@ -147,7 +147,9 @@ export default function GitHubTab() {
               <div>
                 <div className="b mono">{conn.account_login}</div>
                 <div className="help" style={{ margin: 0 }}>
-                  {conn.repository_count ?? 0} repositories accessible
+                  {conn.repository_count === null
+                    ? 'Repository count unknown. Use Refresh.'
+                    : `${conn.repository_count} repositories accessible`}
                   {conn.connected_at ? ` · Authorized on ${formatDate(conn.connected_at)}` : ''}
                 </div>
               </div>

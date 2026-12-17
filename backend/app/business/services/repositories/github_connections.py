@@ -64,18 +64,34 @@ def api_error(exc: GitHubError) -> BusinessError:
 
 @dataclass
 class LinkResult:
-    """Outcome of the callback's GitHub check; exactly one field is set."""
+    """Outcome of the callback's GitHub check.
+
+    ``linked`` with no ``list_error``: connected and the repositories counted. ``linked`` with
+    ``list_error``: connected, but the repository list couldn't be read (Sequence 3.14,
+    messages 24 to 26); the user is told to use Refresh. ``install_needed`` or ``error`` on
+    their own: nothing is connected.
+    """
 
     linked: bool = False
     install_needed: bool = False  # the user has no installation yet: send them to install
     error: str | None = None
+    list_error: str | None = None
+
+
+LIST_FAILED = (
+    "GitHub is connected, but the repository list could not be loaded. Use Refresh to try again."
+)
 
 
 def link_installation(
     uow: UnitOfWork, user: User, code: str, installation_id: int | None
 ) -> LinkResult:
     """E3.12: link the installation only if GitHub confirms, with the user's own OAuth token,
-    that this GitHub user can access it. The id from the URL is never trusted on its own."""
+    that this GitHub user can access it. The id from the URL is never trusted on its own.
+
+    Sequence 3.14: the confirmed connection is saved first, then the repositories are listed.
+    A list failure keeps the connection (the user can Refresh), except an authorization
+    failure, which marks it INVALID (E3.16)."""
     try:
         user_token = github.exchange_user_code(code)
         available = github.user_installation_ids(user_token)
@@ -86,7 +102,6 @@ def link_installation(
         elif installation_id not in available:
             return LinkResult(error="That GitHub installation is not available to you.")
         installation = github.get_installation(installation_id)
-        repos = github.list_repositories(installation_id)
     except github.GitHubNotConfigured:
         return LinkResult(error="GitHub integration is not configured.")
     except GitHubError as exc:
@@ -97,8 +112,20 @@ def link_installation(
     conn.account_login = installation.account_login
     conn.account_type = installation.account_type
     conn.status = "CONNECTED"
-    conn.repository_count = len(repos)
+    conn.repository_count = None
     conn.connected_at = github.utcnow()
+    conn.last_refreshed_at = None
+    github_connections.save(uow, conn)
+    uow.commit()
+
+    try:
+        repos = github.list_repositories(installation.id)
+    except GitHubError as exc:
+        if exc.auth_failed:
+            mark_invalid_on_auth_failure(uow, conn, exc)
+            return LinkResult(error=str(exc))
+        return LinkResult(linked=True, list_error=LIST_FAILED)
+    conn.repository_count = len(repos)
     conn.last_refreshed_at = github.utcnow()
     github_connections.save(uow, conn)
     uow.commit()

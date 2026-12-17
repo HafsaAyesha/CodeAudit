@@ -193,4 +193,38 @@ describe('GitHub tab (MK3.2)', () => {
     expect(await screen.findByText('In project')).toBeInTheDocument()
     expect(screen.getAllByRole('link', { name: 'Create Project' })).toHaveLength(1)
   })
+
+  it('shows the account, the list error and Refresh after a connect whose list failed (Sequence 3.14)', async () => {
+    const listFailed = 'GitHub is connected, but the repository list could not be loaded. Use Refresh to try again.'
+    vi.mocked(githubApi.connection).mockResolvedValue({ ...connected, repository_count: null, last_refreshed_at: null })
+    vi.mocked(githubApi.repositories).mockRejectedValue(
+      apiError(502, { code: 'github_error', message: 'GitHub could not list repositories (HTTP 503).' }),
+    )
+    renderAt(`/settings/github?connected=1&error=${encodeURIComponent(listFailed)}`)
+    // The tab tries the list again on load (FR3.14); its error replaces the callback's (E3.15).
+    expect(await screen.findByText('acme-labs')).toBeInTheDocument()
+    expect(screen.getByText('Connected')).toBeInTheDocument()
+    expect(screen.getByText(/Repository count unknown\. Use Refresh\./)).toBeInTheDocument()
+    expect(screen.queryByText(/0 repositories accessible/)).not.toBeInTheDocument()
+    expect(await screen.findByText('GitHub could not list repositories (HTTP 503).')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument()
+    expect(screen.queryByText('Authorization required')).not.toBeInTheDocument()
+  })
+
+  it('shows the callback\'s list error until the tab has a result of its own (Sequence 3.14)', async () => {
+    const listFailed = 'GitHub is connected, but the repository list could not be loaded. Use Refresh to try again.'
+    vi.mocked(githubApi.connection).mockResolvedValue({ ...connected, repository_count: null, last_refreshed_at: null })
+    vi.mocked(githubApi.repositories).mockReturnValue(new Promise(() => {}))
+    renderAt(`/settings/github?connected=1&error=${encodeURIComponent(listFailed)}`)
+    expect(await screen.findByText(listFailed)).toBeInTheDocument()
+    expect(await screen.findByText(/Repository count unknown\. Use Refresh\./)).toBeInTheDocument()
+  })
+
+  it('fills the count when the list loads after a failed connect list (FR3.9)', async () => {
+    vi.mocked(githubApi.connection).mockResolvedValue({ ...connected, repository_count: null, last_refreshed_at: null })
+    vi.mocked(githubApi.repositories).mockResolvedValue({ repositories: two, last_refreshed_at: '2026-11-02T10:00:00Z' })
+    renderAt('/settings/github?connected=1')
+    expect(await screen.findByText(/2 repositories accessible/)).toBeInTheDocument()
+    expect(screen.queryByText(/Repository count unknown/)).not.toBeInTheDocument()
+  })
 })

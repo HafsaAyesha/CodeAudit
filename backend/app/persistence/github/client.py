@@ -32,12 +32,23 @@ PERMISSIONS = [
 
 
 class GitHubError(Exception):
-    """A GitHub call failed. `auth_failed` means the installation is no longer usable."""
+    """A GitHub call failed. `auth_failed` means the installation is no longer usable.
 
-    def __init__(self, message: str, status: int | None = None, auth_failed: bool = False):
+    `temporary` marks failures worth trying again later (rate limit, GitHub 5xx, network).
+    It is an internal classification for retries (M6 Phase 5), not an SDS concept.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        status: int | None = None,
+        auth_failed: bool = False,
+        temporary: bool = False,
+    ):
         super().__init__(message)
         self.status = status
         self.auth_failed = auth_failed
+        self.temporary = temporary
 
 
 class GitHubNotConfigured(GitHubError):
@@ -105,16 +116,20 @@ def _check(response: httpx.Response, what: str, installation: bool = False) -> A
     if response.status_code in (401, 403, 404):
         remaining = response.headers.get("x-ratelimit-remaining")
         if response.status_code == 403 and remaining == "0":
-            raise GitHubError("GitHub rate limit reached. Try again later.", 403)
+            raise GitHubError("GitHub rate limit reached. Try again later.", 403, temporary=True)
         raise GitHubError(
             f"GitHub refused access while trying to {what}.",
             response.status_code,
             auth_failed=installation or response.status_code == 401,
         )
     if response.status_code == 429:
-        raise GitHubError("GitHub rate limit reached. Try again later.", 429)
+        raise GitHubError("GitHub rate limit reached. Try again later.", 429, temporary=True)
     if response.status_code >= 400:
-        raise GitHubError(f"GitHub could not {what} (HTTP {response.status_code}).", 502)
+        raise GitHubError(
+            f"GitHub could not {what} (HTTP {response.status_code}).",
+            502,
+            temporary=response.status_code >= 500,
+        )
     return response.json() if response.content else None
 
 
@@ -225,6 +240,17 @@ class Repo:
 
 def list_repositories(installation_id: int) -> list[Repo]:
     token = installation_token(installation_id)
+    try:
+        return _list_repositories(token)
+    except httpx.TransportError:
+        # No original text or chained traceback: an httpx error can hold a URL, and a URL
+        # can hold a token.
+        raise GitHubError(
+            "GitHub could not be reached while listing repositories.", 503, temporary=True
+        ) from None
+
+
+def _list_repositories(token: str) -> list[Repo]:
     repos: list[Repo] = []
     with _client(token) as client:
         page = 1
