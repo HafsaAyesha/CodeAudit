@@ -10,6 +10,8 @@ parse failure (SRS Table 2.22), even when the worker runs a newer interpreter.
 
 import ast
 import hashlib
+import io
+import tokenize
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -301,30 +303,56 @@ def _syntax_message(exc: SyntaxError) -> str:
     # 3.N and greater". The message names no repository text, so nothing needs redaction.
     if "only supported in Python" in (exc.msg or ""):
         major, minor = PYTHON_GRAMMAR
-        return f"uses syntax newer than Python {major}.{minor} at line {exc.lineno}"
+        return f"syntax error at line {exc.lineno} (syntax newer than Python {major}.{minor})"
     return f"syntax error at line {exc.lineno}"
 
 
+def _decode(raw: bytes) -> str:
+    """The text of a source file, decoded the way Python does it (PEP 263): an encoding
+    declaration, else a UTF-8 byte-order mark, else UTF-8."""
+    encoding, _ = tokenize.detect_encoding(io.BytesIO(raw).readline)
+    return raw.decode(encoding)
+
+
+def _decode_reason(exc: Exception) -> str:
+    # Fixed texts: the declared encoding name is repository text and is not quoted.
+    message = str(exc)
+    if isinstance(exc, LookupError) or "unknown encoding" in message:
+        return "unknown encoding"
+    if "encoding problem" in message:
+        return "byte-order mark conflicts with the encoding declaration"
+    return "invalid bytes for its encoding"
+
+
+TOO_DEEP = "is too deeply nested to parse"
+
+
 def _read_and_parse(root: Path, rel_path: str) -> tuple[bytes, str, ast.Module] | ParseFailure:
+    """Read a file as bytes, decode and parse it. It is never imported or run (CON-3)."""
+    raw = fs.read_bytes(root / rel_path)
     try:
-        raw = fs.read_bytes(root / rel_path)
-        source = raw.decode("utf-8-sig")
+        source = _decode(raw)
+    except (SyntaxError, LookupError, UnicodeDecodeError) as exc:
+        # detect_encoding reports encoding problems as SyntaxError; they are not syntax errors.
+        return ParseFailure(rel_path, f"cannot be decoded ({_decode_reason(exc)})", None)
+    try:
         tree = ast.parse(
             source, filename=rel_path, type_comments=False, feature_version=PYTHON_GRAMMAR
         )
     except SyntaxError as exc:
         return ParseFailure(rel_path, _syntax_message(exc), exc.lineno)
-    except (UnicodeDecodeError, ValueError) as exc:
-        return ParseFailure(rel_path, f"cannot be decoded ({type(exc).__name__})", None)
-    except RecursionError:
-        return ParseFailure(rel_path, "is too deeply nested to parse", None)
+    except (RecursionError, MemoryError):  # MemoryError: "Parser stack overflowed"
+        return ParseFailure(rel_path, TOO_DEEP, None)
     return raw, source, tree
 
 
-def _collect(rel_path: str, raw: bytes, source: str, tree: ast.Module) -> ModuleInfo:
+def _collect(rel_path: str, raw: bytes, source: str, tree: ast.Module) -> ModuleInfo | ParseFailure:
     name, is_package = module_name_for(rel_path)
     collector = _Collector(name, is_package)
-    collector.visit(tree)
+    try:
+        collector.visit(tree)
+    except RecursionError:  # parses, but too deep for the recursive tree walk
+        return ParseFailure(rel_path, TOO_DEEP, None)
     return ModuleInfo(
         name=name,
         path=rel_path,
@@ -344,7 +372,10 @@ def parse_file(root: Path, rel_path: str) -> tuple[ModuleInfo, ast.Module, str] 
     if isinstance(parsed, ParseFailure):
         return parsed
     raw, source, tree = parsed
-    return _collect(rel_path, raw, source, tree), tree, source
+    module = _collect(rel_path, raw, source, tree)
+    if isinstance(module, ParseFailure):
+        return module
+    return module, tree, source
 
 
 def build_index(
@@ -381,6 +412,9 @@ def build_index(
         # compare starts at the merge base, not at the revision the index was saved from).
         if module is None or rel in changed or module.sha1 != hashlib.sha1(raw).hexdigest():
             module = _collect(rel, raw, source, tree)
+            if isinstance(module, ParseFailure):
+                failures.append(module)
+                continue
             reindexed.append(rel)
         # Two files can map to one module name (e.g. a.py and a/__init__.py); keep the first.
         modules.setdefault(module.name, module)

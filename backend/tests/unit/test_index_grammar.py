@@ -19,6 +19,7 @@ PYTHON_312 = {
     "fstring.py": "names = ['a']\nmessage = f\"{', '.join(names)}\"\n",  # PEP 701 (3.12)
     "match.py": "match command:\n    case [x, y]:\n        pass\n    case _:\n        pass\n",
     "except_star.py": "try:\n    pass\nexcept* ValueError:\n    pass\n",  # 3.11
+    "walrus.py": "if (n := 10) > 5:\n    pass\n",  # 3.8
 }
 
 # Syntax added after Python 3.12; each must be a parse failure.
@@ -63,7 +64,7 @@ def test_newer_interpreter_reports_newer_syntax(tmp_path: Path):
     _write(tmp_path, {"type_default.py": NEWER["type_default.py"]})
     result = parse_file(tmp_path, "type_default.py")
     assert not isinstance(result, tuple)
-    assert result.message == "uses syntax newer than Python 3.12 at line 1"
+    assert result.message == "syntax error at line 1 (syntax newer than Python 3.12)"
 
 
 def test_newer_syntax_does_not_stop_the_index(tmp_path: Path):
