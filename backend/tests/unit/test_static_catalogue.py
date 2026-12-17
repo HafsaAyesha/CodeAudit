@@ -98,7 +98,7 @@ def test_the_standard_context_is_accepted_and_every_target_is_covered(tmp_path):
 def test_covered_files_exclude_unparsable_and_unknown_targets(tmp_path):
     write(tmp_path, {"ok.py": "x = 1\n", "broken.py": "def f(:\n"})
     ctx = context(tmp_path, architecture={})
-    ctx.target_files = ["ok.py", "broken.py", "missing.py", "notes.txt"]
+    ctx.target_files = ("ok.py", "broken.py", "missing.py", "notes.txt")
     result = get_analyser("STATIC").run(ctx)
     assert result.covered_files == ["ok.py"]
     assert {f.file_path for f in result.findings} <= {"ok.py"}

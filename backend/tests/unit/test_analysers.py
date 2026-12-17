@@ -23,7 +23,7 @@ def context(root: Path, rule_settings=None, thresholds=None, architecture=None, 
     return AnalysisContext(
         root=root,
         index=index,
-        target_files=targets or files,
+        target_files=tuple(targets or files),
         rule_settings=rule_settings or {},
         thresholds={**DEFAULT_THRESHOLDS, **(thresholds or {})},
         architecture=architecture if architecture is not None else LAYERS,

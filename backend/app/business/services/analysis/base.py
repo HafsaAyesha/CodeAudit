@@ -34,9 +34,10 @@ class RawFinding:
 class AnalysisContext:
     root: Path
     index: RepositoryIndex
-    # Files this analyser should report on: all target files for a full scan, only changed
-    # files for a diff-aware scan. The index still covers the whole repository.
-    target_files: list[str]
+    # Files to report on, set by M7: all target files for a full scan, only changed files for
+    # a diff-aware scan. A tuple, so no analyser can change what the next one reads. M5's
+    # index is the repository-wide context and still covers every file.
+    target_files: tuple[str, ...]
     rule_settings: dict
     thresholds: dict
     architecture: dict  # {"layers": [{"name", "paths"}], "allowed": [[from, to]]}

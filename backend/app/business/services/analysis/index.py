@@ -13,7 +13,7 @@ import hashlib
 import io
 import re
 import tokenize
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
@@ -480,8 +480,13 @@ def build_index(
     changed: set[str] | None = None,
     revision: str | None = None,
     exclusions_hash: str | None = None,
+    check: Callable[[], None] | None = None,
 ) -> RepositoryIndex:
     """Index the files. Every file is read and parsed, so analysers get every syntax tree.
+
+    ``check``, when given, is called before each file is parsed. M5 does not know what it
+    checks and lets whatever it raises pass up (M7 passes its scan deadline). The index is
+    only built at the end, so a stopped build leaves no partial index behind.
 
     With ``saved`` (entries of a saved index, by path) and ``changed`` (the paths of a
     diff-aware scan's change set), an entry is reused when its file is not in the change set
@@ -497,6 +502,8 @@ def build_index(
     sources: dict[str, str] = {}
     reindexed: list[str] = []
     for rel in sorted(rel_paths):
+        if check is not None:
+            check()
         parsed = _read_and_parse(root, rel)
         if isinstance(parsed, ParseFailure):
             failures.append(parsed)
