@@ -265,6 +265,8 @@ Tests: backend test_github.py, test_diff_scans.py, test_archives.py, test_scans.
 
 SEC-1 on the M6 routes (Phase 1A, 17 Dec 2026): `tests/integration/test_m6_cross_account.py` (40 cases, local and database storage) shows a second account gets no access to another user's GitHub connection, repositories, branches, local repositories, versions, uploads, pull requests or folders, including with guessed ids. No leak found. Other modules' endpoints are not part of this sweep.
 
+SEC-2, SEC-3 and SEC-4 on the M6 GitHub path (Phase 1B, 17 Dec 2026): `tests/integration/test_m6_credentials.py` runs the whole GitHub flow (connect, repositories, refresh, branches, project, folders, pull requests, full and PR scans with a PR review, revoke) and three failures (installation refused, GitHub 500, network error), and finds no App key, client secret, App JWT, installation token, OAuth token or download token in any response, redirect, log line, traceback or table row. One leak was found and fixed: the zipball download token in httpx's request log. `tests/unit/test_config.py` shows production refuses `http://` addresses; `tests/unit/test_committed_credentials.py` finds no real token or private key in committed files. The LLM provider path (M4) is not covered here.
+
 | Requirement | Description | Result |
 | --- | --- | --- |
 | FR10.1 | The system shall check, extract and register an uploaded ZIP archive in isolated storage. | Implemented, tests pass (GitHub API mocked) |
