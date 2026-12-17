@@ -27,3 +27,27 @@ Revisions: a full GitHub scan passes `ref=None` and stores the resolved branch h
 diff-aware scan passes the head SHA saved when it started; fix generation and validation pass
 the scanned commit for GitHub projects; a local project always uses its latest version
 (`v<N>`).
+
+## Workspace cleanup (M6 Phase 4B)
+
+Table 2.20, Workflow Ended: "Delete the workspace and temporary files. Cleanup failure is
+logged and retried; uploaded local archives remain in storage."
+
+- `persistence/filesystem/workspace.py::remove_tree(path)` deletes a workspace. A failure is
+  logged as a warning and retried once after 0.5 s; if the retry fails it is logged as an
+  error and the function returns `False`. It never raises. `Snapshot.cleanup()` and
+  `prepare()`'s error path both use it, so every scan, fix generation and validation outcome
+  (completed, failed at any stage, timed out) removes its `scan-*` folder.
+- **Our policy, not the SRS's:** a cleanup failure never changes the job's result. A scan that
+  completed stays completed; the folder is left for the start-up sweep.
+- **Start-up sweep.** A `finally` block doesn't run when a worker process is killed. When a
+  worker starts (Celery `worker_ready`, in the main process of the prefork pool, before it
+  takes any task), `workflows/maintenance.py::sweep_stale_workspaces()` deletes the direct
+  child folders of `WORKSPACE_DIR` older than 45 minutes
+  (`persistence/filesystem/workspace.py::remove_stale_workspaces`). Files, symbolic links and
+  anything outside `WORKSPACE_DIR` are left alone; Repository Storage, the database and the
+  system temp folder are never touched.
+- **45 minutes is our safeguard, not an SRS timeout:** the 30-minute job limit (FR12.7) plus a
+  15-minute margin. A folder's modification time changes only when entries directly inside it
+  change, so age is a policy, not proof that no job is using the folder; it is safe because no
+  job may run past 30 minutes and the sweep runs only at worker start.
