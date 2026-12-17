@@ -246,6 +246,28 @@ def test_pr_scan_file_now_broken_is_not_stale(user_client, repo_gh, inline, db, 
         assert db.get(Finding, finding_id).status == status  # not Fixed
 
 
+def test_targets_separate_from_context(user_client, repo_gh, inline, monkeypatch):
+    # app/b.py is unchanged and imports app/a.py; the PR changes app/a.py and app/c.py.
+    for sha in FILES:
+        monkeypatch.setitem(FILES[sha], "app/b.py", b"import app.a\nimport app.c\n" + BAD)
+    contexts = []
+    real_context = scan_workflow.AnalysisContext
+
+    def record(**kwargs):
+        contexts.append(real_context(**kwargs))
+        return contexts[-1]
+
+    monkeypatch.setattr(scan_workflow, "AnalysisContext", record)
+    project_id = github_project(user_client)
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    body = user_client.get(f"/api/projects/{project_id}/scans/1").json()
+    assert body["status"] == "COMPLETED", body
+    [ctx] = contexts
+    assert ctx.target_files == ("app/a.py", "app/c.py")  # only the changed files
+    assert set(ctx.index.by_path) == {"app/a.py", "app/b.py", "app/c.py"}  # whole repository
+    assert {("app.b", "app.a"), ("app.b", "app.c")} <= set(ctx.index.graph.edges)
+
+
 def test_ignored_findings_are_not_posted(user_client, repo_gh, inline, db):
     project_id = github_project(user_client)
     start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)

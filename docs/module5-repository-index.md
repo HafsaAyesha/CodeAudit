@@ -98,6 +98,32 @@ import, type-only imports included. Each edge holds:
 The graph records what the code imports. Each analyser applies its own policy to it: M11,
 for example, leaves out type-only edges (see `docs/analysers.md`).
 
+## Hand-off
+
+How M7 runs M5 and passes its result to the analysers (FE-4, FR11.5, FR7.1, FR7.2, FR12.7):
+
+- **Stages.** M7 sets the scan stage to INDEXING, calls `build_index`, and sets ANALYSING
+  only after the index is built and at least one file parsed. No analyser starts before
+  ANALYSING.
+- **Who computes what.** M5 returns the index and its `parse_failures`. M7 computes the
+  target files: the parsed target files, cut to the changed files in a diff-aware scan.
+- **One context.** Every analyser gets the same `AnalysisContext`: the same read-only index
+  object and the same `target_files` tuple, so no analyser can change what the next one
+  reads.
+- **Targets and context are separate.** `target_files` is what to report on; the index is
+  the repository-wide context (imports, duplicates, unused code) and covers every file,
+  also in a diff-aware scan.
+- **M7 owns the rest.** Run status, durations, failures and the 30-minute deadline stay in
+  M7. M7 passes its deadline check to `build_index(..., check=check_time)`; M5 calls it
+  before each file and lets what it raises pass up. On a timeout the scan is FAILED with
+  "Exceeded the 30-minute limit.", finding statuses are unchanged, and the snapshot is
+  removed.
+- **Saving.** `build_index` builds the index only at the end, so a stopped build leaves no
+  index. An index is saved only after a successful build: `_save_index` runs after
+  aggregation of a completed full scan. A timed-out or failed indexing step never saves
+  one, and the project's saved index fields stay unchanged
+  (`test_timeout_during_indexing_fails_safely`).
+
 ## Module names
 
 `module_name_for(path)` turns a repository path into a dotted module name.

@@ -681,3 +681,27 @@ def test_multiple_failures_recorded_independently(tmp_path: Path):
     assert [f.path for f in index.parse_failures] == sorted(BAD_FILES)
     for failure in index.parse_failures:
         assert failure.category in CATEGORY[failure.path], failure
+
+
+# M5 Phase 7: M7's check runs before each file; M5 lets what it raises pass up.
+
+
+def test_build_index_stops_when_check_raises(tmp_path: Path):
+    files = {f"m{i}.py": "X = 1\n" for i in range(5)}
+    for name, text in files.items():
+        (tmp_path / name).write_text(text)
+    calls: list[int] = []
+
+    class Stop(Exception):
+        pass
+
+    def check():
+        calls.append(1)
+        if len(calls) > 2:  # two files indexed, then out of time
+            raise Stop
+
+    result = None
+    with pytest.raises(Stop):
+        result = build_index(tmp_path, sorted(files), check=check)
+    assert len(calls) == 3 and result is None  # stopped at the third file; nothing returned
+    assert len(build_index(tmp_path, sorted(files), check=lambda: None).by_path) == 5

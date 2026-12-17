@@ -214,7 +214,7 @@ def test_static_tools_receive_only_target_files(tmp_path, monkeypatch):
     )
     targets = ["app/a.py", "app/b.py"]  # what M7 left after the exclusions
     ctx = context(root, architecture={})
-    ctx = replace(ctx, index=build_index(root, targets), target_files=targets)
+    ctx = replace(ctx, index=build_index(root, targets), target_files=tuple(targets))
     calls: list[tuple[str, list[str]]] = []
 
     def fake(module, args, cwd, **kwargs):

@@ -1,7 +1,9 @@
 """Scan pipeline: index, exclusions, aggregation statuses, orchestrator and the scan API."""
 
+import time
 from pathlib import Path
 
+import networkx as nx
 import pytest
 from sqlalchemy import select
 
@@ -19,7 +21,7 @@ from app.business.services.scans import scans as scan_service
 from app.business.transactions import new_unit_of_work
 from app.business.workflows import scan as scan_workflow
 from app.business.workflows.scan import run_scan
-from app.persistence.database.models import Finding, Scan
+from app.persistence.database.models import Finding, Project, Scan
 from app.persistence.database.models.scan import ScanAnalyserCoverage
 from tests.conftest import login, register
 from tests.integration.test_local_repositories import zip_bytes
@@ -510,6 +512,130 @@ def test_timeout_fails_without_changing_findings(user_client, inline, db, monkey
     assert result["status"] == "FAILED"
     assert result["failure_reason"] == "Exceeded the 30-minute limit."
     assert findings(db)[0].status == "OPEN"
+
+
+# M5 Phase 7: hand-off from M5 to the analysers (FE-4, FR11.5, FR7.1, FR7.2, FR12.7).
+
+
+class Recorder(Analyser):
+    """Records what it receives and tries to change the shared index and targets."""
+
+    def __init__(self, analyser_id: str, events: list):
+        self.id = analyser_id
+        self.events = events
+
+    def run(self, ctx: AnalysisContext) -> AnalyserResult:
+        blocked = []
+        attempts = (
+            lambda: ctx.index.modules.__setitem__("x", None),
+            lambda: ctx.index.by_path.pop("app/a.py"),
+            lambda: ctx.index.graph.add_edge("x", "y"),
+            lambda: ctx.index.graph.remove_node("app.a"),
+            lambda: setattr(ctx.index, "modules", {}),
+            lambda: ctx.target_files.append("x.py"),
+            lambda: ctx.target_files.__setitem__(0, "x.py"),
+        )
+        for attempt in attempts:
+            try:
+                attempt()
+            except (TypeError, AttributeError, nx.NetworkXError):
+                blocked.append(True)
+            else:
+                blocked.append(False)
+        self.events.append(("run", self.id, id(ctx.index), ctx.target_files, all(blocked)))
+        return AnalyserResult([], list(ctx.target_files))
+
+
+@pytest.fixture
+def recorders(analysers):
+    events: list = []
+    for a in ALL:
+        registry.register(Recorder(a, events))
+    return events
+
+
+def test_all_analysers_receive_the_same_read_only_index(user_client, inline, recorders, db):
+    project_id, _ = upload_project(user_client, {"app/a.py": BAD, "app/b.py": b"import app.a\n"})
+    result = scan(user_client, project_id, ALL)
+    assert result["status"] == "COMPLETED", result
+    runs = [e for e in recorders if e[0] == "run"]
+    assert sorted(e[1] for e in runs) == sorted(ALL)
+    assert len({e[2] for e in runs}) == 1  # one index object for every analyser
+    assert {e[3] for e in runs} == {("app/a.py", "app/b.py")}  # the same target tuple
+    assert all(e[4] for e in runs)  # every change attempt failed, in every analyser
+
+
+def test_indexing_then_analysing_stages(user_client, inline, recorders, monkeypatch):
+    real_stage = scan_workflow._stage
+
+    def stage(uow, scan_row, name):
+        recorders.append(("stage", name))
+        real_stage(uow, scan_row, name)
+
+    monkeypatch.setattr(scan_workflow, "_stage", stage)
+    project_id, _ = upload_project(user_client, {"app/a.py": BAD})
+    assert scan(user_client, project_id, ALL)["status"] == "COMPLETED"
+    order = [e[1] if e[0] == "stage" else "run" for e in recorders]
+    assert order[:3] == ["PREPARING_SNAPSHOT", "INDEXING", "ANALYSING"]
+    assert order[3:7] == ["run"] * 4  # every analyser starts only after ANALYSING
+    assert order[7:] == ["AGGREGATING"]
+
+
+def test_timeout_during_indexing_fails_safely(user_client, inline, db, monkeypatch):
+    # Phase 8 must extend this: the project's saved index fields stay unchanged.
+    # (Phase 8 is already merged, so the saved index fields are checked below.)
+    files = {"app/a.py": BAD, "app/b.py": BAD, "app/c.py": GOOD}
+    project_id, repo_id = upload_project(user_client, files)
+    assert scan(user_client, project_id)["status"] == "COMPLETED"
+    before = {f.id: f.status for f in findings(db)}
+    assert set(before.values()) == {"OPEN"} and len(before) == 2
+    saved = _saved_index_fields(db, project_id)
+    assert saved[0] is not None  # the full scan saved its index
+
+    new_version(user_client, repo_id, {**files, "app/a.py": GOOD, "app/b.py": GOOD})
+    real_monotonic = time.monotonic
+    real_build = scan_workflow.build_index
+    checks: list[int] = []
+    roots: list[Path] = []
+    built: list = []
+
+    def build(root, rel_paths, **kwargs):
+        m7_check = kwargs["check"]
+
+        def check():
+            checks.append(1)
+            if len(checks) == 2:  # the deadline passes after the first file is indexed
+                monkeypatch.setattr(time, "monotonic", lambda: real_monotonic() + 3600)
+            m7_check()
+
+        roots.append(root)
+        built.append(real_build(root, rel_paths, **{**kwargs, "check": check}))
+        return built[-1]
+
+    monkeypatch.setattr(scan_workflow, "build_index", build)
+    monkeypatch.setattr(scan_service, "_enqueue", lambda scan_id: None)
+    response = user_client.post(f"/api/projects/{project_id}/scans", json={"analysers": ["STATIC"]})
+    session = new_unit_of_work()
+    try:
+        run_scan(session, response.json()["id"], deadline=real_monotonic() + 1800)
+    finally:
+        session.close()
+        monkeypatch.setattr(time, "monotonic", real_monotonic)
+
+    result = user_client.get(f"/api/projects/{project_id}/scans/2").json()
+    assert result["status"] == "FAILED", result
+    assert result["failure_reason"] == "Exceeded the 30-minute limit."
+    assert len(checks) == 2 and built == []  # stopped before the second file; no index
+    assert all(r["status"] != "DONE" for r in result["analyser_runs"])
+    assert {f.id: f.status for f in findings(db)} == before
+    assert not roots[0].exists()  # the snapshot workspace is removed
+    assert _saved_index_fields(db, project_id) == saved
+
+
+def _saved_index_fields(db, project_id: int) -> tuple:
+    db.expire_all()
+    project = db.get(Project, project_id)
+    return (project.index_path, project.index_revision, project.index_exclusions_hash)
 
 
 def test_one_active_scan_per_project(user_client, queued):

@@ -108,7 +108,7 @@ def evaluate(cases: dict) -> dict:
         ctx = AnalysisContext(
             root=root,
             index=index,
-            target_files=[f for f in files if f in index.by_path],
+            target_files=tuple(f for f in files if f in index.by_path),
             rule_settings={},
             thresholds=dict(DEFAULT_THRESHOLDS),
             architecture={},
@@ -421,7 +421,7 @@ def benchmark(files: dict[str, str], analysers: list, architecture: dict | None 
         ctx = AnalysisContext(
             root=root,
             index=index,
-            target_files=paths,
+            target_files=tuple(paths),
             rule_settings={},
             thresholds=dict(DEFAULT_THRESHOLDS),
             architecture=architecture or {},

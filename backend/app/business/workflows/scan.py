@@ -142,6 +142,7 @@ def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> No
             changed=set(changed or ()),
             revision=snapshot.revision,
             exclusions_hash=saved_index.exclusions_hash(config["exclusions"]),
+            check=check_time,  # the 30-minute limit also applies while indexing
         )
         warnings: list[dict] = [
             {
@@ -172,7 +173,7 @@ def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> No
         ctx = AnalysisContext(
             root=snapshot.root,
             index=index,
-            target_files=targets,
+            target_files=tuple(targets),  # one immutable list shared by every analyser
             rule_settings=config["rule_settings"],
             thresholds=config["thresholds"],
             architecture=config["architecture"],
