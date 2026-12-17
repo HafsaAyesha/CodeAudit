@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from app.business.services.analysis.snapshot import collect_targets
 from app.persistence.filesystem.archives import ArchiveRejected, inspect_archive, safe_extract
 
 
@@ -185,3 +186,19 @@ def test_only_directories_is_rejected(tmp_path):
         zf.writestr("pkg/sub/", b"")
     with pytest.raises(ArchiveRejected, match="no Python files"):
         inspect_archive(path)
+
+
+def test_collect_targets_never_follows_symlinks(tmp_path):
+    """SEC-7: discovery stays inside the workspace. A symlinked folder or file (which
+    safe_extract never creates, but a workspace could hold) is neither entered nor listed."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.py").write_text("X = 1\n")
+    root = tmp_path / "repo"
+    (root / "app").mkdir(parents=True)
+    (root / "app" / "a.py").write_text("X = 1\n")
+    (root / "linked").symlink_to(outside, target_is_directory=True)
+    (root / "app" / "link.py").symlink_to(outside / "secret.py")
+    targets, total = collect_targets(root, [])
+    assert targets == ["app/a.py"]
+    assert total == len("X = 1\n")

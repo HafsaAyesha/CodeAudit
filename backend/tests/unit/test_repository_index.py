@@ -16,6 +16,7 @@ from app.business.rules.registry import get_analyser
 from app.business.services.analysis.analysers import ml as ml_analyser
 from app.business.services.analysis.index import ImportInfo, build_index
 from app.business.services.analysis.ml_model import parse_manifest
+from app.core.config import get_settings
 from tests.integration.test_ml import FakePredictor, manifest_data
 from tests.integration.test_ml import model_dir as model_dir  # noqa: F401  (fixture)
 from tests.unit.test_analysers import LAYERS, context
@@ -214,3 +215,26 @@ def test_ml_leaves_the_trees_unchanged(sample, model_dir, monkeypatch):  # noqa:
     get_analyser("ML").run(ctx)
     assert predictor.seen  # the classifier did look at the functions
     assert _dumps(ctx.index) == before
+
+
+# ------------------------------------------------------------------ discovery (Phase 2)
+
+
+def test_build_index_has_no_limits(tmp_path: Path, monkeypatch):
+    """M5 indexes every file M7 gives it; the 500-file and 50 MB limits are M7's (FR12.3)."""
+    monkeypatch.setattr(get_settings(), "upload_max_python_files", 2)
+    monkeypatch.setattr(get_settings(), "upload_max_bytes", 10)
+    paths = [f"pkg/m{i:03}.py" for i in range(501)]
+    (tmp_path / "pkg").mkdir()
+    for rel in paths:
+        (tmp_path / rel).write_text("X = 1\n")
+    index = build_index(tmp_path, paths)
+    assert len(index.by_path) == 501 and index.parse_failures == ()
+
+
+def test_build_index_reads_only_the_files_it_is_given(tmp_path: Path):
+    """No walking or exclusion logic in M5: a file not in the list is never parsed."""
+    (tmp_path / "a.py").write_text("X = 1\n")
+    (tmp_path / "excluded.py").write_text("def broken(:\n")
+    index = build_index(tmp_path, ["a.py"])
+    assert list(index.by_path) == ["a.py"] and index.parse_failures == ()

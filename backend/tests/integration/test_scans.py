@@ -17,6 +17,7 @@ from app.business.services.analysis.exclusions import is_excluded
 from app.business.services.analysis.index import build_index, module_name_for
 from app.business.services.scans import scans as scan_service
 from app.business.transactions import new_unit_of_work
+from app.business.workflows import scan as scan_workflow
 from app.business.workflows.scan import run_scan
 from app.persistence.database.models import Finding, Scan
 from app.persistence.database.models.scan import ScanAnalyserCoverage
@@ -378,6 +379,119 @@ def test_everything_excluded_fails_the_scan(user_client, inline):
     result = scan(user_client, project_id)
     assert result["status"] == "FAILED"
     assert "No Python files" in result["failure_reason"]
+
+
+# ------------------------------------------------------------------ discovery and exclusions
+# M5 Phase 2 (FR5.19 to FR5.21, FR11.1, FR12.3): M7's snapshot step applies the exclusions
+# once; M5 indexes only the target files it is given.
+
+
+@pytest.fixture
+def recorded(monkeypatch):
+    """The index each scan built and the target files each analyser was given."""
+    seen: dict[str, list] = {"index": [], "STATIC": [], "SE_STANDARDS": []}
+    real_build = scan_workflow.build_index
+
+    def build(*args, **kwargs):
+        seen["index"].append(real_build(*args, **kwargs))
+        return seen["index"][-1]
+
+    monkeypatch.setattr(scan_workflow, "build_index", build)
+    for cls in (FakeStatic, FakeSE):
+        real_run = cls.run
+
+        def run(self, ctx, real_run=real_run):
+            seen[self.id].append(list(ctx.target_files))
+            return real_run(self, ctx)
+
+        monkeypatch.setattr(cls, "run", run)
+    return seen
+
+
+def set_exclusions(client, project_id: int, exclusions: list[str]) -> None:
+    response = client.put(
+        f"/api/projects/{project_id}/settings/exclusions",
+        json={"exclusions": exclusions, "pr_comments_enabled": False},
+    )
+    assert response.status_code == 200, response.text
+
+
+def coverage_paths(db) -> set[str]:
+    db.expire_all()
+    return {c.file_path for c in db.scalars(select(ScanAnalyserCoverage)).all()}
+
+
+def latest_coverage(db) -> set[str]:
+    db.expire_all()
+    rows = db.scalars(select(ScanAnalyserCoverage)).all()
+    latest = max(r.scan_id for r in rows)
+    return {r.file_path for r in rows if r.scan_id == latest}
+
+
+def test_default_exclusions_can_be_removed(user_client, inline, recorded, db):
+    """FR5.21: the defaults are project settings, so removing them scans venv/ too."""
+    project_id, _ = upload_project(user_client, {"venv/lib/x.py": BAD, "app/a.py": GOOD})
+    assert scan(user_client, project_id)["status"] == "COMPLETED"
+    assert "venv/lib/x.py" not in recorded["index"][0].by_path  # excluded by default
+    assert latest_coverage(db) == {"app/a.py"}
+
+    set_exclusions(user_client, project_id, [])
+    assert scan(user_client, project_id)["status"] == "COMPLETED"
+    assert "venv/lib/x.py" in recorded["index"][1].by_path
+    assert recorded["STATIC"][1] == ["app/a.py", "venv/lib/x.py"]
+    assert latest_coverage(db) == {"app/a.py", "venv/lib/x.py"}
+    assert {f.file_path for f in findings(db)} == {"venv/lib/x.py"}
+
+
+def test_excluded_files_never_indexed_or_analysed(user_client, inline, recorded, db):
+    """FR5.20: an excluded file is not parsed, analysed, covered or reported."""
+    broken = b"def broken(:\n"
+    project_id, _ = upload_project(
+        user_client,
+        {
+            "app/a.py": BAD,
+            "legacy/b.py": BAD,
+            "legacy/broken.py": broken,
+            "app/c_old.py": BAD,
+            "app/broken_old.py": broken,
+        },
+    )
+    set_exclusions(user_client, project_id, ["legacy/", "*_old.py"])
+    result = scan(user_client, project_id, ["STATIC", "SE_STANDARDS"])
+    assert result["status"] == "COMPLETED", result
+    assert result["warnings"] == []  # no parse warning for the excluded broken files
+    [index] = recorded["index"]
+    assert list(index.by_path) == ["app/a.py"]
+    assert index.parse_failures == ()
+    assert sorted(index.trees) == ["app/a.py"] and sorted(index.sources) == ["app/a.py"]
+    assert recorded["STATIC"] == [["app/a.py"]]
+    assert recorded["SE_STANDARDS"] == [["app/a.py"]]
+    assert coverage_paths(db) == {"app/a.py"}
+    assert {f.file_path for f in findings(db)} == {"app/a.py"}
+    assert result["summary"]["parsed_files"] == 1
+    assert result["summary"]["unparsable_files"] == 0
+
+
+def test_glob_and_path_exclusions_in_full_scan(user_client, inline, recorded, db):
+    """A path, a glob and a folder/** pattern, end to end (FR5.19, FR5.20)."""
+    files = {
+        "app/a.py": BAD,
+        "app/generated/models.py": BAD,  # path
+        "app/generated/keep.py": BAD,
+        "app/schema_pb2.py": BAD,  # glob
+        "tests/fixtures/deep/f.py": BAD,  # folder/**
+        "tests/test_a.py": BAD,
+    }
+    project_id, _ = upload_project(user_client, files)
+    set_exclusions(
+        user_client, project_id, ["app/generated/models.py", "*_pb2.py", "tests/fixtures/**"]
+    )
+    assert scan(user_client, project_id)["status"] == "COMPLETED"
+    kept = ["app/a.py", "app/generated/keep.py", "tests/test_a.py"]
+    assert sorted(recorded["index"][0].by_path) == kept
+    assert recorded["STATIC"] == [kept]
+    assert coverage_paths(db) == set(kept)
+    assert {f.file_path for f in findings(db)} == set(kept)
 
 
 def test_timeout_fails_without_changing_findings(user_client, inline, db, monkeypatch):
