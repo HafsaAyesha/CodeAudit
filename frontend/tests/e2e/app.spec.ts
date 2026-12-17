@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 
 test('login screen renders in Chromium', async ({ page }) => {
-  await page.route('**/api/**', (route) =>
+  await page.route('http://127.0.0.1:4173/api/**', (route) =>
     route.fulfill({
       status: 401,
       contentType: 'application/json',

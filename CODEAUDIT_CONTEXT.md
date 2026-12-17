@@ -215,7 +215,7 @@ Checked against the code on `main` (commit `59853d2`).
 - **LLM providers:** Gemini, OpenAI, Anthropic over HTTPS, through `app/llm/base.py`.
 - **Deployment:** Vercel project `codeaudit` (services `frontend` and `backend`), Neon,
   Upstash, live at <https://codeaudit-seven.vercel.app>. Worker not deployed.
-- **Testing:** pytest against real PostgreSQL, Vitest, ruff, oxlint, `tsc` in GitHub Actions.
+- **Testing:** pytest against real PostgreSQL, Vitest, Playwright (Chromium e2e), ruff, oxlint, `tsc` in GitHub Actions.
 
 ## D. Architecture overview
 
