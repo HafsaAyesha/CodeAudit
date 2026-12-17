@@ -32,6 +32,10 @@ def read(uow: UnitOfWork, key: str) -> bytes:
     return data
 
 
+def delete(uow: UnitOfWork, key: str) -> None:
+    get_store(uow).delete_prefix(key)
+
+
 def delete_others(uow: UnitOfWork, user_id: int, project_id: int, keep_key: str | None) -> None:
     """Remove every blob under the project's prefix except ``keep_key``."""
     store = get_store(uow)

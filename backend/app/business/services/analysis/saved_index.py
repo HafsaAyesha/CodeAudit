@@ -13,6 +13,7 @@ is JSON, never pickle, so loading it cannot run code (CON-3).
 import gzip
 import hashlib
 import json
+import logging
 import zlib
 from dataclasses import asdict
 from pathlib import Path
@@ -32,7 +33,9 @@ from app.business.services.analysis.index import (
 )
 from app.business.transactions import UnitOfWork
 from app.persistence.repositories import projects as projects_repo
-from app.persistence.storage import file_store
+from app.persistence.storage import file_store, index_store
+
+log = logging.getLogger(__name__)
 
 FORMAT = 5  # raise when the saved shape or the indexer's output changes (5: gzip, edges, failures)
 
@@ -142,38 +145,95 @@ def decode(raw: bytes) -> dict[str, ModuleInfo] | None:
         return None
 
 
+def load_index(
+    uow: UnitOfWork, project: Project, revision: str | None, exclusions_digest: str, root: Path
+) -> RepositoryIndex | None:
+    """The project's saved index when it is usable for ``revision`` and these exclusions, else
+    None, meaning "build the full index". Logs the reason and never raises."""
+
+    def unusable(reason: str) -> None:
+        log.info("Saved index of project %s not used: %s", project.id, reason)
+
+    key = project.index_path
+    if not revision:
+        return unusable("no revision")
+    if not key:
+        return unusable("no saved index")
+    if not key.startswith(file_store.index_prefix(project.user_id, project.id)):
+        return unusable("key outside the project's storage")  # cross-project or cross-user
+    if project.index_revision != revision or project.index_exclusions_hash != exclusions_digest:
+        return unusable("saved for another revision or other exclusions")
+    try:
+        raw = index_store.read(uow, key)
+    except OSError:
+        return unusable("blob missing or unreadable")
+    try:
+        index = from_data(json.loads(gzip.decompress(raw)), root)
+    except (OSError, EOFError, zlib.error, ValueError) as exc:  # gzip, JSON and format errors
+        return unusable(f"corrupt or another format ({type(exc).__name__})")
+    if index.revision != revision or index.exclusions_hash != exclusions_digest:
+        return unusable("saved data is for another revision or other exclusions")
+    return index
+
+
 def load(
     uow: UnitOfWork, project: Project, revision: str | None, exclusions: list[str]
 ) -> dict[str, ModuleInfo] | None:
-    """The saved entries when they were built from ``revision`` with these exclusions."""
-    if (
-        not revision
-        or not project.index_path
-        or project.index_revision != revision
-        or project.index_exclusions_hash != exclusions_hash(exclusions)
-    ):
-        return None
-    raw = file_store.get_bytes(file_store.get_store(uow), project.index_path)
-    return decode(raw) if raw is not None else None
+    """The saved entries for an incremental update (Phase 9), or None."""
+    index = load_index(uow, project, revision, exclusions_hash(exclusions), Path())
+    return dict(index.by_path) if index is not None else None
 
 
 def save(
-    uow: UnitOfWork, project_id: int, index: RepositoryIndex, revision: str, exclusions: list[str]
-) -> None:
-    """Save the index and record it on the project. The caller commits."""
-    project = projects_repo.get(uow, project_id)  # fresh, so a rename during the scan stays
+    uow: UnitOfWork,
+    project_id: int,
+    index: RepositoryIndex,
+    revision: str,
+    exclusions: list[str],
+    expected_path: str | None,
+) -> bool:
+    """Save a completed full scan's index and record it on the project; commits.
+
+    The blob goes under a new key first and the project's metadata is written last, under the
+    row lock, only if the project still points at ``expected_path`` (the index it had when the
+    scan started); otherwise a newer index was saved meanwhile and this one is dropped. Old
+    and orphaned blobs are removed afterwards. On an error the new blob is removed, the old
+    metadata stays, and the error is raised for the caller to log.
+    """
+    digest = exclusions_hash(exclusions)
+    data = encode(index, revision, digest)
+    if decode(data) is None:  # validate the bytes before storing them
+        raise ValueError("saved index does not load back")
+    project = projects_repo.get(uow, project_id)
     if project is None:
-        return
-    key = file_store.index_key(project.user_id, project.id)
-    file_store.put_bytes(
-        file_store.get_store(uow), key, encode(index, revision, exclusions_hash(exclusions))
-    )
-    project.index_path = key
-    project.index_revision = revision
-    project.index_exclusions_hash = exclusions_hash(exclusions)
-    projects_repo.save(uow, project)
+        return False
+    user_id = project.user_id
+    key = None
+    try:
+        key = index_store.write(uow, user_id, project_id, data)
+        current = projects_repo.get_for_update(uow, project_id)  # row lock, fresh values
+        saved = current is not None and current.index_path == expected_path
+        if saved:
+            current.index_path = key
+            current.index_revision = revision
+            current.index_exclusions_hash = digest
+            projects_repo.save(uow, current)
+        else:
+            log.info("Index of project %s not saved: a newer one was saved meanwhile", project_id)
+            index_store.delete(uow, key)
+        uow.commit()
+    except Exception:
+        uow.rollback()
+        if key is not None:
+            index_store.delete(uow, key)  # nothing points at it
+            uow.commit()
+        raise
+    if current is not None:
+        index_store.delete_others(uow, user_id, project_id, keep_key=current.index_path)
+        uow.commit()
+    return saved
 
 
 def delete(uow: UnitOfWork, project: Project) -> None:
-    """Remove the project's saved index (with the project, FR4.6)."""
-    file_store.get_store(uow).delete_prefix(file_store.index_prefix(project.user_id, project.id))
+    """Remove the project's saved indexes (with the project, FR4.6)."""
+    index_store.delete_project_indexes(uow, project.user_id, project.id)

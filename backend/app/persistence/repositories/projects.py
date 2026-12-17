@@ -18,6 +18,11 @@ def get(uow: UnitOfWork, project_id: int) -> Project | None:
     return base.get(uow, Project, project_id)
 
 
+def get_for_update(uow: UnitOfWork, project_id: int) -> Project | None:
+    """The project row, locked until the transaction ends and read fresh from the database."""
+    return base.get_for_update(uow, Project, project_id)
+
+
 def owned(uow: UnitOfWork, user_id: int, project_id: int) -> Project | None:
     return maybe(
         orm(uow).scalar(

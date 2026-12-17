@@ -6,6 +6,8 @@ index_exclusions_hash); FR11.4 (issue 31).
 
 import gzip
 import json
+import re
+from pathlib import Path
 
 import pytest
 
@@ -13,13 +15,23 @@ from app.business.services.analysis import saved_index
 from app.business.transactions import new_unit_of_work
 from app.business.workflows import scan as scan_workflow
 from app.core.config import get_settings
-from app.persistence.database.models import Project
+from app.persistence.database.models import Project, StoredFile
+from app.persistence.repositories import projects as projects_repo
 from app.persistence.storage import file_store, index_store
 from tests.conftest import PASSWORD
 from tests.integration.test_diff_scans import github_project, start
 from tests.integration.test_diff_scans import repo_gh as repo_gh  # noqa: F401  (fixture)
 from tests.integration.test_github import gh as gh  # noqa: F401  (fixture)
-from tests.integration.test_scans import BAD, analysers, inline, scan, upload_project  # noqa: F401
+from tests.integration.test_local_repositories import zip_bytes
+from tests.integration.test_scans import (  # noqa: F401
+    BAD,
+    GOOD,
+    analysers,
+    inline,
+    new_version,
+    scan,
+    upload_project,
+)
 
 MAIN = "a" * 40
 
@@ -70,19 +82,30 @@ def pr_scan(client, project_id: int) -> dict:
     return client.get(f"/api/projects/{project_id}/scans/{number}").json()
 
 
-def test_full_scan_saves_the_index(user_client, repo_gh, inline, db, store_backend):  # noqa: F811
+def test_successful_scan_saves_index(user_client, repo_gh, inline, db, store_backend):  # noqa: F811
     project_id = github_project(user_client)
     set_exclusions(user_client, project_id, ["venv", "docs"])
     assert project_row(db, project_id).index_path is None
-    assert scan(user_client, project_id)["status"] == "COMPLETED"
+    result = scan(user_client, project_id)
+    assert result["status"] == "COMPLETED"
 
     row = project_row(db, project_id)
-    assert row.index_path == f"index/{row.user_id}/{project_id}/index.json"
-    assert row.index_revision == MAIN
+    assert re.fullmatch(
+        rf"index/{row.user_id}/{project_id}/[0-9a-f]{{32}}\.json\.gz", row.index_path
+    )
+    assert row.index_revision == result["head_revision"] == MAIN
     assert row.index_exclusions_hash == saved_index.exclusions_hash(["venv", "docs"])
-    data = json.loads(gzip.decompress(stored(row.index_path)))  # gzip JSON (Phase 8A)
+    blob = stored(row.index_path)
+    assert blob[:2] == b"\x1f\x8b"  # a gzip blob in Repository Storage
+    data = json.loads(gzip.decompress(blob))
     assert data["revision"] == MAIN
     assert [m["path"] for m in data["modules"]] == ["app/a.py", "app/b.py", "app/c.py"]
+    if store_backend == "database":
+        db.expire_all()
+        assert db.get(StoredFile, row.index_path).size_bytes == len(blob)
+    # The index is not a JSON payload on the project row: only the three short fields exist.
+    json_columns = [c.name for c in Project.__table__.columns if "JSON" in str(c.type).upper()]
+    assert json_columns == []
 
 
 def test_pull_request_scan_reuses_unchanged_entries(
@@ -248,3 +271,198 @@ def test_index_store_delete_others_keeps_only_the_given_key(store_backend):
         index_store.delete_user_indexes(uow, USER_ID)
         uow.commit()
         assert store.keys(f"index/{USER_ID}/") == []
+
+
+# M5 Phase 8B: save after completion with a compare-and-set guard, load_index, clean-up and
+# deletion, on both storage backends.
+
+
+def index_keys(prefix: str) -> list[str]:
+    with new_unit_of_work() as uow:
+        return file_store.get_store(uow).keys(prefix)
+
+
+def project_entity(project_id: int):
+    with new_unit_of_work() as uow:
+        return projects_repo.get(uow, project_id)
+
+
+def load(project, revision="v1", digest=None):
+    digest = digest if digest is not None else project.index_exclusions_hash
+    with new_unit_of_work() as uow:
+        return saved_index.load_index(uow, project, revision, digest, Path("."))
+
+
+def _bad_blob(project, how: str) -> None:
+    with new_unit_of_work() as uow:
+        if how == "deleted_blob":
+            index_store.delete(uow, project.index_path)
+        elif how == "corrupt":
+            file_store.put_bytes(file_store.get_store(uow), project.index_path, b"\x1f\x8bjunk")
+        elif how == "format_0":
+            data = json.loads(gzip.decompress(index_store.read(uow, project.index_path)))
+            data["format"] = 0
+            raw = gzip.compress(json.dumps(data).encode())
+            file_store.put_bytes(file_store.get_store(uow), project.index_path, raw)
+        uow.commit()
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "usable",
+        "missing_path",
+        "deleted_blob",
+        "corrupt",
+        "format_0",
+        "wrong_revision",
+        "wrong_hash",
+        "other_project_key",
+        "other_user_key",
+    ],
+)
+def test_load_index_usable_and_unusable(user_client, inline, db, store_backend, case):  # noqa: F811
+    project_id, _ = upload_project(user_client, {"app/a.py": BAD, "app/b.py": b"import app.a\n"})
+    assert scan(user_client, project_id)["status"] == "COMPLETED"
+    project = project_entity(project_id)
+    revision, digest = "v1", project.index_exclusions_hash  # the project's default exclusions
+    if case == "missing_path":
+        project.index_path = None
+    elif case in ("deleted_blob", "corrupt", "format_0"):
+        _bad_blob(project, case)
+    elif case == "wrong_revision":
+        revision = "v2"
+    elif case == "wrong_hash":
+        digest = saved_index.exclusions_hash(["only-this-folder"])
+    elif case in ("other_project_key", "other_user_key"):
+        # A valid blob, but stored under another project's or user's prefix.
+        user_id, other_project = project.user_id, project.id + 1000
+        if case == "other_user_key":
+            user_id = project.user_id + 1000
+        with new_unit_of_work() as uow:
+            project.index_path = index_store.write(
+                uow, user_id, other_project, index_store.read(uow, project.index_path)
+            )
+            uow.commit()
+
+    loaded = load(project, revision, digest)
+    if case == "usable":
+        assert loaded is not None
+        assert set(loaded.by_path) == {"app/a.py", "app/b.py"}
+        assert ("app.b", "app.a") in loaded.graph.edges
+        assert dict(loaded.trees) == {} and loaded.revision == "v1"
+    else:
+        assert loaded is None
+    with new_unit_of_work() as uow:  # leave no blobs under the made-up prefixes
+        index_store.delete_user_indexes(uow, project.user_id + 1000)
+        uow.commit()
+
+
+@pytest.mark.parametrize("step", ["write", "metadata"])
+def test_failed_save_keeps_previous_index(
+    user_client,
+    inline,
+    db,
+    store_backend,
+    monkeypatch,
+    step,  # noqa: F811
+):
+    project_id, repo_id = upload_project(user_client, {"app/a.py": BAD})
+    assert scan(user_client, project_id)["status"] == "COMPLETED"
+    first = project_entity(project_id)
+
+    def broken(*args, **kwargs):
+        raise OSError("disk full")
+
+    if step == "write":
+        monkeypatch.setattr(index_store, "write", broken)
+    else:  # the blob is written, then recording it on the project fails
+        monkeypatch.setattr(projects_repo, "get_for_update", broken)
+    new_version(user_client, repo_id, {"app/a.py": GOOD})
+    assert scan(user_client, project_id)["status"] == "COMPLETED"  # the scan still completes
+
+    row = project_row(db, project_id)
+    assert (row.index_path, row.index_revision) == (first.index_path, "v1")
+    assert load(first) is not None  # scan 1's index still loads
+    assert index_keys(f"index/{row.user_id}/{project_id}/") == [first.index_path]
+
+
+def test_older_job_cannot_overwrite_newer_index(
+    user_client,
+    inline,
+    db,
+    store_backend,
+    monkeypatch,  # noqa: F811
+):
+    project_id, repo_id = upload_project(user_client, {"app/a.py": BAD})
+    assert scan(user_client, project_id)["status"] == "COMPLETED"
+    real_build = scan_workflow.build_index
+    newer = {}
+
+    def build_while_another_job_saves(*args, **kwargs):
+        index = real_build(*args, **kwargs)
+        with new_unit_of_work() as uow:  # another job saves a newer index meanwhile
+            project = projects_repo.get(uow, project_id)
+            newer["key"] = index_store.write(uow, project.user_id, project_id, b"newer")
+            project.index_path, project.index_revision = newer["key"], "newer"
+            projects_repo.save(uow, project)
+            uow.commit()
+        return index
+
+    monkeypatch.setattr(scan_workflow, "build_index", build_while_another_job_saves)
+    new_version(user_client, repo_id, {"app/a.py": GOOD})
+    assert scan(user_client, project_id)["status"] == "COMPLETED"
+
+    row = project_row(db, project_id)
+    assert (row.index_path, row.index_revision) == (newer["key"], "newer")  # not overwritten
+    assert index_keys(f"index/{row.user_id}/{project_id}/") == [newer["key"]]  # scan 2's dropped
+
+
+def test_failed_or_timed_out_scan_saves_nothing(user_client, inline, db, store_backend):  # noqa: F811
+    # The timeout case is test_timeout_during_indexing_fails_safely in test_scans.py.
+    project_id, repo_id = upload_project(user_client, {"app/a.py": BAD})
+    assert scan(user_client, project_id)["status"] == "COMPLETED"
+    row = project_row(db, project_id)
+    before = (row.index_path, row.index_revision, row.index_exclusions_hash)
+    new_version(user_client, repo_id, {"app/a.py": b"def broken(:\n"})
+    assert scan(user_client, project_id)["status"] == "FAILED"  # no file could be parsed
+    row = project_row(db, project_id)
+    assert (row.index_path, row.index_revision, row.index_exclusions_hash) == before
+    assert index_keys(f"index/{row.user_id}/{project_id}/") == [before[0]]  # no new blob
+
+
+def test_old_indexes_cleaned_up(user_client, inline, db, store_backend):  # noqa: F811
+    project_id, repo_id = upload_project(user_client, {"app/a.py": BAD})
+    paths = []
+    for version in (BAD, GOOD, BAD):
+        if paths:
+            new_version(user_client, repo_id, {"app/a.py": version})
+        assert scan(user_client, project_id)["status"] == "COMPLETED"
+        paths.append(project_row(db, project_id).index_path)
+    row = project_row(db, project_id)
+    assert len(set(paths)) == 3 and row.index_revision == "v3"
+    assert index_keys(f"index/{row.user_id}/{project_id}/") == [paths[-1]]
+
+
+def test_project_and_account_deletion_remove_indexes(user_client, inline, db, store_backend):  # noqa: F811
+    first, _ = upload_project(user_client, {"app/a.py": BAD})
+    scan(user_client, first)
+    user_id = project_row(db, first).user_id
+    repo = user_client.post(
+        "/api/local-repositories",
+        data={"name": "second-repo"},
+        files={"file": ("r.zip", zip_bytes({"app/b.py": BAD}), "application/zip")},
+    ).json()["id"]
+    second = user_client.post(
+        "/api/projects",
+        json={"name": "second", "source_type": "LOCAL", "local_repository_id": repo},
+    ).json()["id"]
+    scan(user_client, second)
+    assert len(index_keys(f"index/{user_id}/")) == 2
+    db.rollback()
+    assert user_client.delete(f"/api/projects/{first}").status_code == 204
+    assert index_keys(f"index/{user_id}/{first}/") == []
+    assert len(index_keys(f"index/{user_id}/{second}/")) == 1
+    db.rollback()
+    assert user_client.post("/api/me/delete", json={"password": PASSWORD}).status_code == 204
+    assert index_keys(f"index/{user_id}/") == []
