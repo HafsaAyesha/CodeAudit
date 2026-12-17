@@ -3,10 +3,14 @@
 Bandit 1.9.4 lists such files under "errors" (a syntax error from its own parser, a file it
 cannot read, or an exception in one of its checks) and still exits 0, or 1 if another file
 had issues. Pylint reports them as E0001 syntax-error (or F0001, F0002, F0010) with an
-accepted exit code. Module 5 can parse a file that these tools cannot: a coding cookie
-naming an unknown codec is ignored when Module 5 parses the decoded text, but Bandit and
-Pylint read the raw bytes and stop. Before the fix the file was still covered, so a finding
-only that tool reports was marked Fixed on unchanged code.
+accepted exit code. Before the fix such a file was still covered, so a finding only that
+tool reports was marked Fixed on unchanged code.
+
+The real tools are made to fail with a coding cookie naming an unknown codec. Since M5
+Phase 3 (17 Dec 2026) Module 5 decodes files the way Python does, so it rejects that cookie
+too ("cannot be decoded"). To keep the case "Module 5 parsed the file but a tool could
+not", the tests let Module 5 index the file with a valid cookie and then put the unknown
+cookie back before the tools run (``tool_only_cookie``).
 
 Policy: such a file is left out of STATIC's covered files, so Module 7 records it SKIPPED
 (the existing coverage status for "the analyser did not cover this file") and Module 13
@@ -19,6 +23,7 @@ import json
 import pytest
 
 from app.business.services.analysis.analysers import static
+from app.business.workflows import scan as scan_workflow
 from app.persistence.static_tools.runner import ToolError
 from tests.integration.test_scans import findings, inline_real, new_version, scan, upload_project
 from tests.integration.test_static_pipeline import coverage
@@ -35,6 +40,41 @@ def analyse(root, **kwargs):
     return static.StaticAnalyser().run(context(root, architecture={}, **kwargs))
 
 
+GOOD_COOKIE = b"# -*- coding: utf-8 -*-\n"  # one line, like COOKIE; Module 5 accepts it
+
+
+def _swap_cookies(root, rels, cookie_from: bytes, cookie_to: bytes) -> None:
+    for rel in rels:
+        path = root / rel
+        raw = path.read_bytes()
+        if raw.startswith(cookie_from):
+            path.write_bytes(cookie_to + raw[len(cookie_from) :])
+
+
+def analyse_tool_only_cookie(root, **kwargs):
+    """Module 5 indexes the files with a valid cookie; the tools then see the unknown one."""
+    rels = [p.relative_to(root).as_posix() for p in root.rglob("*.py")]
+    _swap_cookies(root, rels, COOKIE, GOOD_COOKIE)
+    ctx = context(root, architecture={}, **kwargs)
+    _swap_cookies(root, rels, GOOD_COOKIE, COOKIE)
+    return static.StaticAnalyser().run(ctx)
+
+
+@pytest.fixture
+def tool_only_cookie(monkeypatch):
+    """The same for a whole scan: wraps the INDEXING step of the scan workflow."""
+    real = scan_workflow.build_index
+
+    def build(root, rel_paths, *args, **kwargs):
+        _swap_cookies(root, rel_paths, COOKIE, GOOD_COOKIE)
+        try:
+            return real(root, rel_paths, *args, **kwargs)
+        finally:
+            _swap_cookies(root, rel_paths, GOOD_COOKIE, COOKIE)
+
+    monkeypatch.setattr(scan_workflow, "build_index", build)
+
+
 def bandit_output(mp, report: dict) -> None:
     real = static.run_module
 
@@ -47,23 +87,36 @@ def bandit_output(mp, report: dict) -> None:
 # Real tools ---------------------------------------------------------------------------------
 
 
-def test_module5_parses_the_file_that_bandit_and_pylint_cannot(tmp_path):
+def test_module5_and_the_tools_agree_on_an_unknown_coding_cookie(tmp_path):
+    """M5 Phase 3: Module 5 now rejects the cookie too, as a decoding failure (FR11.3)."""
     write(tmp_path, {"bad.py": (COOKIE + SHELVE).decode()})
     ctx = context(tmp_path, architecture={})
+    assert "bad.py" not in ctx.index.trees
+    assert [(f.path, f.message) for f in ctx.index.parse_failures] == [
+        ("bad.py", "cannot be decoded (unknown encoding)")
+    ]
+
+
+def test_module5_parses_the_file_that_bandit_and_pylint_cannot(tmp_path):
+    write(tmp_path, {"bad.py": (COOKIE + SHELVE).decode()})
+    _swap_cookies(tmp_path, ["bad.py"], COOKIE, GOOD_COOKIE)
+    ctx = context(tmp_path, architecture={})
+    _swap_cookies(tmp_path, ["bad.py"], GOOD_COOKIE, COOKIE)
     assert "bad.py" in ctx.index.trees and not ctx.index.parse_failures
+    assert (tmp_path / "bad.py").read_bytes().startswith(COOKIE)  # what the tools will read
 
 
 def test_bandit_error_alone_exit_0_leaves_the_file_uncovered(tmp_path):
     write(tmp_path, {"bad.py": (COOKIE + SHELVE).decode()})
     settings = {r: {"enabled": False} for r in static.PYLINT_RULES.values()}
-    result = analyse(tmp_path, rule_settings=settings)
+    result = analyse_tool_only_cookie(tmp_path, rule_settings=settings)
     assert result.covered_files == []
     assert not [f for f in result.findings if f.rule_id == "CA-SEC-005"]
 
 
 def test_bandit_error_with_findings_elsewhere_exit_1_keeps_those_findings(tmp_path):
     write(tmp_path, {"bad.py": (COOKIE + SHELVE).decode(), "good.py": SHELVE.decode()})
-    result = analyse(tmp_path)
+    result = analyse_tool_only_cookie(tmp_path)
     assert result.covered_files == ["good.py"]
     assert {(f.rule_id, f.file_path) for f in result.findings} >= {("CA-SEC-005", "good.py")}
 
@@ -71,7 +124,7 @@ def test_bandit_error_with_findings_elsewhere_exit_1_keeps_those_findings(tmp_pa
 def test_pylint_syntax_error_leaves_the_file_uncovered(tmp_path):
     write(tmp_path, {"bad.py": (COOKIE + UNDEFINED).decode(), "good.py": UNDEFINED.decode()})
     settings = {r: {"enabled": False} for r in static.BANDIT_RULES.values()}
-    result = analyse(tmp_path, rule_settings=settings)
+    result = analyse_tool_only_cookie(tmp_path, rule_settings=settings)
     assert result.covered_files == ["good.py"]
     assert {(f.rule_id, f.file_path) for f in result.findings} == {("CA-BUG-001", "good.py")}
 
@@ -175,7 +228,7 @@ def test_each_pylint_could_not_analyse_message_leaves_the_file_uncovered(tmp_pat
 
 @pytest.mark.parametrize(("code", "rule"), [(SHELVE, "CA-SEC-005"), (UNDEFINED, "CA-BUG-001")])
 def test_a_file_the_tool_could_not_analyse_never_marks_its_findings_fixed(
-    user_client, inline_real, db, code, rule
+    user_client, inline_real, db, code, rule, tool_only_cookie
 ):
     project_id, repo_id = upload_project(user_client, {"app/a.py": code, "app/b.py": b"x = 1\n"})
     scan(user_client, project_id, ["STATIC"])

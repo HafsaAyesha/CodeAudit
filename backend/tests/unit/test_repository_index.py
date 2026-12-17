@@ -14,13 +14,14 @@ import pytest
 
 from app.business.rules.registry import get_analyser
 from app.business.services.analysis.analysers import ml as ml_analyser
-from app.business.services.analysis.index import ImportInfo, build_index
+from app.business.services.analysis.index import ImportInfo, ParseFailure, build_index, parse_file
 from app.business.services.analysis.ml_model import parse_manifest
 from app.core.config import get_settings
 from tests.integration.test_ml import FakePredictor, manifest_data
 from tests.integration.test_ml import model_dir as model_dir  # noqa: F401  (fixture)
 from tests.unit.test_analysers import LAYERS, context
 from tests.unit.test_analysers import sample as sample  # noqa: F401  (fixture)
+from tests.unit.test_index_grammar import NEWER, PYTHON_312
 
 FILES = {
     "shop/__init__.py": '"""Shop package."""\n',
@@ -238,3 +239,119 @@ def test_build_index_reads_only_the_files_it_is_given(tmp_path: Path):
     (tmp_path / "excluded.py").write_text("def broken(:\n")
     index = build_index(tmp_path, ["a.py"])
     assert list(index.by_path) == ["a.py"] and index.parse_failures == ()
+
+
+# ------------------------------------------------------------------ safe parsing (Phase 3)
+# FE-1, FR11.1, FR11.3, CON-3, SEC-7 and SRS Table 2.22. Runs on Python 3.12 (CI) and 3.13+.
+
+
+def _parse(tmp_path: Path, name: str, raw: bytes):
+    (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / name).write_bytes(raw)
+    return parse_file(tmp_path, name)
+
+
+@pytest.mark.parametrize("name", sorted(PYTHON_312))
+def test_python_312_syntax_parses(tmp_path: Path, name: str):
+    result = _parse(tmp_path, name, PYTHON_312[name].encode())
+    assert isinstance(result, tuple), result
+
+
+@pytest.mark.parametrize("name", sorted(NEWER))
+def test_newer_syntax_is_a_parse_failure(tmp_path: Path, name: str):
+    result = _parse(tmp_path, name, NEWER[name].encode())
+    assert isinstance(result, ParseFailure)
+    assert result.message.startswith("syntax error at line ")
+
+
+def test_encoding_declaration_is_used(tmp_path: Path):
+    raw = "# -*- coding: latin-1 -*-\nNAME = 'café'\n".encode("latin-1")
+    result = _parse(tmp_path, "latin.py", raw)
+    assert isinstance(result, tuple), result
+    _, _, source = result
+    assert "café" in source
+
+
+def test_utf8_bom_is_accepted(tmp_path: Path):
+    result = _parse(tmp_path, "bom.py", b"\xef\xbb\xbfX = 1\n")
+    assert isinstance(result, tuple), result
+    assert result[2] == "X = 1\n"  # the mark is not part of the source
+
+
+def test_no_declaration_defaults_to_utf8(tmp_path: Path):
+    result = _parse(tmp_path, "utf8.py", "GREETING = 'مرحبا'\n".encode())
+    assert isinstance(result, tuple), result
+    assert "مرحبا" in result[2]
+
+
+@pytest.mark.parametrize(
+    ("raw", "reason"),
+    [
+        (b"# coding: nope\nX = 1\n", "unknown encoding"),
+        (b"\xef\xbb\xbf# coding: latin-1\nX = 1\n", "byte-order mark conflicts"),
+        (b"X = '\xff\xfe'\n", "invalid bytes"),
+        (b"# coding: utf-8\nX = '\xff'\n", "invalid bytes"),
+    ],
+)
+def test_bad_encoding_is_a_parse_failure(tmp_path: Path, raw: bytes, reason: str):
+    result = _parse(tmp_path, "enc.py", raw)
+    assert isinstance(result, ParseFailure)
+    assert result.message.startswith("cannot be decoded (") and reason in result.message
+    assert "syntax error" not in result.message
+    assert "nope" not in result.message  # repository text is not quoted
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "X = " + "-" * 200_000 + "1\n",  # parser stack overflow (MemoryError)
+        "X = " + "not " * 100_000 + "y\n",
+        "X = " + " + ".join(["a"] * 1000) + "\n",  # parses; the collector recurses too deep
+    ],
+    ids=["unary", "not", "plus-chain"],
+)
+def test_too_deep_source_is_a_parse_failure(tmp_path: Path, source: str):
+    result = _parse(tmp_path, "deep.py", source.encode())
+    assert isinstance(result, ParseFailure)
+    assert result.message == "is too deeply nested to parse"
+
+
+def test_parsing_never_runs_repository_code(tmp_path: Path):
+    marker = tmp_path / "MARKER"
+    hostile = (
+        "import pathlib, sys\n"
+        f"pathlib.Path({str(marker)!r}).write_text('ran')\n"
+        "raise SystemExit(3)\n"
+    )
+    files = {
+        "evil.py": hostile,
+        "conftest.py": hostile,
+        "setup.py": hostile,
+        "sitecustomize.py": hostile,
+        "pkg/__init__.py": hostile,
+    }
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    index = build_index(tmp_path, sorted(files))
+    assert sorted(index.by_path) == sorted(files)
+    assert not marker.exists()
+
+
+def test_one_bad_file_does_not_stop_the_others(tmp_path: Path):
+    files = {
+        "good.py": b"X = 1\n",
+        "syntax.py": b"def broken(:\n",
+        "encoding.py": b"# coding: nope\nX = 1\n",
+        "deep.py": ("X = " + "-" * 200_000 + "1\n").encode(),
+    }
+    for rel, raw in files.items():
+        (tmp_path / rel).write_bytes(raw)
+    index = build_index(tmp_path, sorted(files))
+    assert list(index.by_path) == ["good.py"]
+    reasons = {f.path: f.message for f in index.parse_failures}
+    assert reasons == {
+        "syntax.py": "syntax error at line 1",
+        "encoding.py": "cannot be decoded (unknown encoding)",
+        "deep.py": "is too deeply nested to parse",
+    }

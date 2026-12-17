@@ -95,3 +95,31 @@ M7's snapshot step (`business/services/analysis/snapshot.py`), before indexing
   finding is raised in an excluded file (FR5.20).
 - M12's duplication and unused-code checks read every *indexed* file for context and
   report only in target files. Excluded files are not in the index, so they are not read.
+
+## Parsing
+
+`parse_file()` reads each target file as bytes through `persistence/filesystem/workspace.py`
+and never imports or runs it (CON-3, SEC-7). No `compile()`, `exec`, `importlib` or
+`tokenize.open()` is used; files such as `conftest.py`, `setup.py` or `sitecustomize.py`
+are indexed like any other file.
+
+- **Encoding.** Detected the way Python does it (PEP 263, `tokenize.detect_encoding`): an
+  encoding declaration in the first two lines, else a UTF-8 byte-order mark, else UTF-8.
+- **Grammar.** `ast.parse(..., feature_version=(3, 12))` (OE-10). On a newer interpreter
+  this is best effort, not an exact copy of the 3.12 parser. The tests show that 3.13 type
+  parameter defaults and the 3.14 unbracketed `except` and t-strings are rejected on
+  Python 3.12 and 3.13, and the acceptance run uses Python 3.12 (CI).
+- **Failures.** Each becomes a `ParseFailure`, a PARSE_FAILED scan warning (FR11.3), and
+  the other files are still indexed. If no file can be parsed, the scan fails with "No
+  Python file could be parsed." (`test_nothing_parses_fails_the_scan`).
+
+| Failure | Reason text |
+| --- | --- |
+| Syntax error, a NUL byte, too many nested brackets | `syntax error at line N` |
+| Syntax newer than Python 3.12, on Python 3.13+ | `syntax error at line N (syntax newer than Python 3.12)`. Python 3.12 itself gives the plain text |
+| Unknown declared encoding | `cannot be decoded (unknown encoding)` |
+| UTF-8 byte-order mark with a different declaration | `cannot be decoded (byte-order mark conflicts with the encoding declaration)` |
+| Bytes that are not valid in the file's encoding | `cannot be decoded (invalid bytes for its encoding)` |
+| Parser stack overflow (`MemoryError`) or `RecursionError` while parsing or collecting records | `is too deeply nested to parse` |
+
+The reason texts never quote repository text, not even the declared encoding name.
