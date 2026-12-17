@@ -54,6 +54,9 @@ class RepoGitHub(TreeGitHub):
         super().__init__()
         self.reviews: list[dict] = []
         self.issue_comments: list[dict] = []
+        self.existing_reviews: list[dict] = []
+        self.reviews_unreadable = False
+        self.on_review = None  # called on each review POST; may raise to lose the answer
         self.review_status = 200
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -71,15 +74,24 @@ class RepoGitHub(TreeGitHub):
         if path == prefix + "/pulls/42":
             return httpx.Response(200, json=PR)
         if path.startswith(prefix + "/pulls/"):
+            if path.endswith("/reviews") and request.method == "GET":
+                # The reviews GitHub holds, as a test planted them (M6 Phase 5B).
+                if self.reviews_unreadable:
+                    return httpx.Response(500, json={"message": "failed"})
+                return httpx.Response(200, json=self.existing_reviews)
             if path.endswith("/reviews"):
                 self.calls.append("review")
                 self.reviews.append(json.loads(request.content))
+                if self.on_review is not None:
+                    self.on_review(request)
                 return httpx.Response(self.review_status, json={"id": 1})
             if path.endswith("/reviews/1/comments"):
                 # GitHub's created inline comments, ids 100, 101, ... in the order sent
                 sent = self.reviews[-1]["comments"]
                 return httpx.Response(200, json=[{"id": 100 + i, **c} for i, c in enumerate(sent)])
             return httpx.Response(404)
+        if path == prefix + "/issues/42/comments" and request.method == "GET":
+            return httpx.Response(200, json=[])
         if path == prefix + "/issues/42/comments":
             self.issue_comments.append(json.loads(request.content))
             return httpx.Response(201, json={"id": 2})

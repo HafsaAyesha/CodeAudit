@@ -76,8 +76,58 @@ would be passed; then fail with GitHub's message." Everything is in
   has its own 60-second budget, **our safeguard, not an SRS number**.
 - The zipball download is retried only before any byte is written; a failure after that
   deletes the partial file and fails.
-- The OAuth code exchange is never retried (the code is single-use). Write calls (trees,
-  commits, refs, pull requests, reviews, comments) are not retried yet (Phase 5B).
+- The OAuth code exchange is never repeated after an unclear failure (the code is
+  single-use): a timeout, network error or 5xx gives "GitHub authorization could not be
+  completed. Try again." Only a confirmed rate limit, where GitHub did nothing, is retried
+  once (Phase 5B).
 - Every network error becomes `GitHubError("GitHub could not be reached while trying to
   ...", 503, temporary=True)`, without the httpx error text or chained traceback (a URL can
   hold a token). No raw httpx exception leaves the client.
+
+## Safe write retries (M6 Phase 5B, FR10.6, FR9.15, FR9.16, FR17.9)
+
+Writes go through `_write` in `persistence/github/client.py`. A **confirmed rate limit**
+means GitHub did nothing: wait as for reads, then retry once. A **timeout, network error or
+5xx** is ambiguous, because GitHub may have done it, so GitHub is checked first:
+
+| Write | After an ambiguous failure |
+|---|---|
+| Create tree, create commit | Retry once: both are content-addressed, so a repeat creates nothing new |
+| Create branch ref | Read the ref. Ours (points at the commit we just created): continue. Missing: retry once. Points elsewhere: "Branch already exists." |
+| Open PR | List open PRs for `{owner}:{branch}` into the base branch. Ours only if exactly one, with our new commit as `head.sha` and the project's repository as base: use it. None: retry once. Anything else: refuse |
+| Post review | List every review (all pages). Ours only if by `{github_app_slug}[bot]`, on this commit and carrying this scan's marker: use it. None: retry once |
+| Fallback PR comment | The same on the PR's issue comments |
+
+- If the check itself can't read GitHub, nothing is retried: the write fails with "GitHub may
+  have created the Pull Request, but CodeAudit couldn't confirm it. Check the repository
+  before trying again." (or the matching branch and comment messages). Absence must be proven
+  before a second write.
+- The "is it ours" checks are small named functions: `_our_branch`, `_our_pull`,
+  `_our_review`, `_our_comment`.
+- **The marker.** M13 (`pr_comments.py`) ends the review body with the hidden line
+  `<!-- codeaudit-scan:{scan.id} -->` and passes it to `post_review(..., marker=)`. The client
+  only matches it (by containment, so the fallback comment, which appends the inline comments
+  after the body, matches too). An older review with the same text but another scan's marker
+  is never adopted.
+- A final failure keeps GitHub's status in `http_status`, and a 5xx on a write adds GitHub's
+  own message: "GitHub could not open the pull request (HTTP 503): Service unavailable." A
+  plain 403 on a write is still the permission message; a 403 that is a secondary rate limit
+  is now a rate limit (it used to be reported as missing permission).
+- `GitHubError.branch_created` is set when our branch exists and opening the PR then failed
+  (for Phase 7B).
+- No business code changed for failures: M7 fails the scan with the message, deliveries leave
+  fixes Approved (E9.16), and M13 turns a comment failure into a warning (FR17.9). Tests:
+  `tests/unit/test_github_retry.py` (writes section), `tests/integration/test_m6_write_retries.py`.
+
+## Reliability with GitHub failures (REL-3 to REL-6)
+
+`tests/integration/test_m6_reliability.py` makes GitHub fail during the snapshot, the
+comparison of a revisions scan, authorization and after a failed retry. The failed scan is
+saved with its stage, reason and end time (REL-4; the frontend shows it on the next 5-second
+poll, `scans.test.tsx`); earlier scans, finding statuses and settings are unchanged and no
+finding is marked Fixed (REL-3); the same scan request and a validation retry work once
+GitHub is back (REL-5); with GitHub unreachable, local uploads, scans and findings work, the
+GitHub tab shows the error and keeps the connection, and a GitHub scan is refused with
+GitHub's message (REL-6). Starting a GitHub scan checks access first (FR3.11), so during an
+outage the scan is refused at once rather than saved as Failed.
+
