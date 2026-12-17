@@ -16,12 +16,12 @@ Of the 192 functional requirements (FR1.1 to FR19.9):
 
 | Result | Requirements |
 | --- | --- |
-| Implemented, automated tests pass | 187 |
-| Partial | 3 (FR11.4, FR19.1, FR19.2) |
+| Implemented, automated tests pass | 188 |
+| Partial | 2 (FR19.1, FR19.2) |
 | Not implemented | 2 (FR19.8, FR19.9) |
 
-All 192 come from the SRS. FR11.4 (Module 5) has no saved index to update incrementally yet
-([issue 31](https://github.com/HafsaAyesha/CodeAudit/issues/31)). The other four that are not
+All 192 come from the SRS. FR11.4 (Module 5) was completed on 16 Dec 2026
+([issue 31](https://github.com/HafsaAyesha/CodeAudit/issues/31)). The four that are not
 complete belong to the offline evaluation pipeline (Module 10), which the SDS places outside the
 deployed system.
 
@@ -261,7 +261,11 @@ Tests: backend test_ai_fixes.py, test_validation.py; frontend fixes.test.tsx.
 
 ### Repository Integration (M6)
 
-Tests: backend test_github.py, test_diff_scans.py, test_archives.py, test_scans.py.
+Tests: backend test_github.py, test_diff_scans.py, test_archives.py, test_scans.py, test_m6_cross_account.py.
+
+SEC-1 on the M6 routes (Phase 1A, 17 Dec 2026): `tests/integration/test_m6_cross_account.py` (40 cases, local and database storage) shows a second account gets no access to another user's GitHub connection, repositories, branches, local repositories, versions, uploads, pull requests or folders, including with guessed ids. No leak found. Other modules' endpoints are not part of this sweep.
+
+SEC-2, SEC-3 and SEC-4 on the M6 GitHub path (Phase 1B, 17 Dec 2026): `tests/integration/test_m6_credentials.py` runs the whole GitHub flow (connect, repositories, refresh, branches, project, folders, pull requests, full and PR scans with a PR review, revoke) and three failures (installation refused, GitHub 500, network error), and finds no App key, client secret, App JWT, installation token, OAuth token or download token in any response, redirect, log line, traceback or table row. One leak was found and fixed: the zipball download token in httpx's request log. `tests/unit/test_config.py` shows production refuses `http://` addresses; `tests/unit/test_committed_credentials.py` finds no real token or private key in committed files. The LLM provider path (M4) is not covered here.
 
 | Requirement | Description | Result |
 | --- | --- | --- |
@@ -282,8 +286,8 @@ Tests: backend test_analysers.py, test_diff_scans.py, test_scans.py.
 | --- | --- | --- |
 | FR11.1 | The system shall discover and parse the Python files of a snapshot, skipping excluded paths, without executing repository code. | Implemented, tests pass |
 | FR11.2 | The system shall record each file's modules, classes, functions, methods, symbols, imports and source locations, and the module dependency graph, in the shared Repository Index. | Implemented, tests pass |
-| FR11.3 | The system shall record files that cannot be parsed and continue indexing the other files. | Implemented, tests pass |
-| FR11.4 | The system shall update only the affected index entries for a diff-aware scan while keeping repository-wide context. | Partially implemented: changed files are detected and the whole repository is indexed for context, but no saved index is written, so nothing is updated incrementally ([issue 31](https://github.com/HafsaAyesha/CodeAudit/issues/31)) |
+| FR11.3 | The system shall record files that cannot be parsed and continue indexing the other files. | Implemented, tests pass. Since 16 Dec 2026 files are parsed with the Python 3.12 grammar (OE-10), so syntax newer than 3.12 is recorded as a parse failure (SRS Table 2.22; `tests/unit/test_index_grammar.py`) |
+| FR11.4 | The system shall update only the affected index entries for a diff-aware scan while keeping repository-wide context. | Implemented, tests pass (16 Dec 2026, issue 31). A full scan saves the index entries and dependency graph as JSON in Repository Storage with its revision and exclusions hash (SDS 3.5, 3.5.8). A diff-aware scan whose base revision and exclusions match reuses the unchanged entries and re-indexes only changed files (and any file whose content hash differs); deleted and renamed-away entries are dropped; otherwise it builds in full. Every file is still parsed, so analysers keep the whole repository as context. `tests/unit/test_saved_index.py`, `tests/integration/test_saved_index.py` |
 | FR11.5 | The system shall make the completed Repository Index available to all analysers of the scan. | Implemented, tests pass |
 
 ### Analysis Orchestrator (M7)

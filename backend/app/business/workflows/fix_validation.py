@@ -97,7 +97,7 @@ def _analyse(
     ctx = AnalysisContext(
         root=root,
         index=index,
-        target_files=[t for t in targets if t in index.by_path],
+        target_files=tuple(t for t in targets if t in index.by_path),
         rule_settings=config["rule_settings"],
         thresholds=config["thresholds"],
         architecture=config["architecture"],

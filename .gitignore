@@ -9,6 +9,8 @@ __pycache__/
 # Node
 node_modules/
 dist/
+playwright-report/
+test-results/
 *.tsbuildinfo
 
 # Local data

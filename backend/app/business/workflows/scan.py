@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 
 from app.business.entities import Project, Scan, ScanAnalyserCoverage
 from app.business.rules.registry import get_analyser
-from app.business.services.analysis import aggregator, pr_comments, redaction
+from app.business.services.analysis import aggregator, pr_comments, redaction, saved_index
 from app.business.services.analysis.base import AnalysisContext, config_hash
 from app.business.services.analysis.index import build_index
 from app.business.services.analysis.snapshot import Snapshot, SnapshotError, prepare
@@ -83,6 +83,23 @@ def _changed_files(uow: UnitOfWork, project: Project, scan: Scan) -> dict[str, g
     return {f.path: f for f in files if f.status != "removed" and f.path.endswith(".py")}
 
 
+def _save_index(
+    uow: UnitOfWork,
+    project: Project,
+    index,
+    revision: str,
+    exclusions: list[str],
+    expected_path: str | None,
+) -> None:
+    """Save a completed full scan's index (SDS 3.5). A failed save never fails the scan; the
+    next diff-aware scan then builds the index in full."""
+    try:
+        saved_index.save(uow, project.id, index, revision, exclusions, expected_path)
+    except Exception as exc:
+        uow.rollback()
+        log.warning("Saving the index of project %s failed: %s", project.id, type(exc).__name__)
+
+
 def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> None:
     scan = scans_repo.get(uow, scan_id)
     if scan is None or scan.status != "QUEUED":
@@ -90,6 +107,7 @@ def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> No
     project = projects_repo.get(uow, scan.project_id)
     if project is None:
         return
+    index_path_at_start = project.index_path  # compare-and-set guard for saving the index
     config = scan.config_snapshot
     scan.status = "RUNNING"
     scan.started_at = _now()
@@ -118,12 +136,27 @@ def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> No
         check_time()
 
         _stage(uow, scan, "INDEXING")
-        index = build_index(snapshot.root, snapshot.target_files)
+        saved = None
+        if changed is not None:
+            # FR11.4: reuse the saved index when it was built from this scan's base revision
+            # with the same exclusions; otherwise build it in full.
+            saved = saved_index.load(uow, project, scan.base_revision, config["exclusions"])
+        index = build_index(
+            snapshot.root,
+            snapshot.target_files,
+            saved=saved,
+            changed=set(changed or ()),
+            revision=snapshot.revision,
+            exclusions_hash=saved_index.exclusions_hash(config["exclusions"]),
+            check=check_time,  # the 30-minute limit also applies while indexing
+        )
         warnings: list[dict] = [
             {
                 "type": "PARSE_FAILED",
                 "file": f.path,
                 "message": f"{f.path} could not be parsed ({f.message}).",
+                "line": f.line,
+                "category": f.category,
             }
             for f in index.parse_failures
         ]
@@ -146,7 +179,7 @@ def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> No
         ctx = AnalysisContext(
             root=snapshot.root,
             index=index,
-            target_files=targets,
+            target_files=tuple(targets),  # one immutable list shared by every analyser
             rule_settings=config["rule_settings"],
             thresholds=config["thresholds"],
             architecture=config["architecture"],
@@ -259,6 +292,10 @@ def run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None = None) -> No
         scan.finished_at = _now()
         scans_repo.save(uow, scan)
         uow.commit()
+        if changed is None:  # only a completed full scan describes the project's revision
+            _save_index(
+                uow, project, index, snapshot.revision, config["exclusions"], index_path_at_start
+            )
     except ScanTimeout:
         fail(uow, scan.id, TIMED_OUT)
     except Exception as exc:

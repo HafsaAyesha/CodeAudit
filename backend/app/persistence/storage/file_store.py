@@ -1,11 +1,14 @@
-"""Private file storage for uploaded repository archives (Repository Storage, SDS 3.5).
+"""Private file storage for uploaded repository archives and saved Repository Indexes
+(Repository Storage, SDS 3.5).
 
 Two backends share one interface: a local directory for development and PostgreSQL for
 production. Stored files are never executed; the worker only extracts them into a temporary
 workspace for static analysis.
 """
 
+import os
 import shutil
+import uuid
 from pathlib import Path
 from typing import Protocol
 
@@ -40,9 +43,16 @@ class LocalFileStore:
         return self.root / _check_key(key)
 
     def put(self, key: str, source: Path) -> None:
+        # Copy to a temporary file in the same folder, then rename it into place, so an
+        # interrupted copy never leaves a half-written file under the key.
         dest = self._path(key)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, dest)
+        tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            shutil.copyfile(source, tmp)
+            os.replace(tmp, dest)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def get_to(self, key: str, dest: Path) -> None:
         shutil.copyfile(self._path(key), dest)
@@ -128,6 +138,17 @@ def put_bytes(store: FileStore, key: str, data: bytes) -> None:
         store.put(key, path)
 
 
+def get_bytes(store: FileStore, key: str) -> bytes | None:
+    """A stored file's content, or None when the key holds nothing."""
+    with temporary_directory("codeaudit-get-") as tmp:
+        path = tmp / "file"
+        try:
+            store.get_to(key, path)
+        except FileNotFoundError:
+            return None
+        return path.read_bytes()
+
+
 def join_parts(store: FileStore, keys: list[str], dest: Path, max_bytes: int) -> Path:
     """Concatenate stored parts into ``dest``; ValueError once past ``max_bytes``."""
     size = 0
@@ -157,3 +178,11 @@ def upload_prefix(user_id: int, upload_id: str) -> str:
 
 def user_uploads_prefix(user_id: int) -> str:
     return f"uploads/{user_id}/"
+
+
+def index_prefix(user_id: int, project_id: int) -> str:
+    return f"index/{user_id}/{project_id}/"
+
+
+def user_index_prefix(user_id: int) -> str:
+    return f"index/{user_id}/"

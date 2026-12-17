@@ -112,16 +112,21 @@ class ArchitectureAnalyser(Analyser):
 
         if ctx.rule_enabled("CA-ARCH-003"):
             reported = 0
-            for component in nx.strongly_connected_components(index.graph):
+            # M11 policy: type-only imports are not runtime dependencies, so they are not
+            # layer violations or cycles. This is a view of M5's graph, not a new graph.
+            runtime = nx.subgraph_view(
+                index.graph, filter_edge=lambda a, b: not index.graph.edges[a, b]["type_only"]
+            )
+            for component in nx.strongly_connected_components(runtime):
                 if len(component) < 2 or reported >= MAX_CYCLES_REPORTED:
                     continue
                 members = sorted(component, key=lambda m: index.modules[m].path)
-                sub = index.graph.subgraph(component)
+                sub = runtime.subgraph(component)
                 first = members[0]
                 cycle = _cycle_through(sub, first)
                 path = index.modules[first].path
                 nxt = cycle[1] if len(cycle) > 1 else members[1]
-                line = sub.edges[first, nxt]["lineno"] if sub.has_edge(first, nxt) else None
+                line = _runtime_line(sub, first, nxt)
                 findings.append(
                     RawFinding(
                         rule_id="CA-ARCH-003",
@@ -144,6 +149,14 @@ class ArchitectureAnalyser(Analyser):
         # A cycle is reported in one file of the cycle; keep it only when that file is a target.
         findings = [f for f in findings if f.file_path in targets]
         return AnalyserResult(findings, list(ctx.target_files))
+
+
+def _runtime_line(graph: nx.DiGraph, src: str, dst: str) -> int | None:
+    """First line of a runtime import from src to dst (a type-only import on the same edge
+    is not part of the cycle)."""
+    if not graph.has_edge(src, dst):
+        return None
+    return min(i.lineno for i in graph.edges[src, dst]["imports"] if not i.type_only)
 
 
 def _cycle_through(graph: nx.DiGraph, start: str) -> list[str]:

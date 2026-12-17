@@ -3,12 +3,17 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=24.15.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:e2e": "playwright test",
+    "test:e2e:docker": "docker run --rm --init --ipc=host -v \"$PWD:/work\" -v codeaudit-playwright-node-modules:/work/node_modules -v codeaudit-playwright-npm:/root/.npm -w /work mcr.microsoft.com/playwright:v1.66.0-noble sh -c 'npx --yes --package=node@24.19.0 --call \"node --version && npm ci && npm run test:e2e\"'",
     "typecheck": "tsc -b"
   },
   "dependencies": {
@@ -21,6 +26,7 @@
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.13",
+    "@playwright/test": "^1.66.0",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",

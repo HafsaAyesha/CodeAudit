@@ -42,8 +42,8 @@ All of these are set on Railway. The Vercel frontend needs none.
 | `REDIS_URL` | ✓ | ✓ | `${{Redis.REDIS_URL}}` (private network) |
 | `STORAGE_BACKEND` | ✓ | ✓ | `database`, so the API and worker share archives |
 | `FERNET_KEY` | ✓ | ✓ | Encrypts provider keys and GitHub tokens; must match on both |
-| `FRONTEND_URL` | ✓ | ✓ | `https://codeaudit-seven.vercel.app`; used in reset links and GitHub callbacks |
-| `CORS_ORIGINS` | ✓ | | Empty: the browser reaches the API through the frontend's domain |
+| `FRONTEND_URL` | ✓ | ✓ | `https://codeaudit-seven.vercel.app`; used in reset links and GitHub callbacks. Must start with `https://` in production |
+| `CORS_ORIGINS` | ✓ | | Set it, to empty: the browser reaches the API through the frontend's domain. In production every entry must start with `https://` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | ✓ | | Password-reset email |
 | `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY` | ✓ | ✓ | From the GitHub App |
 | `GEMINI_MODEL`, `OPENAI_MODEL`, `ANTHROPIC_MODEL`, `LLM_TIMEOUT_SECONDS` | ✓ | ✓ | Model per provider; users bring their own keys |
@@ -52,6 +52,11 @@ All of these are set on Railway. The Vercel frontend needs none.
 `DATABASE_URL_UNPOOLED` and `MIGRATE_ON_STARTUP` are not needed on Railway: the database
 connection is direct, and the image's start command runs `alembic upgrade head` before the API
 starts. `backend/.env.example` lists the same variables with local defaults.
+
+With `ENVIRONMENT=production` the API and worker refuse to start if `FRONTEND_URL`, any
+`CORS_ORIGINS` entry, `GITHUB_API_URL` or `GITHUB_WEB_URL` is not an `https://` address (SEC-2).
+The error names the setting. Leaving `CORS_ORIGINS` unset in production fails too, because its
+default is `http://localhost:5173`: set it to empty or to the frontend URL.
 
 ## Running it yourself with Docker
 

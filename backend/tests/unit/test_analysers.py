@@ -23,7 +23,7 @@ def context(root: Path, rule_settings=None, thresholds=None, architecture=None, 
     return AnalysisContext(
         root=root,
         index=index,
-        target_files=targets or files,
+        target_files=tuple(targets or files),
         rule_settings=rule_settings or {},
         thresholds={**DEFAULT_THRESHOLDS, **(thresholds or {})},
         architecture=architecture if architecture is not None else LAYERS,
@@ -216,6 +216,36 @@ def test_type_checking_imports_are_not_cycles(tmp_path):
         },
     )
     assert found("ARCHITECTURE", context(tmp_path, architecture={})) == {}
+
+
+def test_aliased_type_checking_is_not_a_cycle(tmp_path):
+    write(
+        tmp_path,
+        {
+            "pkg/__init__.py": "",
+            "pkg/a.py": "from pkg import b\n",
+            "pkg/b.py": "from typing import TYPE_CHECKING as TC\nif TC:\n    from pkg import a\n",
+        },
+    )
+    assert found("ARCHITECTURE", context(tmp_path, architecture={})) == {}
+
+
+def test_cycle_line_is_a_runtime_import(tmp_path):
+    # The graph edge a -> b also holds a type-only import on an earlier line; the cycle is
+    # still reported at the runtime import, as before M5 kept type-only imports.
+    write(
+        tmp_path,
+        {
+            "pkg/__init__.py": "",
+            "pkg/a.py": (
+                "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from pkg.b import x\n"
+                "from pkg import b\n"
+            ),
+            "pkg/b.py": "from pkg import a\nx = 1\n",
+        },
+    )
+    result = found("ARCHITECTURE", context(tmp_path, architecture={}))
+    assert set(result) == {("CA-ARCH-003", "pkg/a.py", 4)}
 
 
 # ------------------------------------------------------------------ SE standards

@@ -17,3 +17,65 @@ def test_hosted_database_and_redis_urls_are_normalised(monkeypatch):
     s = Settings()
     assert s.redis_url.endswith("ssl_cert_reqs=CERT_NONE")
     assert s.database_url == "postgresql+psycopg://u@h/db"
+
+
+# ------------------------------------------------------------- SEC-2: HTTPS in production
+
+import pytest  # noqa: E402
+
+HTTPS = {
+    "ENVIRONMENT": "production",
+    "FRONTEND_URL": "https://codeaudit.example.com",
+    "CORS_ORIGINS": "",
+    "GITHUB_API_URL": "https://api.github.com",
+    "GITHUB_WEB_URL": "https://github.com",
+}
+
+
+def _env(monkeypatch, values: dict[str, str]) -> None:
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+
+
+def test_production_with_https_addresses_loads(monkeypatch):
+    _env(monkeypatch, {**HTTPS, "CORS_ORIGINS": "https://codeaudit.example.com"})
+    s = Settings()
+    assert s.is_production and s.frontend_url == "https://codeaudit.example.com"
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("FRONTEND_URL", "http://codeaudit.example.com"),
+        ("CORS_ORIGINS", "https://codeaudit.example.com, http://evil.example.com"),
+        ("GITHUB_API_URL", "http://api.github.com"),
+        ("GITHUB_WEB_URL", "http://github.com"),
+    ],
+)
+def test_production_refuses_a_plain_http_address(monkeypatch, name, value):
+    _env(monkeypatch, {**HTTPS, name: value})
+    with pytest.raises(ValueError, match=f"{name} must start with https:// in production"):
+        Settings()
+
+
+def test_production_refuses_the_localhost_defaults(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    for name in ("FRONTEND_URL", "CORS_ORIGINS", "GITHUB_API_URL", "GITHUB_WEB_URL"):
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(ValueError, match="FRONTEND_URL must start with https://"):
+        Settings()
+
+
+@pytest.mark.parametrize("environment", ["development", "test"])
+def test_development_and_test_keep_localhost(monkeypatch, environment):
+    _env(
+        monkeypatch,
+        {
+            "ENVIRONMENT": environment,
+            "FRONTEND_URL": "http://localhost:5173",
+            "CORS_ORIGINS": "http://localhost:5173",
+            "GITHUB_API_URL": "http://localhost:9000",
+        },
+    )
+    s = Settings()
+    assert s.frontend_url == "http://localhost:5173" and not s.is_production

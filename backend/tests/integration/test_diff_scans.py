@@ -9,7 +9,9 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from app.business.workflows import scan as scan_workflow
 from app.persistence.database.models import Finding, PrComment
+from app.persistence.database.models.scan import ScanAnalyserCoverage
 from app.persistence.github import client as github
 from tests.integration.test_github import connect
 from tests.integration.test_github import gh as gh  # noqa: F401  (fixture)
@@ -202,6 +204,68 @@ def test_pull_request_comments(user_client, repo_gh, inline, db):
     again = user_client.get(f"/api/projects/{project_id}/scans/2").json()
     assert again["summary"]["pr_comments_posted"] == 0
     assert len(repo_gh.reviews) == 1
+
+
+def test_pr_scan_file_now_broken_is_not_stale(user_client, repo_gh, inline, db, monkeypatch):
+    """Guards Phase 9: an incremental update must drop the old module and its edges and
+    record the new failure."""
+    monkeypatch.setitem(FILES["a" * 40], "app/a.py", BAD)  # base: a finding in app/a.py
+    monkeypatch.setitem(FILES["b" * 40], "app/a.py", b"def run(x:\n    return eval(x)\n")
+    indexes = []
+    real_build = scan_workflow.build_index
+
+    def keep_index(root, files, **kwargs):
+        indexes.append((kwargs.get("saved"), real_build(root, files, **kwargs)))
+        return indexes[-1][1]
+
+    monkeypatch.setattr(scan_workflow, "build_index", keep_index)
+    project_id = github_project(user_client)
+    full = scan(user_client, project_id)
+    assert full["status"] == "COMPLETED", full
+    earlier = {
+        f.id: f.status for f in db.scalars(select(Finding)).all() if f.file_path == "app/a.py"
+    }
+    assert list(earlier.values()) == ["OPEN"]
+
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    body = user_client.get(f"/api/projects/{project_id}/scans/2").json()
+    assert body["status"] == "COMPLETED_WITH_WARNINGS", body
+    assert [(w["type"], w["file"], w["category"]) for w in body["warnings"]] == [
+        ("PARSE_FAILED", "app/a.py", "syntax")
+    ]
+    rows = db.scalars(
+        select(ScanAnalyserCoverage).where(ScanAnalyserCoverage.file_path == "app/a.py")
+    ).all()
+    assert [r.coverage_status for r in rows if r.scan_id == body["id"]] == ["PARSE_FAILED"]
+    saved, index = indexes[-1]
+    assert saved is not None and "app/a.py" in saved  # the old entry was offered for reuse
+    assert "app/a.py" not in index.by_path and "app.a" not in index.modules
+    assert "app.a" not in index.graph and [f.path for f in index.parse_failures] == ["app/a.py"]
+    db.expire_all()
+    for finding_id, status in earlier.items():
+        assert db.get(Finding, finding_id).status == status  # not Fixed
+
+
+def test_targets_separate_from_context(user_client, repo_gh, inline, monkeypatch):
+    # app/b.py is unchanged and imports app/a.py; the PR changes app/a.py and app/c.py.
+    for sha in FILES:
+        monkeypatch.setitem(FILES[sha], "app/b.py", b"import app.a\nimport app.c\n" + BAD)
+    contexts = []
+    real_context = scan_workflow.AnalysisContext
+
+    def record(**kwargs):
+        contexts.append(real_context(**kwargs))
+        return contexts[-1]
+
+    monkeypatch.setattr(scan_workflow, "AnalysisContext", record)
+    project_id = github_project(user_client)
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    body = user_client.get(f"/api/projects/{project_id}/scans/1").json()
+    assert body["status"] == "COMPLETED", body
+    [ctx] = contexts
+    assert ctx.target_files == ("app/a.py", "app/c.py")  # only the changed files
+    assert set(ctx.index.by_path) == {"app/a.py", "app/b.py", "app/c.py"}  # whole repository
+    assert {("app.b", "app.a"), ("app.b", "app.c")} <= set(ctx.index.graph.edges)
 
 
 def test_ignored_findings_are_not_posted(user_client, repo_gh, inline, db):

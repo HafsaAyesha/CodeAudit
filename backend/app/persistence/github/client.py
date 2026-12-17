@@ -5,6 +5,8 @@ installation access token, and calls the REST API with that token. Only reposito
 to the user's installation are reachable.
 """
 
+import logging
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -56,6 +58,23 @@ class Installation:
     account_login: str
     account_type: str  # USER | ORGANIZATION
 
+
+class _RedactUrlTokens(logging.Filter):
+    """SEC-3: httpx logs each request URL at INFO. GitHub's zipball download redirects to
+    codeload.github.com with a short-lived token in the query string, so token values are
+    replaced before the line reaches any log handler."""
+
+    _TOKEN = re.compile(r"([?&](?:token|access_token|client_secret)=)[^&\s\"']+")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        redacted = self._TOKEN.sub(r"\1[redacted]", message)
+        if redacted != message:
+            record.msg, record.args = redacted, None
+        return True
+
+
+logging.getLogger("httpx").addFilter(_RedactUrlTokens())
 
 # Tests replace this with an httpx.MockTransport.
 _transport: httpx.BaseTransport | None = None
