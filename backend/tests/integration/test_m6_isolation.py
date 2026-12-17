@@ -32,6 +32,7 @@ from sqlalchemy import select
 
 from app.business.services.analysis import snapshot as snapshot_service
 from app.business.services.analysis.index import build_index
+from app.business.services.scans.targets import select_targets
 from app.business.transactions import UnitOfWork
 from app.core.config import get_settings
 from app.persistence.database.models import LocalRepository
@@ -263,7 +264,7 @@ def _local_snapshot(client, db, files: dict[str, bytes]) -> snapshot_service.Sna
     project_id = upload_hostile(client, files)
     uow = UnitOfWork(db)
     project = projects_repo.get(uow, project_id)
-    return snapshot_service.prepare(uow, project, [])
+    return snapshot_service.prepare(uow, project)
 
 
 def _inside(path: Path, root: Path) -> bool:
@@ -278,7 +279,7 @@ def test_snapshot_root_is_inside_the_workspace_and_m5_reads_only_there(
     try:
         assert _inside(snap.root, isolated_dirs["workspaces"])
         assert _inside(snap.workspace, isolated_dirs["workspaces"])
-        index = build_index(snap.root, snap.target_files)
+        index = build_index(snap.root, select_targets(snap.root, []).target_files)
         assert {m.path for m in index.modules.values()} == {"app/a.py", "app/pkg/b.py"}
         for module in index.modules.values():
             assert _inside(snap.root / module.path, snap.root)
@@ -309,7 +310,7 @@ def test_relative_import_above_the_root_reads_nothing_outside(
 
     monkeypatch.setattr(fs, "read_bytes", recording_read)
     try:
-        index = build_index(snap.root, snap.target_files)
+        index = build_index(snap.root, select_targets(snap.root, []).target_files)
         assert read, "M5 read the files through the persistence function"
         assert all(_inside(p, snap.root) for p in read), read
         for module in index.modules.values():

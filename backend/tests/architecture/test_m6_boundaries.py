@@ -49,3 +49,37 @@ def test_the_check_catches_another_modules_service(tmp_path):
     )
     bad = [n for n in business_imports(router) if not _allowed(n)]
     assert bad == ["app.business.services.scans"]
+
+
+# ------------------------------------------------- M6 Phase 4A: snapshot apart from M7
+
+SNAPSHOT = Path(__file__).parents[2] / "app" / "business" / "services" / "analysis" / "snapshot.py"
+
+
+def test_snapshot_holds_no_target_selection():
+    """M6 prepares the snapshot; exclusions and the FR12.3 limits are M7's
+    (services/scans/targets.py). M6 never calls M7."""
+    tree = ast.parse(SNAPSHOT.read_text(encoding="utf-8"))
+    imported = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            imported.append(node.module)
+            imported += [f"{node.module}.{a.name}" for a in node.names]
+        elif isinstance(node, ast.Import):
+            imported += [a.name for a in node.names]
+    assert not [n for n in imported if "exclusions" in n or n.endswith(".is_excluded")]
+    assert not [n for n in imported if n.startswith("app.business.services.scans")]
+    functions = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+    assert "collect_targets" not in functions
+    attributes = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+    assert "upload_max_python_files" not in attributes
+
+    (snapshot_class,) = [
+        n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Snapshot"
+    ]
+    fields = [
+        n.target.id
+        for n in snapshot_class.body
+        if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
+    ]
+    assert fields == ["workspace", "root", "revision", "source_type"]

@@ -23,6 +23,7 @@ from app.business.services.fixes.prompt import (
     parse_response,
 )
 from app.business.services.profile import provider_keys
+from app.business.services.scans.targets import select_targets
 from app.business.transactions import UnitOfWork
 from app.persistence.llm import get_provider
 from app.persistence.llm.base import AUTH_ERROR, QUOTA_EXCEEDED, LLMResponse, ProviderError
@@ -190,10 +191,14 @@ def generate(uow: UnitOfWork, jobs: list[tuple[int, int]]) -> None:
                     _fail(uow, s, CANCELLED_NEW_VERSION, "CANCELLED")
             uow.commit()
             continue
+        snapshot = None
         try:
             ref = scan.head_revision if project.source_type == "GITHUB" else None
-            snapshot = prepare(uow, project, scan.config_snapshot.get("exclusions", []), ref=ref)
+            snapshot = prepare(uow, project, ref=ref)
+            selection = select_targets(snapshot.root, scan.config_snapshot.get("exclusions", []))
         except SnapshotError as exc:
+            if snapshot is not None:  # a target limit failed after the snapshot was made
+                snapshot.cleanup()
             for sid, gen in items:
                 s = _live(uow, sid, gen)
                 if s is not None:
@@ -201,7 +206,7 @@ def generate(uow: UnitOfWork, jobs: list[tuple[int, int]]) -> None:
             uow.commit()
             continue
         try:
-            index = build_index(snapshot.root, snapshot.target_files)
+            index = build_index(snapshot.root, selection.target_files)
             for sid, gen in items:
                 try:
                     _generate_one(uow, project, index, sid, gen)
