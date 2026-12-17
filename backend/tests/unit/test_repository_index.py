@@ -480,3 +480,118 @@ def test_findings_use_index_locations(tmp_path: Path):
     assert ctx.enclosing_symbol("sample.py", 8) == "f.g"
     assert ctx.enclosing_symbol("sample.py", 10) == "C"
     assert ctx.enclosing_symbol("sample.py", 3) == ""  # module level
+
+
+# M5 Phase 5A: import kinds and aliased TYPE_CHECKING. The graph itself is Phase 5B.
+
+
+def _index(tmp_path: Path, files: dict[str, str]):
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    return build_index(tmp_path, sorted(files))
+
+
+PKG = {"pkg/__init__.py": "", "pkg/a.py": "def f(): pass\n"}
+
+
+@pytest.mark.parametrize(
+    ("source", "module", "names"),
+    [
+        ("import pkg.a\n", "pkg.a", ()),
+        ("from pkg import a\n", "pkg", ("a",)),
+        ("from pkg.a import f\n", "pkg.a", ("f",)),
+    ],
+)
+def test_absolute_imports(tmp_path: Path, source: str, module: str, names: tuple):
+    index = _index(tmp_path, {**PKG, "main.py": source})
+    [imp] = index.modules["main"].imports
+    assert imp == ImportInfo(module, names, 1, 0)
+    assert index.resolve(imp.module, imp.names) == ["pkg.a"]
+    assert ("main", "pkg.a") in index.graph.edges
+
+
+@pytest.mark.parametrize(
+    ("path", "source", "module", "level", "target"),
+    [
+        ("app/svc/c.py", "from . import b\n", "app.svc", 1, "app.svc.b"),
+        ("app/svc/c.py", "from .b import f\n", "app.svc.b", 1, "app.svc.b"),
+        ("app/svc/c.py", "from ..core import x\n", "app.core", 2, "app.core"),
+        ("app/svc/__init__.py", "from . import b\n", "app.svc", 1, "app.svc.b"),
+        ("app/svc/__init__.py", "from ..core import x\n", "app.core", 2, "app.core"),
+    ],
+)
+def test_relative_imports(
+    tmp_path: Path, path: str, source: str, module: str, level: int, target: str
+):
+    files = {
+        "app/__init__.py": "",
+        "app/core.py": "x = 1\n",
+        "app/svc/b.py": "def f(): pass\n",
+        "app/svc/__init__.py": "",
+    }
+    index = _index(tmp_path, {**files, path: source})
+    [imp] = index.by_path[path].imports
+    assert (imp.module, imp.level, imp.kind) == (module, level, "runtime")
+    assert index.resolve(imp.module, imp.names) == [target]
+    assert (index.by_path[path].name, target) in index.graph.edges
+
+
+@pytest.mark.parametrize(
+    ("source", "kinds"),
+    [
+        ("import os\n", ["runtime"]),
+        ("import sys\nif sys.version_info >= (3, 11):\n    import tomllib\n"
+         "else:\n    import tomli\n",
+         ["runtime", "conditional", "conditional"]),
+        ("try:\n    import ujson\nexcept ImportError:\n    import json\n",
+         ["conditional", "conditional"]),
+        ("class C:\n    if True:\n        import os\n", ["conditional"]),
+        ("from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import decimal\n",
+         ["runtime", "type_only"]),
+        ("if True:\n    if TYPE_CHECKING:\n        import decimal\n", ["type_only"]),
+        ("def f():\n    import os\n", ["runtime"]),
+        ("if True:\n    def f():\n        import os\n", ["runtime"]),
+    ],
+)  # fmt: skip
+def test_import_kinds(tmp_path: Path, source: str, kinds: list[str]):
+    imports = _module(tmp_path, source).imports
+    assert [i.kind for i in imports] == kinds
+    assert [i.type_only for i in imports] == [k == "type_only" for k in kinds]
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "from typing import TYPE_CHECKING as TC\nif TC:\n",
+        "import typing as t\nif t.TYPE_CHECKING:\n",
+        "import typing_extensions as te\nif te.TYPE_CHECKING:\n",
+        "import typing\nif typing.TYPE_CHECKING:\n",
+    ],
+)
+def test_aliased_type_checking(tmp_path: Path, header: str):
+    source = header + "    from app.services import billing\nelse:\n    import json\n"
+    *_, guarded, other = _module(tmp_path, source).imports
+    assert (guarded.module, guarded.kind, guarded.type_only) == ("app.services", "type_only", True)
+    assert (other.module, other.kind, other.type_only) == ("json", "conditional", False)
+
+
+def test_other_names_are_not_type_checking(tmp_path: Path):
+    source = "import config\nif config.TYPE_CHECKING:\n    import json\nif TC:\n    import os\n"
+    assert [i.kind for i in _module(tmp_path, source).imports] == ["runtime"] + ["conditional"] * 2
+
+
+def test_external_imports_make_no_edges(tmp_path: Path):
+    index = _index(tmp_path, {"main.py": "import os\nimport json\nimport requests\n"})
+    assert [i.module for i in index.modules["main"].imports] == ["os", "json", "requests"]
+    assert list(index.graph.edges) == []
+    assert set(index.graph.nodes) == {"main"}
+
+
+def test_unresolved_imports_are_kept(tmp_path: Path):
+    # No repository module matches any part of the name (app is a namespace package here).
+    index = _index(tmp_path, {"app/main.py": "from app.missing import x\n"})
+    [imp] = index.modules["app.main"].imports
+    assert (imp.module, imp.names) == ("app.missing", ("x",))
+    assert index.resolve(imp.module, imp.names) == []
+    assert list(index.graph.edges) == []

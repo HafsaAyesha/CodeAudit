@@ -57,6 +57,20 @@ class ImportInfo:
     # (name, alias) for each aliased entry only: `import os.path as osp` gives
     # (("os.path", "osp"),), `from typing import Any as A` gives (("Any", "A"),).
     aliases: tuple[tuple[str, str], ...] = ()
+    kind: str = "runtime"  # one of IMPORT_KINDS; see docs/module5-repository-index.md
+
+    def __post_init__(self) -> None:
+        # Keep the two fields in step: type_only is exactly kind == "type_only".
+        if self.type_only:
+            object.__setattr__(self, "kind", "type_only")
+        elif self.kind == "type_only":
+            object.__setattr__(self, "type_only", True)
+
+
+# runtime: always runs on import, or when its function is called; conditional: inside a
+# module- or class-level if/else or try/except; type_only: inside `if TYPE_CHECKING:`.
+IMPORT_KINDS = ("runtime", "conditional", "type_only")
+_TYPING_MODULES = ("typing", "typing_extensions")
 
 
 SYMBOL_KINDS = ("variable", "constant", "class", "function", "import")
@@ -210,6 +224,9 @@ class _Collector(ast.NodeVisitor):
         self.symbol_info: list[SymbolInfo] = []
         self.stack: list[tuple[str, str]] = []  # (kind, name)
         self.type_checking = 0
+        self.conditional = 0  # depth of module- or class-level if/try bodies
+        self.tc_names = {"TYPE_CHECKING"}  # local names for typing.TYPE_CHECKING
+        self.typing_names = set(_TYPING_MODULES)  # local names for typing, typing_extensions
 
     def _qual(self, name: str) -> str:
         return ".".join([n for _, n in self.stack] + [name])
@@ -250,32 +267,67 @@ class _Collector(ast.NodeVisitor):
         )
         self._symbol(node.name, "function", node.lineno)
         self.stack.append(("def", node.name))
+        conditional, self.conditional = self.conditional, 0  # a function body runs as a whole
         self.generic_visit(node)
+        self.conditional = conditional
         self.stack.pop()
 
     visit_FunctionDef = _function
     visit_AsyncFunctionDef = _function
 
+    def _kind(self) -> str:
+        if self.type_checking:
+            return "type_only"
+        return "conditional" if self.conditional else "runtime"
+
     def visit_Import(self, node: ast.Import) -> None:
-        type_only = self.type_checking > 0
+        kind = self._kind()
         for alias in node.names:
             aliases = ((alias.name, alias.asname),) if alias.asname else ()
-            self.imports.append(ImportInfo(alias.name, (), node.lineno, 0, type_only, aliases))
-            if not type_only:  # `import a.b` binds "a"; `import a.b as c` binds "c"
+            self.imports.append(
+                ImportInfo(alias.name, (), node.lineno, 0, aliases=aliases, kind=kind)
+            )
+            if alias.name in _TYPING_MODULES:  # `import typing as t` makes t.TYPE_CHECKING count
+                self.typing_names.add(alias.asname or alias.name)
+            if kind != "type_only":  # `import a.b` binds "a"; `import a.b as c` binds "c"
                 self._symbol(alias.asname or alias.name.split(".")[0], "import", node.lineno)
 
+    def _is_type_checking(self, test: ast.expr) -> bool:
+        if isinstance(test, ast.Name):
+            return test.id in self.tc_names
+        return (
+            isinstance(test, ast.Attribute)
+            and test.attr == "TYPE_CHECKING"
+            and isinstance(test.value, ast.Name)
+            and test.value.id in self.typing_names
+        )
+
+    def _branch(self, body: list[ast.stmt]) -> None:
+        self.conditional += 1
+        for stmt in body:
+            self.visit(stmt)
+        self.conditional -= 1
+
     def visit_If(self, node: ast.If) -> None:
-        test = node.test
-        name = test.id if isinstance(test, ast.Name) else getattr(test, "attr", "")
-        if name == "TYPE_CHECKING":
+        self.visit(node.test)
+        if self._is_type_checking(node.test):
             self.type_checking += 1
-            for stmt in node.body:
-                self.visit(stmt)
+            self._branch(node.body)
             self.type_checking -= 1
-            for stmt in node.orelse:
-                self.visit(stmt)
-            return
-        self.generic_visit(node)
+        else:
+            self._branch(node.body)
+        self._branch(node.orelse)  # the else of `if TYPE_CHECKING:` runs: not type-only
+
+    def visit_Try(self, node: ast.Try | ast.TryStar) -> None:
+        self._branch(node.body)
+        for handler in node.handlers:
+            if handler.type is not None:
+                self.visit(handler.type)
+            self._branch(handler.body)
+        self._branch(node.orelse)
+        self._branch(node.finalbody)
+
+    visit_TryStar = visit_Try
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         entries = [a for a in node.names if a.name != "*"]
@@ -283,18 +335,22 @@ class _Collector(ast.NodeVisitor):
             target = _resolve_relative(self.module_name, self.is_package, node.level, node.module)
         else:
             target = node.module or ""
-        type_only = self.type_checking > 0
+        kind = self._kind()
         self.imports.append(
             ImportInfo(
                 target,
                 tuple(a.name for a in entries),
                 node.lineno,
                 node.level,
-                type_only,
-                tuple((a.name, a.asname) for a in entries if a.asname),
+                aliases=tuple((a.name, a.asname) for a in entries if a.asname),
+                kind=kind,
             )
         )
-        if not type_only:
+        if not node.level and target in _TYPING_MODULES:
+            for a in entries:
+                if a.name == "TYPE_CHECKING":  # `from typing import TYPE_CHECKING as TC`
+                    self.tc_names.add(a.asname or a.name)
+        if kind != "type_only":
             for a in entries:
                 self._symbol(a.asname or a.name, "import", node.lineno)
 

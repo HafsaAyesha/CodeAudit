@@ -28,7 +28,7 @@ from app.business.transactions import UnitOfWork
 from app.persistence.repositories import projects as projects_repo
 from app.persistence.storage import file_store
 
-FORMAT = 3  # raise when the saved shape or the indexer's output changes (3: symbol_info)
+FORMAT = 4  # raise when the saved shape or the indexer's output changes (4: import kind)
 
 
 def exclusions_hash(exclusions: list[str]) -> str:
@@ -71,7 +71,13 @@ def decode(raw: bytes) -> dict[str, ModuleInfo] | None:
                     FunctionInfo(**{**f, "args": tuple(f["args"])}) for f in item["functions"]
                 ),
                 imports=tuple(
-                    ImportInfo(**{**i, "names": tuple(i["names"]), "aliases": tuple(i["aliases"])})
+                    ImportInfo(
+                        **{
+                            **i,
+                            "names": tuple(i["names"]),
+                            "aliases": tuple(tuple(pair) for pair in i["aliases"]),
+                        }
+                    )
                     for i in item["imports"]
                 ),
                 symbols=tuple(item["symbols"]),
