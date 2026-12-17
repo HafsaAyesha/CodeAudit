@@ -6,6 +6,7 @@ read-only for the analysers, and running every analyser leaves every syntax tree
 """
 
 import ast
+import sys
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 
@@ -15,6 +16,7 @@ import pytest
 from app.business.rules.registry import get_analyser
 from app.business.services.analysis.analysers import ml as ml_analyser
 from app.business.services.analysis.index import (
+    FAILURE_CATEGORIES,
     SYMBOL_KINDS,
     ImportInfo,
     ParseFailure,
@@ -635,3 +637,47 @@ def test_multiple_imports_keep_every_location(tmp_path: Path):
     assert [i.lineno for i in edge["imports"]] == [2, 4, 7]
     assert edge["lineno"] == 2
     assert edge["type_only"] is False
+
+
+# M5 Phase 6: parse-failure categories (FE-3, FR11.3).
+
+BAD_FILES = {
+    "b_syntax.py": b"def run(x:\n    return x\n",
+    "c_encoding.py": b"# coding: nope\nX = 1\n",
+    "d_deep.py": ("X = " + "-" * 200_000 + "1\n").encode(),
+    "e_newer.py": NEWER["type_default.py"].encode(),  # PEP 696, Python 3.13
+}
+CATEGORY = {
+    "b_syntax.py": {"syntax"},
+    "c_encoding.py": {"encoding"},
+    "d_deep.py": {"too_deep"},
+    # On a 3.12 interpreter the second parse fails too, so newer syntax reads as syntax.
+    "e_newer.py": {"newer_syntax"} if sys.version_info >= (3, 13) else {"syntax", "newer_syntax"},
+}
+
+
+@pytest.mark.parametrize("name", sorted(BAD_FILES))
+def test_failure_categories(tmp_path: Path, name: str):
+    result = _parse(tmp_path, name, BAD_FILES[name])
+    assert isinstance(result, ParseFailure)
+    assert result.category in FAILURE_CATEGORIES
+    assert result.category in CATEGORY[name]
+    if name in ("b_syntax.py", "e_newer.py"):
+        assert result.line == 1
+        assert result.message.startswith("syntax error at line 1")  # texts unchanged
+
+
+def test_collector_depth_failure_is_too_deep(tmp_path: Path):
+    result = _parse(tmp_path, "chain.py", ("X = " + " + ".join(["a"] * 1000) + "\n").encode())
+    assert isinstance(result, ParseFailure)
+    assert (result.category, result.message) == ("too_deep", "is too deeply nested to parse")
+
+
+def test_multiple_failures_recorded_independently(tmp_path: Path):
+    for name, raw in {"a_valid.py": b"X = 1\n", **BAD_FILES}.items():
+        (tmp_path / name).write_bytes(raw)
+    index = build_index(tmp_path, ["a_valid.py", *sorted(BAD_FILES, reverse=True)])
+    assert list(index.by_path) == ["a_valid.py"]
+    assert [f.path for f in index.parse_failures] == sorted(BAD_FILES)
+    for failure in index.parse_failures:
+        assert failure.category in CATEGORY[failure.path], failure
