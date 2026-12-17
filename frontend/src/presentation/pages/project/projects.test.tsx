@@ -100,6 +100,26 @@ describe('projects', () => {
     expect(projectsApi.create).toHaveBeenCalledWith({ name: 'inventory-api', source_type: 'LOCAL', local_repository_id: 3 })
     expect(await screen.findByText('opened')).toBeInTheDocument()
   })
+
+  it('preselects the repository\'s default branch (FR4.10, E4.5)', async () => {
+    vi.mocked(githubApi.connection).mockResolvedValue({ configured: true, connected: true, status: 'CONNECTED', account_login: 'acme-labs', account_type: 'ORGANIZATION', repository_count: 2, connected_at: '', last_refreshed_at: '', manage_url: null, permissions: [] })
+    vi.mocked(githubApi.repositories).mockResolvedValue({
+      repositories: [
+        { id: 11, full_name: 'acme-labs/payments-service', name: 'payments-service', private: true, default_branch: 'main', updated_at: null, project: null },
+        { id: 12, full_name: 'acme-labs/shared-utils', name: 'shared-utils', private: false, default_branch: 'develop', updated_at: null, project: null },
+      ],
+      last_refreshed_at: '',
+    })
+    vi.mocked(githubApi.branches).mockResolvedValue(['main', 'develop', 'feature/x'])
+    vi.mocked(localReposApi.list).mockResolvedValue([])
+    render(<MemoryRouter><ProjectFormPage /></MemoryRouter>)
+    const user = userEvent.setup()
+    await screen.findByRole('option', { name: 'acme-labs/shared-utils' })
+    await user.selectOptions(screen.getByLabelText('Repository'), 'acme-labs/shared-utils')
+    expect(await screen.findByRole('option', { name: 'develop (default)' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Branch')).toHaveValue('develop')
+    expect(githubApi.branches).toHaveBeenCalledWith('acme-labs/shared-utils')
+  })
 })
 
 describe('project settings', () => {

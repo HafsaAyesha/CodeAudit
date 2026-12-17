@@ -11,6 +11,7 @@ from app.persistence.database.models import (
 )
 from app.persistence.github import client as github
 from tests.conftest import login, register
+from tests.integration.test_github import REPOS as REPOS_FOR_PROJECTS
 from tests.integration.test_github import FakeGitHub, connect
 from tests.integration.test_github import gh as gh  # noqa: F401  (fixture)
 from tests.integration.test_local_repositories import zip_bytes
@@ -433,3 +434,46 @@ def test_create_project_handoff_revalidates_the_local_repository(user_client):
     )
     assert response.status_code in (404, 422)
     assert client.get("/api/local-repositories").json()[0]["linked_project"] is None
+
+
+# ------------------------------------------- M6 Phase 2B: FR4.8 to FR4.10 through M2
+
+
+def _create(client, full_name="acme-labs/payments-service", branch="main"):
+    return client.post(
+        "/api/projects",
+        json={
+            "name": full_name.split("/")[1],
+            "source_type": "GITHUB",
+            "github_repo_full_name": full_name,
+            "branch": branch,
+        },
+    )
+
+
+def test_create_project_offers_only_accessible_repositories(user_client, gh_tree, db):
+    """FR4.9: a repository outside the installation's list can't become a project."""
+    connect(user_client)
+    gh_tree.repos = REPOS_FOR_PROJECTS[:1]  # shared-utils no longer granted
+    refused = _create(user_client, "acme-labs/shared-utils", "develop")
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "repository_not_accessible"
+    assert db.scalar(select(func.count()).select_from(Project)) == 0
+    assert _create(user_client).status_code == 201
+
+
+@pytest.mark.parametrize("how", ["invalid", "revoked"])
+def test_create_project_refused_when_connection_invalid_or_revoked(user_client, gh_tree, db, how):
+    """FR4.8: a GitHub project needs a working connection. Today both cases answer
+    "Connect GitHub first." (409 github_not_connected), the same as no connection."""
+    connect(user_client)
+    if how == "invalid":
+        gh_tree.installation_status = 404
+        assert user_client.get("/api/github/repositories").status_code == 409
+        gh_tree.installation_status = 200
+    else:
+        assert user_client.delete("/api/github/connection").status_code == 204
+    response = _create(user_client)
+    assert response.status_code == 409
+    assert response.json()["detail"]["message"] == "Connect GitHub first."
+    assert db.scalar(select(func.count()).select_from(Project)) == 0

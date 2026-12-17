@@ -1,3 +1,84 @@
+"""GitHub App connection (M1/M6): FR3.7 to FR3.14, FR10.7, FR4.8 to FR4.10; MK3.2, MK4.2;
+Activity 3.3, Sequence 3.14, State 3.25. The GitHub API is a fake (``FakeGitHub``).
+
+Requirement -> tests. Tests without a file name are in this file. "Vitest" names a test in
+frontend/src/presentation/pages/settings/GitHubTab.test.tsx unless another file is named.
+
+FR3.7 permissions shown:
+    test_not_connected_state_lists_permissions; test_permissions_match_the_app_declaration;
+    Vitest "shows the requested permissions and Authorize when not connected".
+FR3.8 authorization with a one-time state:
+    test_callback_links_installation_after_verifying_user_access; test_state_is_single_use;
+    test_callback_refuses_forged_state; test_state_from_another_user_is_refused;
+    test_cancelled_authorization; test_install_waiting_for_owner_approval_links_nothing;
+    test_callback_without_session_goes_to_login;
+    test_callback_refuses_installation_the_user_cannot_access.
+FR3.9 account and repository count:
+    test_callback_links_installation_after_verifying_user_access;
+    test_list_failure_after_install_still_saves_the_connection (count unknown);
+    Vitest "shows the account, repository count, manage link and repositories when
+    connected", "fills the count when the list loads after a failed connect list".
+FR3.10 (a) link to manage access on GitHub:
+    test_settings_link_for_user_and_organization;
+    test_organization_installation_lists_repositories_and_settings_link;
+    Vitest "shows the account, repository count, manage link and repositories when
+    connected".
+FR3.10 (b) access changes appear on the next refresh:
+    test_access_change_on_github_shows_after_refresh.
+FR3.11 revoke:
+    test_revoke_unlinks; test_revoke_needs_no_github_call_and_keeps_projects;
+    test_revoked_authorization_blocks_scans_and_keeps_projects;
+    test_connection_belongs_to_its_user_only;
+    Vitest "revokes only after confirmation and shows the not-connected state".
+FR3.12 only accessible repositories:
+    test_repository_list_shows_only_accessible_repositories;
+    test_public_repository_not_granted_is_refused;
+    test_removed_repository_blocks_its_project_only; test_list_repositories_and_branches.
+FR3.13 search:
+    Vitest "filters repositories and says when nothing matches".
+FR3.14 refresh:
+    test_refresh_updates_count_and_time; test_refresh_after_a_failed_list_fills_the_count;
+    test_refresh_network_error_is_a_github_error_not_a_500;
+    Vitest "updates the list and the count on Refresh, and keeps the list when Refresh
+    fails".
+Sequence 3.14 list fails after install:
+    test_list_failure_after_install_still_saves_the_connection;
+    test_list_timeout_after_install_still_saves_the_connection;
+    test_list_rate_limited_after_install_still_saves_the_connection;
+    test_list_404_still_saves_the_connection;
+    test_list_auth_failure_after_install_is_not_connected;
+    test_installation_refused_saves_nothing;
+    Vitest "shows the account, the list error and Refresh after a connect whose list
+    failed".
+FR10.7 / E3.16 installation refused:
+    test_uninstalled_app_marks_connection_invalid; test_uninstalled_app_blocks_scans;
+    test_diff_scans.py::
+    test_installation_refused_while_scan_queued_fails_the_scan_and_changes_nothing;
+    test_worker_checks_access_again (repository removed, not installation refused);
+    Vitest "asks to authorize again when GitHub rejects access", "switches to Authorize
+    when a refresh finds the App removed".
+FR4.8 GitHub source needs a working connection:
+    test_projects.py::test_github_project_requires_connection;
+    test_projects.py::test_create_project_refused_when_connection_invalid_or_revoked;
+    Vitest pages/project/projects.test.tsx "tells the user to connect GitHub first".
+FR4.9 one accessible repository:
+    test_projects.py::test_create_github_project;
+    test_projects.py::test_create_project_offers_only_accessible_repositories;
+    test_public_repository_not_granted_is_refused.
+FR4.10 branches, default preselected:
+    test_list_repositories_and_branches;
+    Vitest pages/project/projects.test.tsx "preselects the repository's default branch".
+
+State 3.25 (GitHub Connection) transition -> test:
+    none -> Connected: test_state_none_to_connected
+    Connected -> Invalid: test_state_connected_to_invalid_when_github_refuses_the_installation
+    Invalid -> Connected: test_state_invalid_to_connected_after_authorizing_again
+    Connected -> removed (revoke): test_state_connected_to_removed_on_revoke
+    Invalid -> removed (revoke): test_state_invalid_to_removed_on_revoke
+    Connected -> removed (account deletion): test_state_removed_on_account_deletion
+        (cross-module: FR3.6, M1 with M6)
+"""
+
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -50,6 +131,8 @@ class FakeGitHub:
         # The list call's answer: None (the repositories), an HTTP status, or an exception.
         self.list_failure: int | Exception | None = None
         self.list_headers: dict[str, str] = {}
+        # The installation's account: an organization (default) or a personal account.
+        self.account = {"login": "acme-labs", "type": "Organization"}
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -74,7 +157,7 @@ class FakeGitHub:
                 200,
                 json={
                     "id": installation,
-                    "account": {"login": "acme-labs", "type": "Organization"},
+                    "account": self.account,
                 },
             )
         if path == "/installation/repositories":
@@ -523,3 +606,153 @@ def test_installation_refused_saves_nothing(user_client, gh, db, status):
     assert query["error"] == ["GitHub refused access while trying to read the installation."]
     db.expire_all()
     assert db.scalar(select(GitHubConnection)) is None
+
+
+# ------------------------------------------ M6 Phase 2B: requirement and state tests
+
+
+def test_permissions_match_the_app_declaration(user_client, gh):
+    """FR3.7: exactly the permissions the App declares, each with its access level."""
+    body = user_client.get("/api/github/connection").json()
+    assert body["permissions"] == github.PERMISSIONS
+    for p in body["permissions"]:
+        assert p["name"] and p["access"] in ("read", "read and write")
+
+
+def test_state_is_single_use(user_client, gh, db):
+    """FR3.8: the state is spent by the first callback; a replay links nothing new."""
+    url = user_client.post("/api/github/connect").json()["url"]
+    state = parse_qs(urlparse(url).query)["state"][0]
+    params = {"state": state, "code": "abc", "installation_id": 42, "setup_action": "install"}
+    first = user_client.get("/api/github/callback", params=params, follow_redirects=False)
+    assert first.headers["location"].endswith("?connected=1")
+    db.expire_all()
+    before = db.scalar(select(GitHubConnection))
+    gh.calls.clear()
+    replay = user_client.get("/api/github/callback", params=params, follow_redirects=False)
+    assert "could+not+be+verified" in replay.headers["location"]
+    assert gh.calls == []  # refused before any GitHub call
+    db.expire_all()
+    after = db.scalar(select(GitHubConnection))
+    assert (after.id, after.connected_at) == (before.id, before.connected_at)
+
+
+@pytest.mark.parametrize(
+    ("account_type", "expected"),
+    [
+        ("User", "https://github.com/settings/installations/42"),
+        ("Organization", "https://github.com/organizations/acme-labs/settings/installations/42"),
+    ],
+)
+def test_settings_link_for_user_and_organization(user_client, gh, account_type, expected):
+    """FR3.10 (a): the link to manage repository access on GitHub, in both account forms."""
+    gh.account = {"login": "acme-labs", "type": account_type}
+    connect(user_client)
+    assert user_client.get("/api/github/connection").json()["manage_url"] == expected
+
+
+def test_access_change_on_github_shows_after_refresh(user_client, gh, db):
+    """FR3.10 (b): access changed on GitHub appears on the next refresh (no webhooks)."""
+    connect(user_client)
+    gh.repos = REPOS[:1]  # shared-utils removed from the installation on GitHub
+    assert user_client.get("/api/github/connection").json()["repository_count"] == 2
+    body = user_client.get("/api/github/repositories").json()
+    assert [r["full_name"] for r in body["repositories"]] == ["acme-labs/payments-service"]
+    assert user_client.get("/api/github/connection").json()["repository_count"] == 1
+
+
+def test_repository_list_shows_only_accessible_repositories(user_client, gh):
+    """FR3.12: right after connecting, the list is exactly the installation's repositories."""
+    connect(user_client)
+    body = user_client.get("/api/github/repositories").json()
+    assert sorted(r["full_name"] for r in body["repositories"]) == sorted(
+        r["full_name"] for r in REPOS
+    )
+    assert {r["id"] for r in body["repositories"]} == {11, 12}
+
+
+def test_revoke_needs_no_github_call_and_keeps_projects(user_client, gh, db):
+    """FR3.11: revoking an INVALID connection removes it without calling GitHub; projects
+    keep their history."""
+    connect(user_client)
+    project_id = _github_project(user_client).json()["id"]
+    gh.installation_status = 404
+    user_client.get("/api/github/repositories")  # marks it INVALID
+    db.expire_all()
+    assert db.scalar(select(GitHubConnection)).status == "INVALID"
+    gh.calls.clear()
+    assert user_client.delete("/api/github/connection").status_code == 204
+    assert gh.calls == []
+    db.expire_all()
+    assert db.scalar(select(GitHubConnection)) is None
+    assert user_client.get(f"/api/projects/{project_id}").status_code == 200
+
+
+def test_organization_installation_lists_repositories_and_settings_link(user_client, gh):
+    connect(user_client)
+    body = user_client.get("/api/github/connection").json()
+    assert body["account_type"] == "ORGANIZATION" and body["account_login"] == "acme-labs"
+    assert body["manage_url"].startswith("https://github.com/organizations/acme-labs/")
+    repos = user_client.get("/api/github/repositories").json()["repositories"]
+    assert len(repos) == 2
+
+
+# State 3.25 (GitHub Connection): one test per transition.
+
+
+def _status(db) -> str | None:
+    db.expire_all()
+    rows = db.scalars(select(GitHubConnection)).all()
+    assert len(rows) <= 1  # a user has at most one connection
+    return rows[0].status if rows else None
+
+
+def _invalidate(client, gh) -> None:
+    gh.installation_status = 404  # the App was uninstalled on GitHub
+    assert client.get("/api/github/repositories").status_code == 409
+    gh.installation_status = 200
+
+
+def test_state_none_to_connected(user_client, gh, db):
+    assert _status(db) is None
+    connect(user_client)
+    assert _status(db) == "CONNECTED"
+
+
+def test_state_connected_to_invalid_when_github_refuses_the_installation(user_client, gh, db):
+    connect(user_client)
+    _invalidate(user_client, gh)
+    assert _status(db) == "INVALID"
+    assert user_client.get("/api/github/connection").json()["status"] == "INVALID"
+
+
+def test_state_invalid_to_connected_after_authorizing_again(user_client, gh, db):
+    connect(user_client)
+    _invalidate(user_client, gh)
+    gh.repos = REPOS[:1]
+    connect(user_client)
+    assert _status(db) == "CONNECTED"
+    db.expire_all()
+    assert db.scalar(select(GitHubConnection)).repository_count == 1
+
+
+def test_state_connected_to_removed_on_revoke(user_client, gh, db):
+    connect(user_client)
+    assert user_client.delete("/api/github/connection").status_code == 204
+    assert _status(db) is None
+
+
+def test_state_invalid_to_removed_on_revoke(user_client, gh, db):
+    connect(user_client)
+    _invalidate(user_client, gh)
+    assert user_client.delete("/api/github/connection").status_code == 204
+    assert _status(db) is None
+
+
+def test_state_removed_on_account_deletion(user_client, gh, db):
+    """Cross-module lifecycle (FR3.6, M1 with M6): deleting the account removes the
+    connection."""
+    connect(user_client)
+    response = user_client.post("/api/me/delete", json={"password": "Secret123"})
+    assert response.status_code == 204
+    assert _status(db) is None
