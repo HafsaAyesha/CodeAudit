@@ -138,6 +138,10 @@ describe('Dashboard (MK6.1)', () => {
       'href', '/projects/7/findings?severity=CRITICAL&status=OPEN',
     )
     expect(screen.getByRole('link', { name: 'View all scans →' })).toHaveAttribute('href', '/projects/7/scans?tab=history')
+    // Only the Static Analysis Engine (M8) row of the analyser summary is visible.
+    expect(screen.getByText('Static Analysis')).toBeVisible()
+    for (const name of ['ML Classifier', 'Architecture Conformance', 'SE Standards'])
+      expect(screen.getByText(name)).not.toBeVisible()
   })
 
   it('offers Start Scan when there are no scans (E6.2)', async () => {
@@ -293,7 +297,12 @@ describe('Findings (MK8.1)', () => {
     await screen.findByText('Unsafe code execution')
     await userEvent.click(screen.getByRole('button', { name: /Export/ }))
     const menu = screen.getByRole('dialog', { name: 'Export' })
-    expect(within(menu).getByRole('radio', { name: /Architecture-conformance report/ })).toBeDisabled()
+    // The architecture-conformance report (M11) stays mounted but hidden.
+    expect(within(menu).queryByRole('radio', { name: /Architecture-conformance report/ })).not.toBeInTheDocument()
+    const architecture = within(menu).getByLabelText(/Architecture-conformance report/)
+    expect(architecture).toBeDisabled()
+    expect(architecture).not.toBeVisible()
+    expect(within(menu).getByRole('radio', { name: /Code-quality report/ })).toBeVisible()
     await userEvent.click(within(menu).getByRole('radio', { name: 'JSON' }))
     await userEvent.click(within(menu).getByRole('button', { name: 'Download' }))
     expect(findingsApi.export).toHaveBeenCalledWith(7, 'findings', 'json', 2, { status: ['OPEN'], sort: 'severity', order: 'asc' })

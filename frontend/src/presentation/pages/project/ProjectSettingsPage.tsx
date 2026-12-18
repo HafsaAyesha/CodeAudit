@@ -11,6 +11,8 @@ import ThresholdsTab from './settings/ThresholdsTab'
 
 const TABS = ['Architecture', 'Analysis Rules', 'Quality Thresholds', 'Exclusions and PR Comments'] as const
 type Tab = (typeof TABS)[number]
+// Hidden while the UI is scoped to M1, M5, M6 and M8: Architecture configures only M11, Quality Thresholds only M12.
+const HIDDEN_TABS: Tab[] = ['Architecture', 'Quality Thresholds']
 
 export type TabProps = {
   settings: ProjectSettings
@@ -22,7 +24,7 @@ export type TabProps = {
 /** MK5: project settings, one tab per area. Unsaved changes are confirmed on tab switch (E5.12). */
 export default function ProjectSettingsPage() {
   const { project } = useProject()
-  const [tab, setTab] = useState<Tab>('Architecture')
+  const [tab, setTab] = useState<Tab>('Analysis Rules')
   const [pending, setPending] = useState<Tab | null>(null)
   const [dirty, setDirty] = useState(false)
   const [settings, setSettings] = useState<ProjectSettings | null>(null)
@@ -65,7 +67,7 @@ export default function ProjectSettingsPage() {
       <h1>Project settings</h1>
       <div className="tabs" role="tablist">
         {TABS.map((t) => (
-          <button key={t} type="button" role="tab" aria-selected={t === tab} className={`tab tabbtn${t === tab ? ' active' : ''}`} onClick={() => switchTo(t)}>
+          <button key={t} type="button" role="tab" aria-selected={t === tab} hidden={HIDDEN_TABS.includes(t)} className={`tab tabbtn${t === tab ? ' active' : ''}`} onClick={() => switchTo(t)}>
             {t}
           </button>
         ))}

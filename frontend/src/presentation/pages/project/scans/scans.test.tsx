@@ -97,14 +97,18 @@ describe('Start scan dialog (MK6.2)', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Start Scan' }))
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByRole('checkbox', { name: /Static Analysis/ })).toBeChecked()
-    expect(within(dialog).getByRole('checkbox', { name: /ML Classifier/ })).toBeDisabled()
-    expect(within(dialog).getByText('No trained model is installed.')).toBeInTheDocument()
+    // Only the Static Analysis Engine (M8) option is visible; the others stay mounted but hidden.
+    expect(within(dialog).queryByRole('checkbox', { name: /ML Classifier/ })).not.toBeInTheDocument()
+    expect(within(dialog).getByLabelText(/ML Classifier/)).toBeDisabled()
+    expect(within(dialog).getByLabelText(/ML Classifier/)).not.toBeVisible()
+    expect(within(dialog).getByLabelText(/Architecture/)).not.toBeVisible()
+    expect(within(dialog).getByText('No trained model is installed.')).not.toBeVisible()
     expect(within(dialog).queryByText('SE Standards')).not.toBeInTheDocument()
     // Local projects: Full only (E6.5).
     expect(within(dialog).queryByRole('button', { name: 'Diff-aware' })).not.toBeInTheDocument()
     expect(within(dialog).getByText(/available for GitHub projects only/)).toBeInTheDocument()
     // E6.9: architecture with no layers.
-    expect(within(dialog).getByText('Only module dependency cycles will be checked.')).toBeInTheDocument()
+    expect(within(dialog).getByText('Only module dependency cycles will be checked.')).not.toBeVisible()
   })
 
   it('requires at least one module (E6.8)', async () => {
@@ -112,7 +116,7 @@ describe('Start scan dialog (MK6.2)', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Start Scan' }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.click(await within(dialog).findByRole('checkbox', { name: /Static Analysis/ }))
-    await userEvent.click(within(dialog).getByRole('checkbox', { name: /Architecture/ }))
+    await userEvent.click(within(dialog).getByLabelText(/Architecture/))
     expect(within(dialog).getByText('Select at least one analysis module.')).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Start Scan' })).toBeDisabled()
   })

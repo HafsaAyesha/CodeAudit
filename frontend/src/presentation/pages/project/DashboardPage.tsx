@@ -106,7 +106,8 @@ export default function DashboardPage() {
               {ANALYSERS.map((a) => {
                 const n = data.open_by_analyser[a] ?? 0
                 return (
-                  <div key={a} className="row" style={{ marginBottom: 12 }}>
+                  // Only the Static Analysis Engine (M8) row is shown while the UI is scoped to M1, M5, M6 and M8.
+                  <div key={a} className="row" style={{ marginBottom: 12 }} hidden={a !== 'STATIC'}>
                     <div className="row" style={{ width: 260 }}>
                       <span className={`badge a-${a.toLowerCase()}`}>{ANALYSER_SHORT[a]}</span>
                       <span>{ANALYSER_NAME[a]}</span>
