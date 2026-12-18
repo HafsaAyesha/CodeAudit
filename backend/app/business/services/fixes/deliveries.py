@@ -221,7 +221,17 @@ def create_pull_request(uow: UnitOfWork, project: Project, branch: str, title: s
                 "Branch already exists.",
                 fields={"branch_name": "Branch already exists."},
             ) from exc
-        raise _github_error(uow, conn, exc) from exc
+        # Read before _github_error wraps it. Set only when the branch is provably ours (the
+        # ref POST succeeded, or GitHub showed it points at our new commit). CodeAudit never
+        # deletes a branch in the user's repository, so it says what is left behind.
+        leftover = exc.branch_created
+        error = _github_error(uow, conn, exc)
+        if leftover:
+            error.message = (
+                f"{error.message} The branch {branch} was created on GitHub. Delete it there or "
+                "choose another branch name before trying again."
+            )
+        raise error from exc
     return _deliver(
         uow,
         fixes,

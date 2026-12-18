@@ -226,3 +226,49 @@ def test_only_m13_selects_and_saves_pr_comments():
     assert client_imports == []
     assert _files_calling("PrComment") == {PR_COMMENTS}  # the model defines a class, no call
     assert _files_calling("post_review") == {PR_COMMENTS}
+
+
+# ------------------------------------------------- M6 Phase 7B: only M4 saves deliveries
+
+DELIVERIES_SERVICE = APP / "business" / "services" / "fixes" / "deliveries.py"
+DELIVERIES_REPO = "app.persistence.repositories.deliveries"
+
+
+def _calls_add_on_deliveries_repo(path: Path) -> bool:
+    """Whether `path` calls `add` on the deliveries repository module, under any alias."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    aliases = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "app.persistence.repositories":
+            aliases.update(a.asname or a.name for a in node.names if a.name == "deliveries")
+        elif isinstance(node, ast.Import):
+            aliases.update(a.asname for a in node.names if a.name == DELIVERIES_REPO and a.asname)
+        elif (
+            isinstance(node, ast.ImportFrom)
+            and node.module == DELIVERIES_REPO
+            and any(a.name == "add" for a in node.names)
+        ):
+            return True
+    return any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "add"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id in aliases
+        for node in ast.walk(tree)
+    )
+
+
+def test_only_m4_saves_deliveries():
+    """FR9.16 to FR9.18: M4 (`deliveries.py`) alone saves a Delivery and asks M6 for a Pull
+    Request; the GitHub client saves nothing."""
+    savers = {p for p in APP.rglob("*.py") if _calls_add_on_deliveries_repo(p)}
+    assert savers == {DELIVERIES_SERVICE}
+    assert _files_calling("create_fix_pull_request") == {DELIVERIES_SERVICE}
+    client_tree = ast.parse(GITHUB_CLIENT.read_text(encoding="utf-8"))
+    assert not [
+        node
+        for node in ast.walk(client_tree)
+        if isinstance(node, ast.ImportFrom)
+        and (node.module or "").startswith("app.persistence.repositories")
+    ]

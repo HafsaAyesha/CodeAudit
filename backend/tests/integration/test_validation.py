@@ -1,5 +1,6 @@
 """Fix validation (MK9.2, FR9.7 to FR9.13, FR18.4, FR18.5) and delivery (FR9.14 to FR9.19)."""
 
+import hashlib
 import subprocess
 
 import pytest
@@ -13,10 +14,13 @@ from app.persistence.database.models import (
     Delivery,
     FixSuggestion,
     GitHubConnection,
+    LocalRepository,
     Project,
+    Scan,
     Validation,
 )
 from app.persistence.github import client as github
+from app.persistence.storage.file_store import get_store
 from tests.integration.test_ai_fixes import (  # noqa: F401  (fixtures)
     add_key,
     fake,
@@ -417,3 +421,265 @@ def test_create_fix_pull_request_uses_a_new_branch(monkeypatch):
     assert ref == {"ref": "refs/heads/codeaudit/x", "sha": "commit1"}
     pull = next(c for c in calls if c[1].endswith("/pulls"))[2]
     assert pull["head"] == "codeaudit/x" and pull["base"] == "main"
+
+
+# ------------------------------------------------- M6 Phase 7B: fix delivery (FR9.15 to FR9.19)
+
+
+def approve_first(client, fake, as_github=None):
+    """Two passed fixes, the first approved. With `as_github`, a GitHub project."""
+    project_id, repo_id, cards = setup(client, fake, replies=[GOOD_RUN, GOOD_OTHER])
+    validate(client, project_id, [c["id"] for c in cards])
+    v = latest(client, project_id)["validation"]
+    approved = client.post(
+        f"/api/projects/{project_id}/validations/{v['id']}/approve",
+        json={"fix_ids": [cards[0]["id"]]},
+    )
+    assert approved.status_code == 200, approved.text
+    if as_github is not None:
+        as_github(project_id)
+    return project_id, repo_id, cards
+
+
+class GitHubCalls:
+    """Stand-ins for the client calls delivery makes, counting each one."""
+
+    def __init__(self, monkeypatch, exists=False, fail=None):
+        self.calls: list[tuple] = []
+        self.exists, self.fail = exists, fail
+        monkeypatch.setattr(github, "ensure_repository", granted)
+        monkeypatch.setattr(github, "branch_exists", self.branch_exists)
+        monkeypatch.setattr(github, "file_at", self.file_at)
+        monkeypatch.setattr(github, "create_fix_pull_request", self.create)
+        monkeypatch.setattr(github, "branch_head", self.branch_head)
+
+    def names(self) -> list[str]:
+        return [c[0] for c in self.calls]
+
+    def branch_exists(self, inst, repo, name):
+        self.calls.append(("branch_exists", name))
+        return self.exists
+
+    def branch_head(self, inst, repo, branch):
+        self.calls.append(("branch_head", branch))
+        return "v9"  # the branch moved on after the scan
+
+    def file_at(self, inst, repo, path, ref):
+        self.calls.append(("file_at", path, ref))
+        return TWO.decode()
+
+    def create(self, inst, repo, sha, base, branch, title, body, files, message):
+        self.calls.append(("create", sha, base, branch, title, files))
+        if self.fail is not None:
+            raise self.fail
+        return github.CreatedPull(47, "https://github.com/acme/payments/pull/47")
+
+
+def deliver_pr(client, project_id, branch="codeaudit/fix", title="Fix"):
+    return client.post(
+        f"/api/projects/{project_id}/deliveries",
+        json={"type": "PULL_REQUEST", "branch_name": branch, "pr_title": title},
+    )
+
+
+def fix_state(db, fix_id) -> tuple[bool, int | None]:
+    db.expire_all()
+    s = db.get(FixSuggestion, fix_id)
+    return bool(s.approved), s.delivery_id
+
+
+def test_existing_branch_is_refused_before_any_write(
+    user_client, fake, inline, fix_inline, validate_inline, as_github, monkeypatch, db
+):
+    project_id, _, cards = approve_first(user_client, fake, as_github)
+    gh = GitHubCalls(monkeypatch, exists=True)
+    response = deliver_pr(user_client, project_id)
+    assert response.status_code == 409
+    assert response.json()["detail"]["message"] == "Branch already exists."
+    assert response.json()["detail"]["fields"] == {"branch_name": "Branch already exists."}
+    assert gh.names() == ["branch_exists"]  # no file read, no write
+    assert fix_state(db, cards[0]["id"]) == (True, None)
+    assert db.scalar(select(Delivery)) is None
+
+
+@pytest.mark.parametrize(
+    ("branch", "title", "field"),
+    [
+        ("a..b", "Fix", "branch_name"),
+        ("/x", "Fix", "branch_name"),
+        ("x.lock", "Fix", "branch_name"),
+        ("", "Fix", "branch_name"),
+        ("codeaudit/fix", "", "pr_title"),
+        ("codeaudit/fix", "t" * 256, "pr_title"),
+    ],
+)
+def test_branch_name_and_title_are_validated(
+    user_client,
+    fake,
+    inline,
+    fix_inline,
+    validate_inline,
+    as_github,
+    monkeypatch,
+    db,
+    branch,
+    title,
+    field,
+):
+    project_id, _, _ = approve_first(user_client, fake, as_github)
+    gh = GitHubCalls(monkeypatch)
+    response = deliver_pr(user_client, project_id, branch, title)
+    assert response.status_code == 422, response.text
+    assert field in response.json()["detail"]["fields"]
+    assert gh.calls == []
+    assert db.scalar(select(Delivery)) is None
+
+
+def test_pr_branch_starts_at_the_scanned_commit_even_if_the_branch_moved(
+    user_client, fake, inline, fix_inline, validate_inline, as_github, monkeypatch, db
+):
+    project_id, _, _ = approve_first(user_client, fake, as_github)
+    scanned = db.scalar(select(Scan)).head_revision
+    gh = GitHubCalls(monkeypatch)  # main's head is now "v9"
+    assert deliver_pr(user_client, project_id).status_code == 201
+    [create] = [c for c in gh.calls if c[0] == "create"]
+    assert create[1] == scanned == "v1"
+    assert {c[2] for c in gh.calls if c[0] == "file_at"} == {scanned}
+    assert "branch_head" not in gh.names()
+
+
+def test_pr_targets_the_project_branch(
+    user_client, fake, inline, fix_inline, validate_inline, as_github, monkeypatch, db
+):
+    project_id, _, _ = approve_first(user_client, fake, as_github)
+    db.get(Project, project_id).branch = "develop"
+    db.commit()
+    gh = GitHubCalls(monkeypatch)
+    assert deliver_pr(user_client, project_id).status_code == 201
+    [create] = [c for c in gh.calls if c[0] == "create"]
+    assert create[2] == "develop"
+    assert list(create[5]) == ["app/a.py"]
+
+
+def test_pr_number_and_url_are_returned_and_saved(
+    user_client, fake, inline, fix_inline, validate_inline, as_github, monkeypatch, db
+):
+    project_id, _, cards = approve_first(user_client, fake, as_github)
+    GitHubCalls(monkeypatch)
+    response = deliver_pr(user_client, project_id)
+    assert response.status_code == 201, response.text
+    out = response.json()
+    row = db.scalar(select(Delivery))
+    assert (out["pr_number"], out["pr_url"]) == (row.pr_number, row.pr_url)
+    assert (row.pr_number, row.type, row.branch_name) == (47, "PULL_REQUEST", "codeaudit/fix")
+    assert out["fix_ids"] == [cards[0]["id"]]
+    last = latest(user_client, project_id)["last_delivery"]
+    assert (last["pr_number"], last["pr_url"]) == (47, "https://github.com/acme/payments/pull/47")
+
+
+def test_github_failure_saves_no_delivery(
+    user_client, fake, inline, fix_inline, validate_inline, as_github, monkeypatch, db
+):
+    """E9.16: nothing is saved; a retry that works gives exactly one Delivery."""
+    project_id, _, cards = approve_first(user_client, fake, as_github)
+    gh = GitHubCalls(
+        monkeypatch, fail=github.GitHubError("GitHub could not open the pull request.", 502)
+    )
+    failed = deliver_pr(user_client, project_id)
+    assert failed.status_code == 502
+    assert db.scalar(select(Delivery)) is None
+    assert fix_state(db, cards[0]["id"]) == (True, None)
+
+    gh.fail = None
+    retried = deliver_pr(user_client, project_id)
+    assert retried.status_code == 201, retried.text
+    [row] = db.scalars(select(Delivery)).all()
+    assert fix_state(db, cards[0]["id"]) == (True, row.id)
+
+
+def test_auth_failure_during_delivery_marks_the_connection_invalid(
+    user_client, fake, inline, fix_inline, validate_inline, as_github, monkeypatch, db
+):
+    project_id, _, cards = approve_first(user_client, fake, as_github)
+    GitHubCalls(
+        monkeypatch,
+        fail=github.GitHubError(
+            "GitHub refused access while trying to open the pull request.", 401, auth_failed=True
+        ),
+    )
+    response = deliver_pr(user_client, project_id)
+    assert response.status_code == 502
+    db.expire_all()
+    assert db.scalar(select(GitHubConnection)).status == "INVALID"
+    assert fix_state(db, cards[0]["id"]) == (True, None)
+    assert db.scalar(select(Delivery)) is None
+
+
+def test_patch_holds_only_the_approved_fixes(
+    user_client, fake, inline, fix_inline, validate_inline, db, tmp_path
+):
+    project_id, _, _ = approve_first(user_client, fake)
+    created = user_client.post(f"/api/projects/{project_id}/deliveries", json={"type": "PATCH"})
+    assert created.status_code == 201, created.text
+    patch = user_client.get(f"/api/projects/{project_id}/deliveries/{created.json()['id']}/patch")
+    assert "+    return int(x)" in patch.text
+    assert "int(y)" not in patch.text and "-    return eval(y)" not in patch.text
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app/a.py").write_bytes(TWO)
+    (tmp_path / "fix.patch").write_text(patch.text)
+    subprocess.run(["git", "apply", "fix.patch"], cwd=tmp_path, check=True)
+    result = (tmp_path / "app/a.py").read_text()
+    assert "int(x)" in result and "eval(y)" in result
+
+
+def _stored_archive(db, repo_id: int, tmp_path, name: str) -> tuple[str, dict]:
+    db.expire_all()
+    repo = db.get(LocalRepository, repo_id)
+    row = {c.name: getattr(repo, c.name) for c in LocalRepository.__table__.columns}
+    session = new_unit_of_work()
+    try:
+        dest = tmp_path / name
+        get_store(session).get_to(repo.archive_path, dest)
+    finally:
+        session.close()
+    return hashlib.sha256(dest.read_bytes()).hexdigest(), row
+
+
+def test_patch_leaves_the_upload_and_stored_archive_unchanged(
+    user_client, fake, inline, fix_inline, validate_inline, db, tmp_path
+):
+    project_id, repo_id, _ = approve_first(user_client, fake)
+    before = _stored_archive(db, repo_id, tmp_path, "before.zip")
+    created = user_client.post(f"/api/projects/{project_id}/deliveries", json={"type": "PATCH"})
+    assert created.status_code == 201, created.text
+    assert _stored_archive(db, repo_id, tmp_path, "after.zip") == before
+
+
+def test_patch_is_refused_after_a_newer_version(
+    user_client, fake, inline, fix_inline, validate_inline, db
+):
+    """FR9.18: the patch is against the scanned version; the stored archive is always the
+    latest, so a newer upload must stop it."""
+    project_id, repo_id, cards = approve_first(user_client, fake)
+    new_version(user_client, repo_id, {"app/a.py": TWO + b"\nx = 1\n"})
+    response = user_client.post(f"/api/projects/{project_id}/deliveries", json={"type": "PATCH"})
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "scan_outdated"
+    assert db.scalar(select(Delivery)) is None
+    assert fix_state(db, cards[0]["id"]) == (True, None)
+
+
+def test_patch_type_rules(
+    user_client, fake, inline, fix_inline, validate_inline, as_github, monkeypatch, db
+):
+    local_id, _, _ = approve_first(user_client, fake)
+    pr = deliver_pr(user_client, local_id)
+    assert pr.status_code == 422
+    assert pr.json()["detail"]["message"] == "Only GitHub projects create Pull Requests."
+
+    as_github(local_id)
+    gh = GitHubCalls(monkeypatch)
+    patch = user_client.post(f"/api/projects/{local_id}/deliveries", json={"type": "PATCH"})
+    assert patch.status_code == 422
+    assert patch.json()["detail"]["message"] == "Only local projects download patches."
+    assert gh.calls == [] and db.scalar(select(Delivery)) is None

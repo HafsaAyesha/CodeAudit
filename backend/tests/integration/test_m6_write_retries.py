@@ -100,7 +100,9 @@ def test_delivery_failure_leaves_fixes_approved(user_client, approved, db):
     response = deliver(user_client, project_id)
     assert response.status_code == 502
     assert response.json()["detail"]["message"] == (
-        "GitHub could not open the pull request (HTTP 503): Service unavailable."
+        "GitHub could not open the pull request (HTTP 503): Service unavailable. "
+        f"The branch {BRANCH} was created on GitHub. Delete it there or choose another branch "
+        "name before trying again."  # the branch was made before the PR failed (Phase 7B)
     )
     assert repo.posts("pull") == 2 and repo.pulls == []
     assert still_approved(db, fix_id) and db.scalar(select(Delivery)) is None
@@ -114,6 +116,40 @@ def test_unconfirmed_pr_is_reported_and_leaves_fixes_approved(user_client, appro
     assert response.status_code == 502
     assert "couldn't confirm it. Check the repository" in response.json()["detail"]["message"]
     assert repo.posts("pull") == 1
+    assert still_approved(db, fix_id) and db.scalar(select(Delivery)) is None
+
+
+# ------------------------------------------------------------------ a leftover branch (M6 Phase 7B)
+
+
+def test_branch_created_but_pr_failed_reports_branch_name(user_client, approved, db):
+    """The ref POST worked, then GitHub refused the PR. CodeAudit never deletes a branch, so
+    it names the branch it left behind."""
+    project_id, fix_id, repo = approved
+    repo.fail = {"pull": [resp(422, message="Validation Failed")]}
+    response = deliver(user_client, project_id)
+    assert response.status_code == 502
+    assert response.json()["detail"]["message"] == (
+        "GitHub could not open the pull request: Validation Failed. "
+        f"The branch {BRANCH} was created on GitHub. Delete it there or choose another branch "
+        "name before trying again."
+    )
+    assert repo.refs == {BRANCH: "c" * 40}  # left in place, not deleted
+    assert ("DELETE", "ref") not in repo.requests
+    assert still_approved(db, fix_id) and db.scalar(select(Delivery)) is None
+
+
+def test_unverified_branch_is_not_reported_as_ours(user_client, approved, db):
+    """The ref POST timed out and GitHub couldn't be read to check: the branch may or may not
+    exist, so CodeAudit doesn't claim it."""
+    project_id, fix_id, repo = approved
+    repo.fail = {"ref": ["timeout"]}
+    repo.unreadable = {"ref_get"}
+    response = deliver(user_client, project_id)
+    assert response.status_code == 502
+    message = response.json()["detail"]["message"]
+    assert "couldn't confirm it" in message
+    assert "was created on GitHub" not in message
     assert still_approved(db, fix_id) and db.scalar(select(Delivery)) is None
 
 
