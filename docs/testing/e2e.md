@@ -62,8 +62,29 @@ folders are git-ignored.
 - **No secrets.** GitHub, SMTP, LLM and Fernet settings are blank. The database password in the
   Compose file belongs to a throwaway local database.
 
-## Test data
+## Test data and cleanup
 
 Each test registers its own user with a unique email (`tests/e2e/support/users.ts`), so tests
-do not share accounts. Repository fixtures will be small committed ZIP files under
-`tests/e2e/fixtures/`. Tests run one at a time (`workers: 1`).
+do not share accounts or projects. E2E-04 to E2E-06 create their starting user, project and
+completed scan through the real API (`tests/e2e/support/api.ts`); the feature each test checks is
+done in the UI. Repository fixtures are small committed ZIP files under `tests/e2e/fixtures/`
+(see its README). Tests run one at a time (`workers: 1`).
+
+The E2E database and Redis live on tmpfs, so everything the tests create disappears with
+`npm run e2e:down`. Nothing is deleted while the stack is up: rerunning the tests only adds new,
+uniquely named users.
+
+## Tests
+
+| File | Workflow |
+|---|---|
+| `app.spec.ts` | Smoke: the frontend reaches the real API through the Vite proxy; signed-out users are sent to login |
+| `e2e-01-authentication.spec.ts` | Register, wrong password, log in, log out, protected pages redirect to login |
+| `e2e-02-repository-upload.spec.ts` | A ZIP without Python is rejected; a valid ZIP is uploaded and listed |
+| `e2e-03-scan-and-findings.spec.ts` | Create a project, run a real full scan, dashboard, findings, finding details |
+| `e2e-04-triage-and-export.spec.ts` | Ignore, Ignored filter, Reopen, CSV export |
+| `e2e-05-version-comparison.spec.ts` | Upload version 2, rescan, fixed finding marked Fixed, others stay Open |
+| `e2e-06-rule-configuration.spec.ts` | Disable CA-SEC-001, rescan, the rule no longer reports |
+
+Reports: `npx playwright show-report` opens `playwright-report/`. Failed tests keep a screenshot,
+a trace and a video under `test-results/`.

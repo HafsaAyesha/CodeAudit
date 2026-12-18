@@ -8,7 +8,7 @@ export function uniqueUser(label = 'user') {
   const id = `${Date.now()}-${randomUUID().slice(0, 8)}`
   return {
     fullName: `E2E ${label}`,
-    email: `e2e-${label}-${id}@example.test`,
+    email: `e2e-${label}-${id}@example.com`,
     password: E2E_PASSWORD,
   }
 }

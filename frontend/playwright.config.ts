@@ -28,7 +28,10 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: `npm run dev -- --host 127.0.0.1 --port ${E2E_FRONTEND_PORT} --strictPort`,
+    // --bypass-lock: Vite 8 refuses a second dev server for the same project, which would block
+    // these tests while a developer's own `npm run dev` runs (or one from the previous run is still
+    // exiting). --strictPort and reuseExistingServer: false still keep this server on 4173 only.
+    command: `npm run dev -- --host 127.0.0.1 --port ${E2E_FRONTEND_PORT} --strictPort --bypass-lock`,
     url: E2E_FRONTEND_URL,
     // Never reuse a server already on the port: it could be proxying to another backend.
     reuseExistingServer: false,
