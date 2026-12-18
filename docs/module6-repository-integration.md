@@ -354,3 +354,34 @@ Re-checked on 18 Dec 2026 after Phase 7B. Three gaps were filled, all tests only
   is now mapped next to the GitHub list's test.
 
 No bug found.
+
+## Local uploads and the version lifecycle (M6 Phase 3A)
+
+SRS 2.0 Table 2.6 (FR3.15 to FR3.21), Table 2.10 (FR4.11), Table 2.20 (ZIP Archive
+Received, ZIP Archive Rejected) and Table 2.21 (FR10.1, FR10.2); SDS 3.4.1.1 Activity 3.4,
+3.4.1.3 Sequence 3.15 and 3.5.6 `repository_versions`. The requirement-to-test table is the
+module docstring of `backend/tests/integration/test_local_repositories.py`.
+
+The limits, kept apart:
+
+| Limit | Value | Source | Classification |
+|---|---|---|---|
+| Extracted size | 50 MB | FR3.17 | SRS requirement |
+| Python files | 500 (at least one) | FR3.17 | SRS requirement |
+| Unique names per user | | FR3.17 | SRS requirement |
+| Compressed upload | 50 MB | SDS 3.5.6 `archive_size_bytes` (max 50 MB) | SDS design limit |
+| Entries | 20,000 (`UPLOAD_MAX_ENTRIES`) | Not in SRS 2.0 or SDS Chapter 3 | Engineering safeguard |
+| Links, devices, encryption, backslash paths, understated headers | rejected | Not named by the SRS | Engineering safeguards |
+| Path escape | rejected | FR10.2 business rule | SRS requirement |
+
+Re-checked on 18 Dec 2026 after Phase 7B. Every row of the docstring table names a real test.
+Two gaps were filled, tests only:
+
+- **SDS 3.5.6 stored sizes.** `test_version_row_records_the_sds_3_5_6_sizes` checks that a
+  version row holds the compressed size in `archive_size_bytes`, the sum of the files in
+  `extracted_size_bytes` and the `.py` count in `python_file_count`. Swapping the two sizes in
+  the service failed only this test.
+- **FR3.16 "visible only to the user who uploaded them"** is now mapped to the existing
+  cross-account tests.
+
+No bug found.

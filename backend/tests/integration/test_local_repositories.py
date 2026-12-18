@@ -13,7 +13,11 @@ FR3.15 start a project from a repository:
     with ?source=local&local=3).
 FR3.16 list fields (version, upload date, size, Python files, linked project):
     test_m6_uploads.py::test_local_repository_list_shows_the_fr3_16_fields;
-    test_upload_registers_version_1.
+    test_upload_registers_version_1;
+    test_version_row_records_the_sds_3_5_6_sizes (SDS 3.5.6 stored sizes).
+FR3.16 "visible only to the user who uploaded them":
+    test_users_cannot_see_or_touch_each_others_repositories;
+    test_m6_cross_account.py::test_second_user_lists_no_local_repositories.
 FR3.17 archive rules and names:
     SRS cases in tests/unit/test_archives.py (below) and through the API in
     test_m6_uploads.py::test_srs_rejection_cases_return_the_reason_and_store_nothing;
@@ -102,6 +106,20 @@ def upload(client, name="legacy-billing", data=GOOD, filename="repo.zip"):
         data={"name": name},
         files={"file": (filename, data, "application/zip")},
     )
+
+
+def test_version_row_records_the_sds_3_5_6_sizes(user_client, db):
+    """SDS 3.5.6 repository_versions: archive_size_bytes is the uploaded (compressed) file,
+    extracted_size_bytes the sum of its files, python_file_count the .py files. The two sizes
+    are different numbers and must not be swapped (FR3.17 limits the extracted size)."""
+    files = {"app/main.py": b"x = 1\n" * 2000, "app/util.py": b"y = 2\n", "README.md": b"r"}
+    data = zip_bytes(files)
+    assert upload(user_client, data=data).status_code == 201
+    version = db.scalar(select(RepositoryVersion))
+    assert version.archive_size_bytes == len(data)
+    assert version.extracted_size_bytes == sum(len(v) for v in files.values())
+    assert version.archive_size_bytes != version.extracted_size_bytes
+    assert version.python_file_count == 2
 
 
 def test_upload_registers_version_1(user_client, db):
