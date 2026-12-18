@@ -155,7 +155,7 @@ function FileList({ summary }: { summary: DeliverySummary }) {
       {summary.files.map((f) => (
         <div key={f.file} className="row small" style={{ marginBottom: 4 }}>
           <span className="mono">{f.file}</span>
-          <span style={{ color: 'var(--accent-fg)' }}>+{f.added}</span>
+          <span style={{ color: 'var(--success-fg)' }}>+{f.added}</span>
           <span style={{ color: 'var(--danger)' }}>−{f.removed}</span>
         </div>
       ))}
