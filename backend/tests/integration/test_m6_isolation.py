@@ -16,9 +16,13 @@ SEC-7 is tested separately, because a marker only shows that nothing ran, not wh
 went: escaping archives are rejected through the API and leave no file behind, the snapshot
 root is inside WORKSPACE_DIR, and M5 reads files only under the snapshot root.
 
-Worker paths not exercised here: the GitHub snapshot (its extraction uses the same
-``safe_extract``, covered by tests/unit/test_archives.py), the ARCHITECTURE, SE_STANDARDS and
-ML analysers, and M4's patch and Pull Request delivery.
+The GitHub snapshot is covered too (added 18 Dec 2026): a hostile repository downloaded from
+GitHub runs nothing during a full scan, an escaping GitHub download is refused and leaves no
+file and no workspace, and a GitHub snapshot root is inside WORKSPACE_DIR with M5 reading only
+under it. GitHub is faked; nothing touches a real repository.
+
+Worker paths not exercised here: the ARCHITECTURE, SE_STANDARDS and ML analysers, and M4's
+patch and Pull Request delivery.
 """
 
 import io
@@ -27,6 +31,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+import httpx
 import pytest
 from sqlalchemy import select
 
@@ -37,8 +42,11 @@ from app.business.transactions import UnitOfWork
 from app.core.config import get_settings
 from app.persistence.database.models import LocalRepository
 from app.persistence.filesystem import workspace as fs
+from app.persistence.github import client as github
 from app.persistence.repositories import projects as projects_repo
 from tests.integration.test_ai_fixes import add_key, fake, fix_inline  # noqa: F401
+from tests.integration.test_diff_scans import REPO, RepoGitHub, github_project
+from tests.integration.test_github import gh as gh  # noqa: F401  (fixture)
 from tests.integration.test_scans import findings, inline_real, scan  # noqa: F401
 from tests.integration.test_static_pipeline import coverage
 from tests.integration.test_validation import answer, latest, validate, validate_inline
@@ -319,3 +327,92 @@ def test_relative_import_above_the_root_reads_nothing_outside(
         assert index.get_import_graph().number_of_edges() == 0
     finally:
         snap.cleanup()
+
+
+# -------------------------------------------------------------- the GitHub snapshot
+
+TOP = "acme-labs-payments-service-aaaaaaa"  # GitHub's zipball puts everything in one folder
+
+
+class ZipballGitHub(RepoGitHub):
+    """The diff-scan fake, but the zipball is whatever the test sets."""
+
+    def __init__(self):
+        super().__init__()
+        self.zipball = b""
+
+    def __call__(self, request):
+        if request.url.path.startswith(f"/repos/{REPO}/zipball/"):
+            return httpx.Response(200, content=self.zipball)
+        return super().__call__(request)
+
+
+@pytest.fixture
+def zip_gh(gh):  # noqa: F811
+    fake = ZipballGitHub()
+    github.set_transport(httpx.MockTransport(fake))
+    return fake
+
+
+def _github_snapshot(client, db) -> snapshot_service.Snapshot:
+    project_id = github_project(client)
+    uow = UnitOfWork(db)
+    return snapshot_service.prepare(uow, projects_repo.get(uow, project_id))
+
+
+def test_github_snapshot_runs_no_repository_code(user_client, zip_gh, inline_real, db, tmp_path):
+    """CON-3 on the GitHub path: the same hostile files, downloaded from GitHub."""
+    markers_dir = tmp_path / "markers"
+    markers_dir.mkdir()
+    files, markers = hostile_repository(markers_dir)
+    zip_gh.zipball = zip_of({f"{TOP}/{name}": data for name, data in files.items()})
+    project_id = github_project(user_client)
+
+    result = scan(user_client, project_id, ["STATIC"])
+    assert result["status"] == "COMPLETED", result
+    assert ran(markers) == []
+    analysed = coverage(db, "STATIC")
+    for path in ("app/__init__.py", "app/boom.py", "setup.py", "conftest.py"):
+        assert analysed.get(path) == "ANALYSED", analysed
+
+
+@pytest.mark.parametrize("kind", list(ESCAPES))
+def test_escaping_github_download_is_refused_and_leaves_no_file(
+    user_client, zip_gh, isolated_dirs, tmp_path, db, kind
+):
+    """SEC-7 on the GitHub path: GitHub's archive is untrusted too."""
+    zip_gh.zipball = ESCAPES[kind]
+    with pytest.raises(snapshot_service.SnapshotError) as raised:
+        _github_snapshot(user_client, db)
+    assert str(raised.value) in (
+        "This archive contains unsafe file paths.",
+        "This archive contains links, which are not allowed.",
+    )
+    assert list(tmp_path.rglob("escape.py")) == []
+    assert not Path("/abs/escape.py").exists()
+    assert list(isolated_dirs["workspaces"].iterdir()) == []  # the workspace was removed
+
+
+def test_github_snapshot_root_is_inside_the_workspace_and_m5_reads_only_there(
+    user_client, zip_gh, isolated_dirs, db, monkeypatch
+):
+    zip_gh.zipball = zip_of({f"{TOP}/app/a.py": EVAL, f"{TOP}/app/pkg/b.py": b"y = 2\n"})
+    snap = _github_snapshot(user_client, db)
+    read = []
+    real_read = fs.read_bytes
+
+    def recording_read(path: Path) -> bytes:
+        read.append(Path(path))
+        return real_read(path)
+
+    monkeypatch.setattr(fs, "read_bytes", recording_read)
+    try:
+        assert snap.root.name == TOP
+        assert _inside(snap.root, snap.workspace)
+        assert _inside(snap.workspace, isolated_dirs["workspaces"])
+        index = build_index(snap.root, select_targets(snap.root, []).target_files)
+        assert {m.path for m in index.modules.values()} == {"app/a.py", "app/pkg/b.py"}
+        assert read and all(_inside(p, snap.root) for p in read), read
+    finally:
+        snap.cleanup()
+    assert not snap.workspace.exists()
