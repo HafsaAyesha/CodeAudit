@@ -760,8 +760,23 @@ def resolve_ref(installation_id: int, full_name: str, ref: str) -> str:
 @dataclass
 class ChangedFile:
     path: str
-    status: str  # added | modified | renamed | removed | ...
+    status: str  # added | modified | renamed | removed
+    previous_path: str | None  # the old path of a rename, else None
     added_lines: set[int]  # head-side lines added or changed by the diff
+
+
+# GitHub's other statuses, in the four FR10.5 names. "unchanged" entries are skipped.
+_STATUS = {
+    "added": "added",
+    "copied": "added",
+    "modified": "modified",
+    "changed": "modified",
+    "renamed": "renamed",
+    "removed": "removed",
+}
+
+# GitHub's API limit, not an SRS requirement: a comparison lists at most this many files.
+GITHUB_COMPARE_FILE_LIMIT = 300
 
 
 def added_lines(patch: str | None) -> set[int]:
@@ -788,29 +803,34 @@ def added_lines(patch: str | None) -> set[int]:
     return lines
 
 
-def compare(installation_id: int, full_name: str, base: str, head: str) -> list[ChangedFile]:
-    """Files changed between the merge base of base and head, and head (three-dot compare)."""
+def compare(
+    installation_id: int, full_name: str, base: str, head: str
+) -> tuple[list[ChangedFile], bool]:
+    """Files changed between the merge base of base and head, and head (three-dot compare).
+
+    Returns (files, possibly_truncated). GitHub's "Compare two commits"
+    (https://docs.github.com/en/rest/commits/commits#compare-two-commits): `per_page` and
+    `page` page the commits, not the files; the files list is only on the first page and
+    holds at most 300 changed files for the whole comparison. GitHub gives no "more files"
+    flag, so 300 or more entries may be incomplete, and fewer than 300 is the whole list.
+    One request is therefore enough, and it sends no paging parameters."""
     token = installation_token(installation_id)
-    files: list[ChangedFile] = []
     with _client(token) as client:
-        page = 1
-        while True:
-            r = _get(
-                client,
-                f"/repos/{full_name}/compare/{base}...{head}",
-                "compare revisions",
-                params={"per_page": 100, "page": page},
-            )
-            _not_found(r, "The revisions could not be compared.")
-            data = _check(r, "compare revisions")
-            batch = data.get("files") or []
-            files.extend(
-                ChangedFile(f["filename"], f.get("status", "modified"), added_lines(f.get("patch")))
-                for f in batch
-            )
-            if len(batch) < 100 or page >= 10:
-                return files
-            page += 1
+        r = _get(client, f"/repos/{full_name}/compare/{base}...{head}", "compare revisions")
+        _not_found(r, "The revisions could not be compared.")
+        data = _check(r, "compare revisions") or {}
+    entries = data.get("files") or []
+    files = [
+        ChangedFile(
+            f["filename"],
+            _STATUS[f.get("status", "modified")],
+            f.get("previous_filename"),
+            added_lines(f.get("patch")),
+        )
+        for f in entries
+        if f.get("status", "modified") in _STATUS
+    ]
+    return files, len(entries) >= GITHUB_COMPARE_FILE_LIMIT
 
 
 @dataclass

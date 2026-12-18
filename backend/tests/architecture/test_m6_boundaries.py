@@ -172,3 +172,16 @@ def test_the_pull_request_check_sees_through_aliases(tmp_path):
         "    return client.get(f'/repos/{full_name}/pulls/{n}')\n"
     )
     assert pull_list_functions(renamed) == {"open_prs"}
+
+
+# ------------------------------------------------- M6 Phase 6B: the change set is M6's
+
+SCAN_WORKFLOW = APP / "business" / "workflows" / "scan.py"
+CHANGES_SERVICE = APP / "business" / "services" / "repositories" / "changes.py"
+
+
+def test_change_set_is_built_in_m6():
+    """FR10.5 belongs to M6 (`services/repositories/changes.py`); the scan workflow (M7)
+    only derives its analysis targets from the result and never compares revisions itself."""
+    assert "compare" not in github_client_calls(SCAN_WORKFLOW)
+    assert "compare" in github_client_calls(CHANGES_SERVICE)  # the check sees real calls

@@ -14,12 +14,13 @@ from app.business.entities import Project, Scan, ScanAnalyserCoverage
 from app.business.rules.registry import get_analyser
 from app.business.services.analysis import aggregator, pr_comments, redaction, saved_index
 from app.business.services.analysis.base import AnalysisContext, config_hash
+from app.business.services.analysis.exclusions import is_excluded
 from app.business.services.analysis.index import build_index
 from app.business.services.analysis.snapshot import Snapshot, SnapshotError, prepare
+from app.business.services.repositories import changes as changes_service
 from app.business.services.scans.targets import select_targets
 from app.business.transactions import UnitOfWork
 from app.persistence.github import client as github
-from app.persistence.repositories import github_connections
 from app.persistence.repositories import projects as projects_repo
 from app.persistence.repositories import scans as scans_repo
 from app.persistence.static_tools.runner import ToolError
@@ -64,24 +65,23 @@ def fail(uow: UnitOfWork, scan_id: int, reason: str, warnings: list | None = Non
     uow.commit()
 
 
-def _changed_files(uow: UnitOfWork, project: Project, scan: Scan) -> dict[str, github.ChangedFile]:
-    conn = github_connections.for_user(uow, project.user_id)
-    if conn is None or conn.status != "CONNECTED":
-        raise SnapshotError("GitHub authorization required.")
-    try:
-        files = github.compare(
-            conn.installation_id,
-            project.github_repo_full_name or "",
-            scan.base_revision or "",
-            scan.head_revision or "",
-        )
-    except github.GitHubError as exc:
-        if exc.auth_failed:
-            conn.status = "INVALID"
-            github_connections.save(uow, conn)
-            uow.commit()
-        raise SnapshotError(f"GitHub error: {exc}") from exc
-    return {f.path: f for f in files if f.status != "removed" and f.path.endswith(".py")}
+# Statuses whose (new) path holds code to analyse. Removed files and the old path of a
+# rename are in the change set for M5, never analysis targets.
+ANALYSED_STATUSES = ("added", "modified", "renamed")
+
+
+def _analysis_targets(
+    changes: list[github.ChangedFile], exclusions: list[str]
+) -> dict[str, github.ChangedFile]:
+    """M7 decides what is analysed: added, modified and renamed Python files whose (new) path
+    is not excluded. Keyed by path, as PR comments (M13) look them up."""
+    return {
+        c.path: c
+        for c in changes
+        if c.status in ANALYSED_STATUSES
+        and c.path.endswith(".py")
+        and not is_excluded(c.path, exclusions)
+    }
 
 
 def _save_index(
@@ -135,7 +135,14 @@ def _run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None) -> None:
             snapshot = prepare(uow, project, ref=ref)
             selection = select_targets(snapshot.root, config["exclusions"])
             if diff:
-                changed = _changed_files(uow, project, scan)
+                changes = changes_service.changed_files(
+                    uow,
+                    project,
+                    scan.base_revision or "",
+                    scan.head_revision or "",
+                    config["exclusions"],
+                )
+                changed = _analysis_targets(changes, config["exclusions"])
         except SnapshotError as exc:
             fail(uow, scan.id, str(exc))
             return
