@@ -83,3 +83,92 @@ def test_snapshot_holds_no_target_selection():
         if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
     ]
     assert fields == ["workspace", "root", "revision", "source_type"]
+
+
+# ------------------------------------------------- M6 Phase 6A: open PRs are served by M6
+
+APP = Path(__file__).parents[2] / "app"
+SCANS_SERVICE = APP / "business" / "services" / "scans" / "scans.py"
+GITHUB_CLIENT = APP / "persistence" / "github" / "client.py"
+GITHUB_PACKAGE = "app.persistence.github"
+
+
+def pull_list_functions(client: Path) -> set[str]:
+    """Client functions that call GitHub's PR collection endpoint (`.../pulls`). Found from
+    the URL, not the name, so renaming a function inside M6 doesn't break the check."""
+    found = set()
+    for node in ast.walk(ast.parse(client.read_text(encoding="utf-8"))):
+        if not isinstance(node, ast.FunctionDef):
+            continue
+        for inner in ast.walk(node):
+            parts = inner.values if isinstance(inner, ast.JoinedStr) else [inner]
+            last = parts[-1] if parts else None
+            if (
+                isinstance(last, ast.Constant)
+                and isinstance(last.value, str)
+                and last.value.endswith("/pulls")
+            ):
+                found.add(node.name)
+    return found
+
+
+def github_client_calls(path: Path) -> set[str]:
+    """Names of `app.persistence.github` functions that `path` calls, through any import
+    form or alias: `from app.persistence.github import client as gh` then `gh.f()`,
+    `import app.persistence.github.client as c` then `c.f()`, or
+    `from app.persistence.github.client import f as g` then `g()`."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    modules: set[str] = set()  # local names bound to a module of the package
+    functions: dict[str, str] = {}  # local name -> function name in the package
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                if a.name.startswith(GITHUB_PACKAGE) and a.asname:
+                    modules.add(a.asname)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if node.module == GITHUB_PACKAGE:
+                modules.update(a.asname or a.name for a in node.names)
+            elif node.module.startswith(GITHUB_PACKAGE + "."):
+                for a in node.names:
+                    functions[a.asname or a.name] = a.name
+    called = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        f = node.func
+        if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name):
+            if f.value.id in modules:
+                called.add(f.attr)
+        elif isinstance(f, ast.Name) and f.id in functions:
+            called.add(functions[f.id])
+    return called
+
+
+def test_scans_service_does_not_list_pull_requests_itself():
+    """FR6.11 belongs to M6: the scans service (M7) asks
+    `github_connections.open_pull_requests`, which checks the connection and repository
+    access, instead of calling the GitHub client's PR list itself."""
+    listing = pull_list_functions(GITHUB_CLIENT)
+    assert "list_pull_requests" in listing  # the finder works on today's client
+    assert github_client_calls(SCANS_SERVICE) & listing == set()
+
+
+def test_the_pull_request_check_sees_through_aliases(tmp_path):
+    service = tmp_path / "s.py"
+    service.write_text(
+        "from app.persistence.github import client as gh\n"
+        "import app.persistence.github.client as c\n"
+        "from app.persistence.github.client import list_pull_requests as prs\n"
+        "def a(): gh.list_pull_requests(1, 'o/r', 'main')\n"
+        "def b(): c.get_pull_request(1, 'o/r', 2)\n"
+        "def d(): prs(1, 'o/r', 'main')\n"
+    )
+    assert github_client_calls(service) == {"list_pull_requests", "get_pull_request"}
+    renamed = tmp_path / "client.py"
+    renamed.write_text(
+        "def open_prs(client, full_name):\n"
+        "    return client.get(f'/repos/{full_name}/pulls')\n"
+        "def one(client, full_name, n):\n"
+        "    return client.get(f'/repos/{full_name}/pulls/{n}')\n"
+    )
+    assert pull_list_functions(renamed) == {"open_prs"}

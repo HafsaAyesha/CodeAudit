@@ -6,7 +6,7 @@ app.persistence.repositories.github_connections. This service joins them under M
 
 from dataclasses import dataclass
 
-from app.business.entities import GitHubConnection, User
+from app.business.entities import GitHubConnection, Project, User
 from app.business.exceptions import BusinessError, ErrorKind
 from app.business.transactions import UnitOfWork
 from app.persistence.github import client as github
@@ -154,6 +154,25 @@ def branches(uow: UnitOfWork, user: User, full_name: str) -> list[str]:
     try:
         found = github.ensure_repository(conn.installation_id, full_name)
         return github.list_branches(conn.installation_id, found.full_name)
+    except GitHubError as exc:
+        raise failure(uow, conn, exc) from exc
+
+
+def open_pull_requests(uow: UnitOfWork, project: Project) -> list[github.PullRequest]:
+    """FR6.11: open Pull Requests whose base is the project's branch (E6.6), for M7's
+    diff-aware scans. The connection and repository access are checked here, in M6."""
+    if project.source_type != "GITHUB":
+        raise BusinessError(
+            ErrorKind.INVALID, "validation_error", "Available for GitHub projects only."
+        )
+    conn = github_connections.for_user(uow, project.user_id)
+    if conn is None or conn.status != "CONNECTED":
+        raise BusinessError(ErrorKind.CONFLICT, "github_invalid", "GitHub authorization required.")
+    try:
+        repo = github.ensure_repository(
+            conn.installation_id, project.github_repo_full_name or "", project.github_repo_id
+        )
+        return github.list_pull_requests(conn.installation_id, repo.full_name, project.branch or "")
     except GitHubError as exc:
         raise failure(uow, conn, exc) from exc
 
