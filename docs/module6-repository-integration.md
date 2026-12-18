@@ -450,3 +450,55 @@ workflow and keep the fix cards `GENERATING`. M4's `workflows/fix_generation.py`
 and marks each live card Failed with a reason, so Retry is offered (SRS E9.3; SDS Figure 3.22:
 a suggestion is Generating until it becomes Ready or Failed). The workspace is still deleted;
 the indexing-fails test checks both.
+
+## Safe write retries and REL-3 to REL-6 re-check (M6 Phase 5B)
+
+SRS 2.0 Table 2.20, GitHub API Error or Rate Limit (FR10.6); Table 2.18 FR9.15 and FR9.16;
+FR17.9 (M13); Section 2.7.1 REL-3 to REL-6. Re-checked on 18 Dec 2026 after Phase 7B.
+
+| Behaviour | Classification | Tests |
+|---|---|---|
+| A write is retried at most once: a confirmed rate limit after the wait, an ambiguous failure only after GitHub shows nothing was made | SRS requirement (FR10.6) for the retry; checking first is our safeguard against duplicates | `tests/unit/test_github_retry.py` |
+| Only a branch, PR, review or comment that is provably ours is reused (`_our_branch`, `_our_pull`, `_our_review`, `_our_comment`; the hidden `codeaudit-scan:{id}` marker comes from M13) | Engineering safeguard; FR9.16 ("never pushes to an existing branch") | `test_github_retry.py`; `test_m6_write_retries.py` |
+| An existing branch is refused before any write | SRS requirement (FR9.15) | `test_pre_existing_branch_is_refused_before_any_write` |
+| A failed delivery leaves fixes Approved; a reconciled PR gives one Delivery | M4 contract with M6 | `test_delivery_failure_leaves_fixes_approved`, `test_reconciled_pr_gives_exactly_one_delivery` |
+| A failed comment is a warning; findings unchanged | SRS requirement (FR17.9, M13) | `test_review_list_unreadable_means_no_retry`; `test_diff_scans.py::test_comment_failure_is_a_warning` |
+| A failed scan changes no settings, earlier scans or finding statuses, and marks nothing Fixed | SRS requirement (REL-3) | `test_m6_reliability.py::test_failed_scan_changes_nothing_earlier` (snapshot, comparison, authorization, rate limit) |
+| The same for a failed validation, with its stage and reason saved (added 18 Dec 2026) | SRS requirement (REL-3, REL-4) | `test_failed_validation_changes_nothing_earlier` |
+| A failure is saved with stage and reason and shown within 10 seconds | SRS requirement (REL-4) | `test_github_failure_is_recorded_with_stage_and_reason`; Vitest `scans.test.tsx` "shows a GitHub failure reason on the next poll" (`POLL_MS` 5 s); validation and fix pages poll every 3 s |
+| A failed scan or validation restarts without re-entering settings | SRS requirement (REL-5) | `test_failed_scan_can_start_again_with_the_same_configuration`, `test_failed_validation_can_be_retried` |
+| With GitHub down, local uploads, local scans and findings still work | SRS requirement (REL-6, GitHub half) | `test_github_outage_breaks_only_github_operations` |
+
+**Gap filled.** REL-3 and REL-4 name validation jobs as well as scans, but only scans had a test
+that the earlier data stays as it was. The new test makes GitHub fail while a validation
+prepares the scanned code and checks the saved stage, reason and finish time, and that settings,
+scans, finding statuses and the fix card are unchanged.
+
+**Not covered here.** REL-6's LLM half (a provider outage) belongs to M4. The validation page's
+3-second poll is set by M4; its failed-run display has a Vitest test (E9.12) but no timing
+assertion.
+
+## PR listing and resolved revisions re-check (M6 Phase 6A)
+
+SRS 2.0 Table 2.12: FR6.11 ("list the repository's open Pull Requests whose base is the
+project's branch"), FR6.12 ("Base and head must differ and exist"), FR6.13; LI-7. Re-checked on
+18 Dec 2026 after Phase 7B.
+
+| Behaviour | Classification | Tests |
+|---|---|---|
+| Only open Pull Requests on the project's branch are listed; M6 checks the connection and repository access | SRS requirement (FR6.11); M6 serving M7 is the SDS module split | `test_pr_list_shows_only_open_prs_on_the_project_branch`, `test_pr_list_needs_a_github_project_and_a_valid_connection`; `test_m6_boundaries.py::test_scans_service_does_not_list_pull_requests_itself` |
+| Open Pull Requests past GitHub's first page of 100 are listed (added 18 Dec 2026) | SRS requirement (FR6.11) | `tests/unit/test_github_pull_list.py` |
+| Listing stops after 5 pages (500 Pull Requests) | Engineering safeguard, not an SRS limit | `test_listing_stops_after_five_pages` |
+| A closed PR or one on another base is refused at start | SRS requirement (FR6.11, FR6.13) | `test_closed_pr_or_other_base_is_refused_at_start` |
+| Base and head must exist and resolve to different commits; no scan row otherwise | SRS requirement (FR6.12) | `test_revisions_must_resolve_to_different_commits`, `test_missing_base_or_head_is_refused`, `test_missing_revision_creates_no_scan` |
+| The worker uses the SHAs saved at start | SDS Sequence 3.17 | `test_scan_uses_the_saved_shas_after_the_branch_moves` |
+| PR comments only in Pull Request mode | SRS requirement (FR6.13) | `test_revision_scan_never_posts_comments` |
+| Diff-aware scans are for GitHub projects only | SRS limitation (LI-7) | `test_local_projects_have_no_diff_aware`; Vitest `scans.test.tsx` (local project: Full only) |
+
+**Gap filled.** Every test only listed one page of Pull Requests, so nothing showed that a
+repository with more than 100 open Pull Requests lists them all. The new unit tests cover two
+pages, a full last page, and the 5-page cap; making the client stop after one page fails all
+three.
+
+**Prompt correction.** The prompt says a missing revision gives a 400; the code answers 422
+`github_error` with GitHub's message, as the section above records. Behaviour unchanged.

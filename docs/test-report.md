@@ -275,6 +275,10 @@ FR3.15 to FR3.21, FR10.1, FR10.2 and FR4.11 (Phase 3A, 18 Dec 2026): the docstri
 
 FR3.18 and PER-3 (Phase 3B, 18 Dec 2026): four Vitest tests in `LocalReposTab.test.tsx` drive the upload progress callback and show the bar at 25% and 75% (or the version button at "Uploading 50%"), then the success message and the new repository or version, or the exact rejection reason with the previous state kept. `test_per3_validation_starts_within_5_seconds_of_the_final_part` (marker `benchmark`, local and database storage) uploads a 48 MB archive in 4 MB parts and measures from the end of the last part to the start of `inspect_archive`: 0.063 s (local) and 0.316 s (database) against the 5 s limit; validation itself took about 0.02 s. It runs in the normal suite; `pytest -m benchmark -s` prints the times. No app code changed.
 
+REL-3 to REL-6 on GitHub failures (Phase 5B, re-checked 18 Dec 2026): `tests/integration/test_m6_reliability.py` fails GitHub during a scan (snapshot, comparison, authorization, rate limit after the retry) and, since the re-check, during a validation (`test_failed_validation_changes_nothing_earlier`). Each failed job is saved with its stage, reason and finish time, and settings, earlier scans, finding statuses and fix cards stay unchanged; nothing is marked Fixed. A failed scan or validation restarts with the same configuration (REL-5), and with GitHub down local uploads, local scans and findings still work (REL-6, GitHub half only; the LLM half belongs to M4). Safe write retries: `tests/unit/test_github_retry.py` and `tests/integration/test_m6_write_retries.py`.
+
+FR6.11 to FR6.13 and LI-7 (Phase 6A, re-checked 18 Dec 2026): the PR list, the resolved-revision checks and the saved SHAs are tested in `tests/integration/test_diff_scans.py`. Since the re-check, `tests/unit/test_github_pull_list.py` shows open Pull Requests past GitHub's first page of 100 are listed; the 5-page (500) stop is our safeguard.
+
 | Requirement | Description | Result |
 | --- | --- | --- |
 | FR10.1 | The system shall check, extract and register an uploaded ZIP archive in isolated storage. | Implemented, tests pass (GitHub API mocked) |
