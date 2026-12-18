@@ -1,6 +1,82 @@
 # Module 6: Repository Integration
 
-This document grows with the M6 plan; Phase 8 completes it.
+Phase 8 (18 Dec 2026) completes this document. The first three sections are the summary: the
+contracts M6 offers, the eight M6 events of SRS 2.0 Table 2.20 with their Table 2.21
+requirements, and the open dependencies. The phase sections after them hold the detail and the
+evidence for each part.
+
+Sources: SRS 2.0 Tables 2.20 and 2.21 (FR10.1 to FR10.8), Section 2.7 (REL-3 to REL-6,
+SEC-1 to SEC-7), CON-3; SDS Chapter 3 Figures 3.14 to 3.19 and Section 3.5. Neither document
+has a revision history; the copies in the project files are treated as the latest approved.
+
+## M6 contracts (Phase 8)
+
+Every M6 public business interface, who calls it, and what it promises. "Saves" lists every
+database or storage write; GitHub calls go only through `app/persistence/github/client.py`.
+
+| Contract | Callers | Input | Output | Errors | Saves | Workspace |
+|---|---|---|---|---|---|---|
+| `github_connections.link_installation`, `refresh_repositories`, `branches`, `revoke` (Fig. 3.14) | M6 routes | user, one-time state and installation; or a repository name | connection, repository list or branch names | `BusinessError`: forged or foreign state, not connected, not granted; GitHub errors through `failure()` | `GitHubConnection` (status, account, `repository_count`, refresh time); revoke deletes it | none |
+| `github_connections.open_pull_requests(uow, project)` | M7 `scans.pull_requests` | a GitHub project | open PRs whose base is the project's branch (up to 5 pages of 100) | not a GitHub project; not connected or Invalid; GitHub error (auth failure marks Invalid) | connection marked Invalid on an auth failure only | none |
+| `github_connections.failure(uow, conn, exc)` | M2 projects, M7 scans, M4 deliveries | a `GitHubError` | a `BusinessError` with GitHub's reason | n/a | marks the connection Invalid when GitHub refused the installation (FR10.7) | none |
+| `local_repositories.create`, `add_version`, `delete`; `uploads.start_upload`, `put_part`, `assemble` (Fig. 3.15) | M6 routes | archive (one request or parts), name | repository with its versions | `ArchiveRejected` reason (FR10.2); name taken; linked repository can't be deleted | `LocalRepository`, `RepositoryVersion`, the latest archive in Repository Storage; a new version replaces the old archive and cancels unfinished fix work through M4 (FR3.19) | a temporary extraction folder, removed on every outcome |
+| `snapshot.prepare(uow, project, ref=None)` (Figs. 3.16 to 3.19) | M7 scan, M4 fix generation and validation | project; a commit SHA, or None for the branch head; local projects always use the latest version | `Snapshot(workspace, root, revision, source_type)` | `SnapshotError` with the reason (missing archive, GitHub refusal, size limits, unsafe archive) | none | a new `scan-*` folder per job; removed by `prepare()` itself on error, otherwise by the caller's `finally: snapshot.cleanup()` |
+| `changes.changed_files(uow, project, base, head, exclusions)` (Fig. 3.17) | M7 scan | saved base and head SHAs, the scan's exclusions | every change: `ChangedFile(path, status, previous_path, added_lines, has_patch)`, with the rename/exclusion rules | `SnapshotError`: not connected, GitHub refusal, 300 or more files (GitHub's limit; the scan fails rather than use a list that may be cut) | connection marked Invalid on an auth failure only | none |
+| `client.post_review(..., marker=)` | M13 `pr_comments.post` only | review body, inline comments, the scan marker | `PostedReview` ids | `GitHubError`; a 422 falls back to one issue comment; an ambiguous failure is reconciled, never duplicated | nothing: M13 saves `PrComment` | none |
+| `client.branch_exists`, `file_at`, `ensure_repository`, `create_fix_pull_request` | M4 `deliveries` only | scanned SHA, branch, title, file contents | `CreatedPull(number, url)` | `GitHubError` with `http_status`, GitHub's message and `branch_created`; ambiguous failures reconciled | nothing: M4 saves `Delivery` | none |
+| Stored archive read (`file_store`) | M4 local patch | the project's latest version | archive bytes (read-only) | missing archive | nothing | none |
+
+**Call direction.** M7, M4 and M13 call M6; M6 calls no other module's services except M4's
+`cancel_for_new_version` on a new upload (FR3.19, the SDS 3.15 sequence). M6 never decides
+finding eligibility, approves fixes, or saves `PrComment` or `Delivery`
+(`tests/architecture/test_m6_boundaries.py`).
+
+**Changed contracts in Phase 8.** None. Earlier today the owner added `ChangedFile.has_patch`
+and the `PR_COMMENTS_SKIPPED` warning (PR 84).
+
+**M5 integration (FR11.4).** M5 does not read `removed` entries or `previous_path`: the
+incremental index is built from the snapshot's walk, so a removed file or a rename's old path is
+simply not there, and only the M6 analysis targets are re-parsed against the saved index.
+`test_m6_end_to_end.py::test_change_set_feeds_the_incremental_index` checks the hand-over with
+modified, added, removed, renamed and excluded files together.
+
+## The eight M6 events (Table 2.20) and Table 2.21
+
+| Event | Requirement | Response in the code | Evidence |
+|---|---|---|---|
+| ZIP Archive Received | FR10.1 | check, extract, register; a new version cancels unfinished fix work (FR3.19) | `test_local_repositories.py` (FR3.15 to FR3.21 table); `test_archives.py` |
+| ZIP Archive Rejected | FR10.2 | delete the archive and extracted files, return the reason; nothing created, previous version unchanged | `test_m6_uploads.py::test_srs_rejection_cases_return_the_reason_and_store_nothing`, `test_rejected_new_version_changes_nothing` |
+| GitHub Snapshot Requested | FR10.3 | installation token, download at the selected commit, per-job workspace | `test_m6_workspaces.py` snapshot tests; `test_m6_isolation.py`; `test_m6_end_to_end.py::test_github_project_from_scan_to_pull_request` |
+| Local Snapshot Requested | FR10.4 | copy the latest version into a per-job workspace; missing version fails the job | `test_local_snapshot_uses_the_latest_version`, `test_missing_local_archive_fails_with_a_clear_reason` |
+| Revision Comparison Requested | FR10.5 | changes between base and head, classified, excluded files dropped; revision not found fails the scan; no Python change completes without analysis | `tests/unit/test_changes.py`; `test_diff_scans.py`; `test_change_set_feeds_the_incremental_index` |
+| GitHub API Error or Rate Limit | FR10.6 | retry once, within the job's time limit; writes only after checking GitHub | `test_github_errors.py`, `test_github_retry.py`, `test_m6_write_retries.py` |
+| GitHub Authorization Invalid | FR10.7 | mark the connection Invalid, fail the job with the reason, ask to authorize again; kept apart from rate limits and temporary failures | `test_github.py` State 3.25 tests; `test_installation_refused_while_scan_queued_fails_the_scan_and_changes_nothing`; `test_github_errors.py` classification |
+| Workflow Ended | FR10.8 | delete the workspace on every outcome; a failed cleanup is logged and retried; uploaded archives stay | `test_m6_workspaces.py`; `test_validation_cancelled_by_a_new_version_still_removes_its_workspace` |
+
+Reliability and security with these events: REL-3 to REL-6 in "Safe write retries and REL-3 to
+REL-6 re-check"; SEC-1 in "Cross-account access"; SEC-2 to SEC-4 in "GitHub credentials and
+HTTPS"; CON-3 and SEC-7 in "No repository code runs".
+
+**Workspace and storage lifecycle.** Job workspaces are `scan-*` folders under `WORKSPACE_DIR`,
+one per scan, validation or fix generation, deleted when the job ends whatever the outcome
+(success, failure, timeout, or cancellation by a new version). A worker killed mid-job can't run
+its `finally`; the start-up sweep removes folders older than 45 minutes (our safeguard, not the
+FR10.8 mechanism). Repository Storage keeps only the latest archive of each local repository and
+the saved index; neither is touched by workspace cleanup.
+
+## Open dependencies and limits (Phase 8)
+
+- **M4 (found in Phase 8, not changed here):** a validation that a new version cancels while it
+  is running is saved as Completed when the worker finishes, over the cancellation. Approval is
+  still refused because the scan is outdated, and the workspace is deleted. The fix belongs in
+  `workflows/fix_validation.py`.
+- **Not verified against live GitHub:** every GitHub behaviour here is tested against fakes
+  built from GitHub's REST documentation: the compare `files` cap of 300, the missing `patch`
+  for large diffs, secondary rate-limit headers, the review fallback on 422, and reconciliation
+  after a lost answer. No test calls real GitHub.
+- **Cross-module security gaps** (SEC-1 on other modules' routes, SEC-2 to SEC-4 for passwords
+  and LLM keys, CON-3 for the other analysers, REL-6 for LLM outages) are handled in their own
+  thread, not in M6.
 
 ## M6/M7 boundary (M6 Phase 4A)
 
