@@ -323,13 +323,13 @@ to stay inside the target folder.
 | A hostile local repository (setup.py, conftest.py, site/user customize, `.pth`, package, plugin, and pylint/mypy config with plugins and init hooks) runs nothing during upload, snapshot, M5 indexing and real STATIC | `test_scan_runs_no_repository_code_or_tool_configuration` | SRS requirement (CON-3) |
 | The same during M4 fix validation | `test_validation_runs_no_repository_code` | SRS requirement (CON-3) |
 | The same repository downloaded from GitHub runs nothing during a full scan | `test_github_snapshot_runs_no_repository_code` (added 18 Dec 2026) | SRS requirement (CON-3) |
-| Escaping uploads (`../`, absolute, backslash, symlink, device) are refused through the API, as a repository and as a version, and leave no file | `test_escaping_archive_is_rejected_and_leaves_no_file` | SRS requirement (SEC-7, FR10.2); links and devices are our safeguards |
-| The same entries in a GitHub download are refused, leave no file and no workspace | `test_escaping_github_download_is_refused_and_leaves_no_file` (added 18 Dec 2026) | SRS requirement (SEC-7, FR10.3) |
-| Snapshot roots are inside `WORKSPACE_DIR`, and M5 reads only under the root, for local and GitHub projects | `test_snapshot_root_is_inside_the_workspace_and_m5_reads_only_there`, `test_github_snapshot_root_is_inside_the_workspace_and_m5_reads_only_there` | SRS requirement (SEC-7) |
+| Escaping uploads (`../`, absolute, backslash, symlink, device) are refused through the API, as a repository and as a version, and leave no file | `test_escaping_archive_is_rejected_and_leaves_no_file` | FR10.2 (SRS requirement: reject, delete, give the reason); SEC-7 security outcome; SDS archive-handling design. The five entry kinds are coverage examples and safeguards, not five separate SRS requirements |
+| The same entries in a GitHub download are refused, leave no file and no workspace | `test_escaping_github_download_is_refused_and_leaves_no_file` (added 18 Dec 2026) | SEC-7 and FR10.3 (SRS requirements); FR10.8 for the workspace removal. The entry kinds are coverage examples |
+| Snapshot roots are inside `WORKSPACE_DIR`, and M5 reads only under the root, for local and GitHub projects | `test_snapshot_root_is_inside_the_workspace_and_m5_reads_only_there`, `test_github_snapshot_root_is_inside_the_workspace_and_m5_reads_only_there` | SEC-7 (SRS requirement) and SDS 3.5 (design) |
 | A relative import climbing above the root reads nothing outside | `test_relative_import_above_the_root_reads_nothing_outside` | SRS requirement (SEC-7) |
-| Business code uses no `httpx`, `zipfile`, `shutil`, `tempfile`, `os`, `importlib`, `subprocess` or `open()` | `tests/architecture/test_layers.py::test_every_module_follows_the_layer_rules`, `::test_business_does_no_direct_file_io` | Owner-approved architecture |
+| Business code uses no `httpx`, `zipfile`, `shutil`, `tempfile`, `os`, `importlib`, `subprocess` or `open()` | `tests/architecture/test_layers.py::test_every_module_follows_the_layer_rules`, `::test_business_does_no_direct_file_io` | Owner-approved architecture rule; not a direct CON-3 or SDS 3.5 requirement |
 | M6 routers import only M6 services, entities, exceptions and transactions | `tests/architecture/test_m6_boundaries.py::test_m6_routers_use_only_m6_services` | Owner-approved architecture (`MODULE_LAYER_MAPPING.md`, not named by the SDS) |
 
-What the markers prove: none of these CodeAudit paths ran or loaded the files. They don't
+Classifications follow the owner's review of 18 Dec 2026. What the markers prove: none of these CodeAudit paths ran or loaded the files. They don't
 prove that every possible way of loading Python is impossible. Not exercised: the
-ARCHITECTURE, SE_STANDARDS and ML analysers, and M4's patch and Pull Request delivery.
+ARCHITECTURE, SE_STANDARDS and ML analysers, and M4's patch and Pull Request delivery. These results don't show that every analyser and workflow is isolated.
