@@ -306,7 +306,7 @@ Tests: backend test_scans.py.
 | --- | --- | --- |
 | FR12.1 | The system shall queue full and diff-aware scan jobs, with their selected analysers, on a worker separate from the API process. | Implemented, tests pass |
 | FR12.2 | The system shall queue fix-validation jobs on the same worker. | Implemented, tests pass |
-| FR12.3 | The system shall determine a job's target files from the project configuration and exclusions, and reject repositories over the size limit. | Implemented, tests pass |
+| FR12.3 | The system shall determine a job's target files from the project configuration and exclusions, and reject repositories over the size limit. | Implemented, tests pass (`tests/unit/test_targets.py`; since 18 Dec 2026 also a repository exactly at both limits is accepted) |
 | FR12.4 | The system shall run the analysis modules selected for the scan from those enabled for the project. | Implemented, tests pass |
 | FR12.5 | The system shall record each analyser's status and duration. | Implemented, tests pass |
 | FR12.6 | The system shall record an analyser failure separately from findings and allow the other analysers to complete. | Implemented, tests pass |
