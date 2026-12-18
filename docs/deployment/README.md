@@ -54,7 +54,9 @@ connection is direct, and the image's start command runs `alembic upgrade head` 
 starts. `backend/.env.example` lists the same variables with local defaults.
 
 With `ENVIRONMENT=production` the API and worker refuse to start if `FRONTEND_URL`, any
-`CORS_ORIGINS` entry, `GITHUB_API_URL` or `GITHUB_WEB_URL` is not an `https://` address (SEC-2).
+`CORS_ORIGINS` entry, `GITHUB_API_URL`, `GITHUB_WEB_URL`, `GEMINI_API_URL`, `OPENAI_API_URL` or
+`ANTHROPIC_API_URL` is not an `https://` address (SEC-2, CI-2). The three LLM addresses default
+to the providers' own `https://` endpoints, so they only matter if you override them.
 The error names the setting. Leaving `CORS_ORIGINS` unset in production fails too, because its
 default is `http://localhost:5173`: set it to empty or to the frontend URL.
 

@@ -284,7 +284,7 @@ module, with test files). Summary:
 | REL-3 failed jobs change nothing | Verified | scan and validation tests (`test_m6_reliability.py`: GitHub failures during a scan or a validation) |
 | REL-4 failure shown within 10 s | Implemented | Recorded with stage and reason; UI polls every 5 s (CI-5) |
 | REL-5 retry without re-entering config | Implemented | Start Scan reuses project config |
-| REL-6 GitHub/LLM outage isolated | Implemented | Not tested as a dedicated case |
+| REL-6 GitHub/LLM outage isolated | Verified | GitHub: `test_m6_reliability.py` (M6 Phase 5B). LLM providers (18 Dec 2026, `test_llm_outage.py`): refused connections and timeouts through the real adapters fail only fix generation (one retry, reason, both attempts recorded, keys stay Verified) and key saving; scans, findings, exports, settings, validation, patch delivery, profile and uploads work and call no provider |
 | USE-1 to USE-3 interaction counts | Implemented | Not measured in a usability test |
 | USE-4 field errors keep values | Implemented | Form tests |
 | USE-5 confirm destructive actions | Implemented | `ConfirmButton` |
@@ -298,13 +298,13 @@ module, with test files). Summary:
 | PER-5 300 files, 4 analysers, 10 min | Not Met: measured locally, 3 of 4 analysers | 13 Dec 2026: 300 generated files in 15.1 s on Python 3.12.3 in the development container; ML skipped (no model). The acceptance run on the OE-6 worker has not been made. docs/module8-static-analysis.md section 7 |
 | PER-6 export 2,000 findings within 5 s | Not measured | |
 | BO-3 80% recall, at most 10% FPR (STATIC) | Not Met (owner decision 13 Dec 2026: fix rules later, re-test on a new held-out split; Phase 12 corrections made; CA-BUG-008 expanded with an AST definite-assignment check; new held-out split still needed) | 13 Dec 2026 final run on fresh held-out split v2 (484 files, Python 3.12.3): overall recall 95.45% (231/242), FPR 0.11% (12/11,374); CA-BUG-008 50% and CA-REL-003 70% below the recall target. docs/module8-bo3-report.md |
-| SEC-1 no cross-account access | Partly verified | Module 1 endpoints fully covered (Phases 9 and 10: profile, settings, GitHub, local repositories, upload IDs, provider keys, project handoff); projects covered; M6 routes covered (M6 Phase 1A, 17 Dec 2026, `test_m6_cross_account.py`: every GitHub, local repository, upload, pull request and folder route, guessed ids, no leak found); scans, findings, fixes, validations not yet swept |
-| SEC-2 TLS everywhere | Implemented | Vercel HTTPS, `rediss://`, providers over HTTPS. M6 Phase 1B (17 Dec 2026): production settings refuse any `http://` `FRONTEND_URL`, `CORS_ORIGINS` entry, `GITHUB_API_URL` or `GITHUB_WEB_URL` (`config.py`); cookies are `Secure` in production (tested). TLS versions (CI-1, CI-2) come from the hosts, not our code |
-| SEC-3 secrets unreadable in DB | Implemented | argon2 hashes, Fernet for keys and tokens. M6 GitHub path verified (Phase 1B, `test_m6_credentials.py`): no App key, client secret, JWT, installation token, OAuth token or download token in any table, log line or traceback; `github_connections` columns pinned; no real token or key in committed files (`test_committed_credentials.py`). Backups copy the database, so they hold none either |
-| SEC-4 keys never returned | Implemented | Provider endpoints return only status and the last four characters. M6 GitHub path verified (Phase 1B): no GitHub credential in any response, redirect or error across connect, repositories, branches, project, folders, pull requests, full and PR scans (with PR review) and revoke |
+| SEC-1 no cross-account access | Partly verified | Module 1 endpoints fully covered (Phases 9 and 10: profile, settings, GitHub, local repositories, upload IDs, provider keys, project handoff); projects covered; M6 routes covered (M6 Phase 1A, 17 Dec 2026, `test_m6_cross_account.py`: every GitHub, local repository, upload, pull request and folder route, guessed ids, no leak found); projects, settings, scans, findings, exports, fixes, validations, deliveries, provider keys and running jobs covered (18 Dec 2026, `test_cross_account.py`: owner's ids, guessed ids, and the second user's own project with the owner's child ids; no leak found). Every API route that takes a user resource is now swept |
+| SEC-2 TLS everywhere | Implemented | Vercel HTTPS, `rediss://`, providers over HTTPS. M6 Phase 1B (17 Dec 2026): production settings refuse any `http://` `FRONTEND_URL`, `CORS_ORIGINS` entry, `GITHUB_API_URL` or `GITHUB_WEB_URL` (`config.py`); cookies are `Secure` in production (tested). 18 Dec 2026: `GEMINI_API_URL`, `OPENAI_API_URL` and `ANTHROPIC_API_URL` added to the check (CI-2). TLS versions (CI-1, CI-2) come from the hosts, not our code |
+| SEC-3 secrets unreadable in DB | Implemented | argon2 hashes, Fernet for keys and tokens. M6 GitHub path verified (Phase 1B, `test_m6_credentials.py`): no App key, client secret, JWT, installation token, OAuth token or download token in any table, log line or traceback; `github_connections` columns pinned; no real token or key in committed files (`test_committed_credentials.py`). Backups copy the database, so they hold none either. Passwords and LLM keys verified (18 Dec 2026, `test_llm_credentials.py`): Argon2 hashes and Fernet tokens; no password, key or Fernet key in any table or log across register, password change and reset, three providers and every fix failure kind |
+| SEC-4 keys never returned | Implemented | Provider endpoints return only status and the last four characters. M6 GitHub path verified (Phase 1B): no GitHub credential in any response, redirect or error across connect, repositories, branches, project, folders, pull requests, full and PR scans (with PR review) and revoke. LLM keys verified (18 Dec 2026, `test_llm_credentials.py`): a provider's echoed key no longer reaches fix cards or `llm_requests` (`without_key()`, our safeguard) |
 | SEC-5 5 passwords per 15 min | Verified | test_auth lockout tests |
 | SEC-6 code only sent on fix request | Implemented | Bounded context in `app/fixes/context.py` |
-| SEC-7 repo code can't run | Implemented | Isolated tool subprocesses, empty configs, ZIP checks. M6 Phase 1C (17 Dec 2026, `test_m6_isolation.py`): a hostile repository (`setup.py`, `conftest.py`, `sitecustomize.py`, `usercustomize.py`, `.pth`, a package, and `pyproject.toml`/`setup.cfg`/`.pylintrc`/`mypy.ini` asking Pylint and mypy for a repository plugin and init hook) runs nothing through upload, snapshot, M5, real STATIC and M4 validation (CON-3); escaping archives (`..`, absolute, backslash, symlink, device entries) are rejected through the API as new repositories and versions and leave no file; the snapshot root is under WORKSPACE_DIR and M5 reads only under it. Not exercised: GitHub snapshot extraction through the API (same `safe_extract`), ARCHITECTURE, SE_STANDARDS, ML, M4 delivery |
+| SEC-7 repo code can't run | Implemented | Isolated tool subprocesses, empty configs, ZIP checks. M6 Phase 1C (17 Dec 2026, `test_m6_isolation.py`): a hostile repository (`setup.py`, `conftest.py`, `sitecustomize.py`, `usercustomize.py`, `.pth`, a package, and `pyproject.toml`/`setup.cfg`/`.pylintrc`/`mypy.ini` asking Pylint and mypy for a repository plugin and init hook) runs nothing through upload, snapshot, M5, real STATIC and M4 validation (CON-3); escaping archives (`..`, absolute, backslash, symlink, device entries) are rejected through the API as new repositories and versions and leave no file; the snapshot root is under WORKSPACE_DIR and M5 reads only under it. GitHub snapshot covered in the Phase 1C re-check. ARCHITECTURE, SE_STANDARDS, ML (real preprocessing, stub model) and M4 patch and PR delivery covered (18 Dec 2026, `test_analyser_isolation.py`): no marker, the repository's pycodestyle/Vulture/Radon configuration is not used, no file outside the configured folders |
 | UI-6 toasts close after 5 s, errors dismissable | Not implemented | `Alert` is inline and static |
 | UI-7 Enter submits, Esc closes dialogs | Partly | Esc missing on Request AI Fix dialog and Export popover |
 | UI-9 text separate from code | Not implemented | Interface strings are inline in components |
@@ -327,15 +327,17 @@ module, with test files). Summary:
 ## J. Remaining work
 
 **Critical**
-1. SEC-1: cross-account tests for every endpoint that takes a project, scan, finding, upload,
-   suggestion or validation ID.
+1. ~~SEC-1: cross-account tests for every endpoint that takes a project, scan, finding, upload,
+   suggestion or validation ID.~~ Done 18 Dec 2026 (`test_m6_cross_account.py`,
+   `test_cross_account.py`).
 2. Deploy the worker (backlog, owner's call; needs Railway access).
 
 **High**
 3. Measure PER-2, PER-5 and PER-6 with generated data and fix what misses.
 4. UI-6 notifications (success closes after 5 s, errors dismissable) and UI-7 Esc on the
    remaining dialogs.
-5. REL-6: tests for GitHub or LLM outage leaving other features usable.
+5. ~~REL-6: tests for GitHub or LLM outage leaving other features usable.~~ Done 18 Dec 2026
+   (`test_m6_reliability.py`, `test_llm_outage.py`).
 
 **Medium**
 6. UI-9: move interface text into message files.

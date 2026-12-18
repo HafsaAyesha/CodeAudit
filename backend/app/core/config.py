@@ -97,8 +97,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _https_in_production(self) -> "Settings":
-        """SEC-2: in production every address the browser or GitHub traffic uses is HTTPS.
-        Development and test keep http://localhost."""
+        """SEC-2, CI-2: in production every address the browser, GitHub or LLM provider
+        traffic uses is HTTPS. Development and test keep http://localhost."""
         if self.environment != "production":
             return self
         urls = [
@@ -106,6 +106,9 @@ class Settings(BaseSettings):
             *(("CORS_ORIGINS", origin) for origin in self.cors_origin_list),
             ("GITHUB_API_URL", self.github_api_url),
             ("GITHUB_WEB_URL", self.github_web_url),
+            ("GEMINI_API_URL", self.gemini_api_url),
+            ("OPENAI_API_URL", self.openai_api_url),
+            ("ANTHROPIC_API_URL", self.anthropic_api_url),
         ]
         for name, url in urls:
             if not url.startswith("https://"):
