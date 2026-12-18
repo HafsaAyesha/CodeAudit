@@ -4,8 +4,9 @@ Activity 3.3, Sequence 3.14, State 3.25. The GitHub API is a fake (``FakeGitHub`
 Requirement -> tests. Tests without a file name are in this file. "Vitest" names a test in
 frontend/src/presentation/pages/settings/GitHubTab.test.tsx unless another file is named.
 
-FR3.7 permissions shown:
+FR3.7 permissions shown (the exact list is SI-1.4):
     test_not_connected_state_lists_permissions; test_permissions_match_the_app_declaration;
+    test_permissions_are_exactly_those_of_si_1_4;
     Vitest "shows the requested permissions and Authorize when not connected".
 FR3.8 authorization with a one-time state:
     test_callback_links_installation_after_verifying_user_access; test_state_is_single_use;
@@ -34,8 +35,9 @@ FR3.12 only accessible repositories:
     test_repository_list_shows_only_accessible_repositories;
     test_public_repository_not_granted_is_refused;
     test_removed_repository_blocks_its_project_only; test_list_repositories_and_branches.
-FR3.13 search:
-    Vitest "filters repositories and says when nothing matches".
+FR3.13 search (GitHub and local lists):
+    Vitest "filters repositories and says when nothing matches (E3.17)";
+    Vitest LocalReposTab.test.tsx "filters by name and says when nothing matches (FR3.13)".
 FR3.14 refresh:
     test_refresh_updates_count_and_time; test_refresh_after_a_failed_list_fills_the_count;
     test_refresh_network_error_is_a_github_error_not_a_500;
@@ -77,6 +79,9 @@ State 3.25 (GitHub Connection) transition -> test:
     Invalid -> removed (revoke): test_state_invalid_to_removed_on_revoke
     Connected -> removed (account deletion): test_state_removed_on_account_deletion
         (cross-module: FR3.6, M1 with M6)
+    Invalid -> removed (account deletion): test_state_invalid_removed_on_account_deletion
+        (cross-module; SDS 3.4.1.4: "Revoking the authorization or deleting the account
+        removes it", from either state)
 """
 
 from urllib.parse import parse_qs, urlparse
@@ -761,6 +766,28 @@ def test_state_removed_on_account_deletion(user_client, gh, db):
     response = user_client.post("/api/me/delete", json={"password": "Secret123"})
     assert response.status_code == 204
     assert _status(db) is None
+
+
+def test_state_invalid_removed_on_account_deletion(user_client, gh, db):
+    """State 3.25: deleting the account removes the connection from Invalid too
+    (cross-module: FR3.6, M1 with M6)."""
+    connect(user_client)
+    _invalidate(user_client, gh)
+    assert _status(db) == "INVALID"
+    response = user_client.post("/api/me/delete", json={"password": "Secret123"})
+    assert response.status_code == 204
+    assert _status(db) is None
+
+
+def test_permissions_are_exactly_those_of_si_1_4():
+    """FR3.7 says the exact permissions are under External Interfaces; SRS SI-1.4: "Metadata
+    (read), Contents (read and write) and Pull requests (read and write)". This pins the
+    declaration to the SRS, so an extra or widened permission fails here."""
+    assert [(p["name"], p["access"]) for p in github.PERMISSIONS] == [
+        ("Metadata", "read"),
+        ("Contents", "read and write"),
+        ("Pull requests", "read and write"),
+    ]
 
 
 # ------------------------------------------------------------------ M6 Phase 5A (FR10.6)
