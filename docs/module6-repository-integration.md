@@ -191,8 +191,8 @@ only to derive targets, and M5 still re-checks every file against the saved inde
 
 | Who | File | Job |
 | --- | --- | --- |
-| M13 | `services/analysis/pr_comments.py` | Picks eligible findings (FR17.8), builds the review, saves `PrComment` rows, returns (posted, failed) |
-| M7 | `workflows/scan.py` | Calls `pr_comments.post()` only when `diff["pr_comments"]` is true; turns `failed` into the `PR_COMMENTS_FAILED` warning (FR17.9) |
+| M13 | `services/analysis/pr_comments.py` | Picks eligible findings (FR17.8), builds the review, saves `PrComment` rows, returns (posted, failed, skipped) |
+| M7 | `workflows/scan.py` | Calls `pr_comments.post()` only when `diff["pr_comments"]` is true; turns `failed` into the `PR_COMMENTS_FAILED` warning (FR17.9) and `skipped` into the `PR_COMMENTS_SKIPPED` warning |
 | M7 | `services/scans/scans.py` | Sets `diff["pr_comments"]` only for a Pull Request scan with the project setting on (FR5.22); full and revision scans never post |
 | M6 | `persistence/github/client.py` | `post_review()` publishes exactly what it is given and never reads findings or the database; on a 422 it falls back to one issue comment; Phase 5B retries and reconciles |
 
@@ -203,6 +203,13 @@ only to derive targets, and M5 still re-checks every file against the saved inde
 - **Failure (FR17.9):** an error or an Invalid connection gives the `PR_COMMENTS_FAILED`
   warning; the scan completes with warnings, no finding status changes and no `PrComment` row
   is saved.
+- **No line-level diff (owner decision, 18 Dec 2026):** GitHub leaves out a file's `patch`
+  when its diff is too large to show, and a pure rename has none (`ChangedFile.has_patch`
+  is False). Its changed lines are unknown, so none of its findings is eligible. The scan
+  gets a separate `PR_COMMENTS_SKIPPED` warning naming the count and up to three files, e.g.
+  "1 finding not posted to #42: GitHub sent no line-level changes for app/a.py." This is a
+  UX note, not the FR17.9 failure warning; finding statuses are unchanged. Like any warning,
+  it makes the scan Completed with warnings.
 - **Implementation limits, not SRS requirements:** at most 50 inline comments (`MAX_INLINE`);
   eligible findings beyond that are listed in the review body, at most 30 (`MAX_LISTED`),
   then "…and N more"; on a 422, everything goes into one issue comment.
@@ -519,15 +526,17 @@ on purpose: 7B's `test_retry_after_timeout_creates_one_pull_request` is the same
 | All four statuses and `previous_path`; exclusions follow the rename table; one compare request; 300 or more files fails the scan | SRS requirement (FR10.5); the 300-file rule is GitHub's API limit | `tests/unit/test_changes.py`; `test_too_many_changed_files_fails_the_scan` |
 | Only added, modified and renamed Python files are analysed, with the whole repository as context | SRS requirement (FR6.13) | `test_only_added_modified_and_renamed_python_files_are_analysed`, `test_diff_scan_still_has_the_whole_repository_as_context` |
 | Only Open findings on a changed line, not already posted, are commented; full and revision scans never post | SRS requirement (FR5.22, FR17.8) | the comment tests in `test_diff_scans.py` |
-| A changed file whose diff GitHub leaves out (too large, or a pure rename) is analysed, but none of its findings is commented (added 18 Dec 2026) | SRS requirement (FR17.8, FR6.13) | `test_changed_file_without_a_patch_is_analysed_but_not_commented` |
+| A changed file whose diff GitHub leaves out (too large, or a pure rename) is analysed, but none of its findings is commented; a `PR_COMMENTS_SKIPPED` warning says why (added 18 Dec 2026) | SRS requirement (FR17.8, FR6.13); the warning is the owner's decision | `test_changed_file_without_a_patch_is_analysed_and_skipped_with_a_warning`, `test_skipped_and_posted_findings_in_one_scan`; `tests/unit/test_changes.py::test_a_file_without_a_patch_is_marked_as_lines_unknown`, `test_skipped_warning_names_up_to_three_files` |
 | A failed comment is a warning and changes no status | SRS requirement (FR17.9) | `test_comment_failure_changes_no_finding_status`, `test_invalid_connection_gives_a_warning_not_a_failure` |
 | Fix delivery: branch from the scanned commit, existing branch refused before any write, PR number and link, nothing saved on failure, local patch only of approved fixes against the scanned version | SRS requirement (FR9.15 to FR9.19, FR18.6, FR18.7) | `test_validation.py` delivery tests; Vitest `fixes.test.tsx` (PR link, "git apply") |
 | Only M13 selects and saves PR comments; only M4 saves deliveries | SDS module split | `test_m6_boundaries.py::test_only_m13_selects_and_saves_pr_comments`, `test_only_m4_saves_deliveries` |
 
 **Gap filled.** No test covered a changed file without a `patch`. GitHub leaves it out when a
-file's diff is too large, and a pure rename has none. The new test shows the file is still
-analysed but none of its findings is commented, because no changed line is known; it fails if
+file's diff is too large, and a pure rename has none. The new tests show the file is still
+analysed but none of its findings is commented, because no changed line is known; they fail if
 eligibility falls back to "any line of a changed file".
 
-**For the owner.** Those findings are not posted, and the user isn't told why: this follows
-FR17.8's wording, but a note in the review or a scan warning would need a decision.
+**Owner decision (18 Dec 2026).** The user is now told why: the scan gets a
+`PR_COMMENTS_SKIPPED` warning (see "PR comments" above). This is the one app code change in
+this re-check: `ChangedFile.has_patch` (M6 client), the skipped list from `pr_comments.post()`
+(M13) and the warning in `workflows/scan.py` (M7).

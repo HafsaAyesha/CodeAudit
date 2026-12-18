@@ -779,6 +779,9 @@ class ChangedFile:
     status: str  # added | modified | renamed | removed
     previous_path: str | None  # the old path of a rename, else None
     added_lines: set[int]  # head-side lines added or changed by the diff
+    # False when GitHub sent no `patch` (a diff too large to show, a pure rename, a binary
+    # file): the changed lines are then unknown, not empty.
+    has_patch: bool = True
 
 
 # GitHub's other statuses, in the four FR10.5 names. "unchanged" entries are skipped.
@@ -842,6 +845,7 @@ def compare(
             _STATUS[f.get("status", "modified")],
             f.get("previous_filename"),
             added_lines(f.get("patch")),
+            bool(f.get("patch")),
         )
         for f in entries
         if f.get("status", "modified") in _STATUS
