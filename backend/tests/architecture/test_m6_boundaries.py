@@ -185,3 +185,44 @@ def test_change_set_is_built_in_m6():
     only derives its analysis targets from the result and never compares revisions itself."""
     assert "compare" not in github_client_calls(SCAN_WORKFLOW)
     assert "compare" in github_client_calls(CHANGES_SERVICE)  # the check sees real calls
+
+
+# ------------------------------------------------- M6 Phase 7A: PR comments belong to M13
+
+PR_COMMENTS = APP / "business" / "services" / "analysis" / "pr_comments.py"
+
+
+def _called_names(tree: ast.AST) -> set[str]:
+    """Every name a call goes to, bare (`f()`) or as an attribute (`x.f()`)."""
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            f = node.func
+            if isinstance(f, ast.Name):
+                names.add(f.id)
+            elif isinstance(f, ast.Attribute):
+                names.add(f.attr)
+    return names
+
+
+def _files_calling(name: str) -> set[Path]:
+    return {
+        path
+        for path in APP.rglob("*.py")
+        if name in _called_names(ast.parse(path.read_text(encoding="utf-8")))
+    }
+
+
+def test_only_m13_selects_and_saves_pr_comments():
+    """FR17.8 is decided in M13 (`pr_comments.py`); the GitHub client (M6) only publishes
+    what it is given and never reads findings or the database."""
+    client_imports = [n for n in business_imports(GITHUB_CLIENT)] + [
+        node.module
+        for node in ast.walk(ast.parse(GITHUB_CLIENT.read_text(encoding="utf-8")))
+        if isinstance(node, ast.ImportFrom)
+        and node.module
+        and node.module.startswith("app.persistence.repositories")
+    ]
+    assert client_imports == []
+    assert _files_calling("PrComment") == {PR_COMMENTS}  # the model defines a class, no call
+    assert _files_calling("post_review") == {PR_COMMENTS}

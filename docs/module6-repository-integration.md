@@ -187,3 +187,26 @@ For M5 Phase 9 (incremental index): the full change list, with removed paths and
 `previous_path`, is what `changes.changed_files()` returns; today the scan workflow uses it
 only to derive targets, and M5 still re-checks every file against the saved index.
 
+## PR comments (M6 Phase 7A; FR5.22, FR17.8, FR17.9)
+
+| Who | File | Job |
+| --- | --- | --- |
+| M13 | `services/analysis/pr_comments.py` | Picks eligible findings (FR17.8), builds the review, saves `PrComment` rows, returns (posted, failed) |
+| M7 | `workflows/scan.py` | Calls `pr_comments.post()` only when `diff["pr_comments"]` is true; turns `failed` into the `PR_COMMENTS_FAILED` warning (FR17.9) |
+| M7 | `services/scans/scans.py` | Sets `diff["pr_comments"]` only for a Pull Request scan with the project setting on (FR5.22); full and revision scans never post |
+| M6 | `persistence/github/client.py` | `post_review()` publishes exactly what it is given and never reads findings or the database; on a 422 it falls back to one issue comment; Phase 5B retries and reconciles |
+
+- **Eligible (FR17.8):** Open, reported by this scan, on a line the PR added or changed (the
+  head-side lines of the patch), and not already posted on this PR. A finding without a line,
+  or on an unchanged line of a changed file, is not posted (fixed in Phase 7A: it used to be
+  listed in the review body).
+- **Failure (FR17.9):** an error or an Invalid connection gives the `PR_COMMENTS_FAILED`
+  warning; the scan completes with warnings, no finding status changes and no `PrComment` row
+  is saved.
+- **Implementation limits, not SRS requirements:** at most 50 inline comments (`MAX_INLINE`);
+  eligible findings beyond that are listed in the review body, at most 30 (`MAX_LISTED`),
+  then "…and N more"; on a 422, everything goes into one issue comment.
+- `tests/architecture/test_m6_boundaries.py::test_only_m13_selects_and_saves_pr_comments`
+  checks that only `pr_comments.py` builds `PrComment` rows and calls `post_review`, and that
+  the client imports no business or repository code.
+
