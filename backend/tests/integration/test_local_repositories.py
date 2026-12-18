@@ -28,8 +28,10 @@ FR3.18 upload progress, then success or the rejection reason:
     repository (FR3.18)", "shows the rejection reason when the archive is refused
     (FR3.18)", "shows progress and the result for a new version (FR3.18)", "shows the
     reason for a rejected version and keeps the current one (FR3.18)".
-PER-3 validation starts within 5 seconds of the final part (marker ``benchmark``):
-    test_per3_validation_starts_within_5_seconds_of_the_final_part.
+PER-3 validation starts within 5 seconds of the upload reaching the server (marker
+``benchmark``): test_per3_validation_starts_within_5_seconds_of_the_final_part (upload in
+    parts); test_per3_single_request_upload_starts_validation_within_5_seconds (one request,
+    new repository and new version).
 FR3.19 a new version is current; unfinished fix work cancelled; fix only after a new scan:
     test_new_version_becomes_current_and_history_is_kept;
     test_ai_fixes.py::test_new_version_cancels_generating_fixes;
@@ -459,4 +461,44 @@ def test_per3_validation_starts_within_5_seconds_of_the_final_part(
         f"\nPER-3 [{store_backend}] archive {len(data) / 1e6:.1f} MB: start {start:.3f} s, "
         f"finish {finish:.3f} s, total {done - last_part:.3f} s"
     )
+    assert start < 5.0
+
+
+@pytest.mark.benchmark
+@pytest.mark.parametrize("as_version", [False, True], ids=["new-repository", "new-version"])
+def test_per3_single_request_upload_starts_validation_within_5_seconds(
+    user_client, store_backend, monkeypatch, as_version
+):
+    """PER-3 for the other path: an archive of up to 4 MB (the browser's single-request
+    size, ``SINGLE_UPLOAD_BYTES``) is sent in one request, as a new repository or a new
+    version. The clock starts before the request is sent, so the measured time is an upper
+    bound that includes the in-process transfer."""
+    filler = os.urandom(4 * 1000 * 1000 - 10_000)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:
+        zf.writestr("app/main.py", "x = 1\n")
+        zf.writestr("data/blob.bin", filler)
+    data = buf.getvalue()
+    assert len(data) <= 4 * 1024 * 1024
+
+    repo_id = upload(user_client, name="first").json()["id"] if as_version else None
+    times: dict[str, float] = {}
+
+    def timed_inspect(path):
+        times["start"] = time.perf_counter()
+        return inspect_archive(path)
+
+    monkeypatch.setattr(local_service, "inspect_archive", timed_inspect)
+    sent = time.perf_counter()
+    if as_version:
+        response = user_client.post(
+            f"/api/local-repositories/{repo_id}/versions",
+            files={"file": ("repo.zip", data, "application/zip")},
+        )
+    else:
+        response = upload(user_client, name="per3-single", data=data)
+    assert response.status_code == 201, response.text
+    start = times["start"] - sent
+    kind = "version" if as_version else "repository"
+    print(f"\nPER-3 single request [{store_backend}, {kind}]: start within {start:.3f} s")
     assert start < 5.0
