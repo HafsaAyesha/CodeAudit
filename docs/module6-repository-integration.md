@@ -275,3 +275,36 @@ unchanged afterwards. Upload cases run on local and database storage.
 Re-checked on 18 Dec 2026 against `main` after Phase 7B: the M6 routers still expose exactly
 these 14 routes, and all 40 cases pass. Scope: this is the M6 routes' share of SEC-1. Scans,
 findings, fixes and validations belong to other modules and are not part of this sweep.
+
+## GitHub credentials and HTTPS (M6 Phase 1B; SEC-2, SEC-3, SEC-4)
+
+SRS 2.0 Section 2.7.4: SEC-2 (traffic between the browser, CodeAudit, GitHub and LLM providers
+can't be read or changed on the network), SEC-3 (GitHub App credentials stay unreadable to
+anyone with a copy of the database, backups or logs) and SEC-4 (GitHub credentials are never
+returned to the browser). SDS 3.2.1 lists HTTPS for the deployment, and SDS 3.5.4 defines
+`github_connections` without any token or secret column.
+
+| Credential | May exist | Checked by |
+|---|---|---|
+| App private key, App client secret | Environment secret, process memory | `test_m6_credentials.py`: every response, redirect, log line, traceback and table row across the whole flow and three failures |
+| App JWT, installation token | Memory for one request | Same, using the exact JWT strings the fake received |
+| User OAuth token | Memory during the callback | Same |
+| `github_connections` row | Database | `test_github_connections_columns_are_pinned`: exactly the SDS 3.5.4 columns, including `repository_count` (in the 18 Dec SDS copy) |
+
+- **Backups (SEC-3).** A backup copies the database. No table holds a credential (checked on
+  every row of every table), so a backup can't either. The backup service itself isn't tested.
+- **GitHub's own error text (SEC-4, added 18 Dec 2026).** Since Phase 5B a failed write shows
+  GitHub's message for a 422 or 5xx. `_github_message` now removes the token our request
+  carried (when it is 8 characters or longer, as every real token is), any word after "Bearer" and anything shaped like a GitHub token
+  (`ghs_`, `ghp_`, `gho_`, `ghu_`, `ghr_`, `github_pat_`) before the text is used.
+  `test_write_error_messages_hold_no_header_or_token` failed on 3 of 6 statuses before the
+  change. GitHub isn't known to echo tokens; this is an engineering safeguard.
+- **HTTPS (SEC-2).** In production, settings refuse to load unless `FRONTEND_URL`, every
+  `CORS_ORIGINS` entry, `GITHUB_API_URL` and `GITHUB_WEB_URL` start with `https://`
+  (`config.py::_https_in_production`, `tests/unit/test_config.py`). Cookies are `Secure` in
+  production (`test_cookies_are_secure_in_production`). This is a configuration check; TLS
+  versions (CI-1, CI-2) come from the hosts, not our code.
+- **Committed files.** `tests/unit/test_committed_credentials.py` finds no real GitHub token or
+  private key in tracked files; the test key is generated at run time.
+- **Scope.** M6's GitHub paths only. The LLM provider path of SEC-2 and SEC-4, and passwords and
+  LLM keys under SEC-3, belong to M1 and M4.
