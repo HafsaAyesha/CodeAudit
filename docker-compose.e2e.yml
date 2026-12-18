@@ -1,0 +1,86 @@
+# Isolated stack for the Playwright end-to-end tests (docs/testing/e2e.md).
+#
+# Safety:
+# - The project name is fixed below, so every command against this file acts on the
+#   "codeaudit-e2e" project only, never on the development stack (docker-compose.yml).
+# - The database is codeaudit_e2e on the e2e-db service. DATABASE_URL and REDIS_URL are written
+#   literally (no ${...} and no env_file), so nothing on the host can point them elsewhere.
+# - Nothing here is persistent: PostgreSQL and Redis keep their data on tmpfs, and uploads are
+#   stored in the database (STORAGE_BACKEND=database). The project declares no volumes, so a
+#   plain `docker compose -f docker-compose.e2e.yml down` wipes all E2E data; `-v` is never
+#   needed.
+# - Published ports listen on 127.0.0.1 only. GitHub, SMTP and LLM settings are left blank.
+#
+# Start:  cd frontend && npm run e2e:up      Stop:  cd frontend && npm run e2e:down
+name: codeaudit-e2e
+
+x-backend-env: &backend-env
+  ENVIRONMENT: development
+  DATABASE_URL: postgresql+psycopg://codeaudit_e2e:codeaudit_e2e@e2e-db:5432/codeaudit_e2e
+  DATABASE_URL_UNPOOLED: ""
+  REDIS_URL: redis://e2e-redis:6379/0
+  CORS_ORIGINS: http://127.0.0.1:4173
+  FRONTEND_URL: http://127.0.0.1:4173
+  STORAGE_BACKEND: database
+  WORKSPACE_DIR: /tmp/workspaces
+  MIGRATE_ON_STARTUP: "false"
+  FERNET_KEY: ""
+  SMTP_HOST: ""
+  SMTP_USERNAME: ""
+  SMTP_PASSWORD: ""
+  GITHUB_APP_ID: ""
+  GITHUB_APP_SLUG: ""
+  GITHUB_APP_CLIENT_ID: ""
+  GITHUB_APP_CLIENT_SECRET: ""
+  GITHUB_APP_PRIVATE_KEY: ""
+  ML_MODEL_DIR: ""
+
+services:
+  e2e-db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: codeaudit_e2e
+      POSTGRES_PASSWORD: codeaudit_e2e # local throwaway database, not a secret
+      POSTGRES_DB: codeaudit_e2e
+    ports: ["127.0.0.1:15432:5432"]
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U codeaudit_e2e -d codeaudit_e2e"]
+      interval: 2s
+      retries: 30
+
+  e2e-redis:
+    image: redis:8
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    tmpfs: [/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+
+  e2e-api:
+    build: ./backend
+    environment: *backend-env
+    ports: ["127.0.0.1:18000:8000"]
+    depends_on:
+      e2e-db: { condition: service_healthy }
+      e2e-redis: { condition: service_healthy }
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/ready', timeout=3)"
+      interval: 3s
+      retries: 40
+
+  e2e-worker:
+    build: ./backend
+    command: celery -A app.workers.celery_app worker --loglevel=info --concurrency=1
+    environment: *backend-env
+    depends_on:
+      e2e-api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.workers.celery_app inspect ping -d celery@$$HOSTNAME --timeout 5"]
+      interval: 5s
+      retries: 30
