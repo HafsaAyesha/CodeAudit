@@ -265,6 +265,37 @@ def test_github_error_messages_hold_no_header_or_token():
         assert "Bearer" not in str(raised.value)
 
 
+@pytest.mark.parametrize("status", [401, 403, 404, 422, 500, 502])
+def test_write_error_messages_hold_no_header_or_token(status):
+    """Since M6 Phase 5B a failed write shows GitHub's own message (422 and 5xx). Even if
+    that text held the request's token, a Bearer value or a GitHub-shaped token, none of it
+    reaches the error (SEC-4)."""
+    leaked = "ghs_" + "a" * 36
+    response = httpx.Response(
+        status,
+        json={"message": f"Bad credentials inst-token, Bearer other-token, {leaked}"},
+        request=httpx.Request(
+            "POST", "https://api.github.com/x", headers={"Authorization": "Bearer inst-token"}
+        ),
+    )
+    with pytest.raises(github.GitHubError) as raised:
+        github._write_check(response, "create a branch")
+    text = str(raised.value)
+    for secret in ("inst-token", "other-token", leaked):
+        assert secret not in text
+    if status in (422, 500, 502):
+        assert "Bad credentials [redacted]" in text  # GitHub's text is still shown
+
+
+def test_github_message_keeps_ordinary_text():
+    response = httpx.Response(
+        422,
+        json={"message": "Reference already exists"},
+        request=httpx.Request("POST", "https://api.github.com/x"),
+    )
+    assert github._github_message(response) == "Reference already exists"
+
+
 # ------------------------------------------------------------------- SEC-2: cookies
 
 

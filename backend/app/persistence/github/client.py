@@ -119,12 +119,28 @@ def _client(token: str | None = None, base: str | None = None) -> httpx.Client:
 RATE_LIMITED = "GitHub rate limit reached. Try again later."
 
 
+_GITHUB_TOKEN = re.compile(r"\b(?:ghs|ghp|gho|ghu|ghr)_[A-Za-z0-9]{20,}|\bgithub_pat_\w{20,}")
+
+
 def _github_message(response: httpx.Response) -> str:
+    """GitHub's own error text, which write failures show to the user (Phase 5B). SEC-4: the
+    token our request carried, the word after "Bearer" and anything shaped like a GitHub
+    token are removed first, so the text can never return a credential to the browser."""
     try:
         data = response.json()
     except ValueError:
         return ""
-    return str(data.get("message") or "") if isinstance(data, dict) else ""
+    message = str(data.get("message") or "") if isinstance(data, dict) else ""
+    if not message:
+        return ""
+    try:
+        sent = response.request.headers.get("Authorization", "").partition(" ")[2]
+    except RuntimeError:  # a response built without a request
+        sent = ""
+    if len(sent) >= 8:  # real tokens are far longer; a short test token is a common substring
+        message = message.replace(sent, "[redacted]")
+    message = re.sub(r"(?i)\bbearer\s+(?!\[redacted\])\S+", "Bearer [redacted]", message)
+    return _GITHUB_TOKEN.sub("[redacted]", message)
 
 
 def classify(response: httpx.Response) -> str:
