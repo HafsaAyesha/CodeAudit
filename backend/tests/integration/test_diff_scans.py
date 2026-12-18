@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from app.business.services.analysis import pr_comments
 from app.business.services.scans import scans as scan_service
 from app.business.transactions import new_unit_of_work
 from app.business.workflows import scan as scan_workflow
@@ -345,17 +346,45 @@ def test_inline_positions_rejected_falls_back_to_a_comment(user_client, repo_gh,
     assert (posted.github_comment_id, posted.github_review_id) == (2, None)
 
 
-def test_findings_outside_the_diff_share_the_review_id(
-    user_client, repo_gh, inline, db, monkeypatch
-):
-    """Line 2 is added: an inline comment. Lines 6 and 10 are not: both are listed in the
-    review body and store the same review id."""
-    three = (
-        b"def run(x):\n    return eval(x)\n\n\n"
-        b"def two(y):\n    return eval(y)\n\n\n"
-        b"def three(z):\n    return eval(z)\n"
-    )
-    monkeypatch.setitem(FILES["b" * 40], "app/a.py", three)
+THREE = (
+    b"def run(x):\n    return eval(x)\n\n\n"
+    b"def two(y):\n    return eval(y)\n\n\n"
+    b"def three(z):\n    return eval(z)\n"
+)
+# A patch that adds all ten lines of THREE: lines 2, 6 and 10 hold findings.
+ALL_ADDED = "@@ -0,0 +1,10 @@\n" + "".join("+\n" for _ in range(10))
+
+
+def comment_rows(db) -> set[tuple]:
+    return {
+        (f.file_path, f.line_start, c.github_comment_id, c.github_review_id)
+        for c, f in db.execute(
+            select(PrComment, Finding).join(Finding, Finding.id == PrComment.finding_id)
+        ).all()
+    }
+
+
+def test_findings_on_unchanged_lines_are_not_posted(user_client, repo_gh, inline, db, monkeypatch):
+    """FR17.8: the PR adds line 2 only. Lines 6 and 10 hold findings on unchanged lines of a
+    changed file: neither posted inline, nor listed, nor saved."""
+    monkeypatch.setitem(FILES["b" * 40], "app/a.py", THREE)
+    project_id = github_project(user_client, comments=True)
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    body = user_client.get(f"/api/projects/{project_id}/scans/1").json()
+    assert body["status"] == "COMPLETED", body
+    assert body["summary"]["pr_comments_posted"] == 1
+    review = repo_gh.reviews[0]
+    assert [c["line"] for c in review["comments"]] == [2]
+    assert "app/a.py:6" not in review["body"] and "app/a.py:10" not in review["body"]
+    assert comment_rows(db) == {("app/a.py", 2, 100, None)}
+
+
+def test_overflow_findings_share_the_review_id(user_client, repo_gh, inline, db, monkeypatch):
+    """Eligible findings beyond the inline limit are listed in the review body and store the
+    review's id (SDS 3.5.17)."""
+    monkeypatch.setattr(pr_comments, "MAX_INLINE", 1)
+    monkeypatch.setitem(FILES["b" * 40], "app/a.py", THREE)
+    repo_gh.compare_files = [{"filename": "app/a.py", "status": "modified", "patch": ALL_ADDED}]
     project_id = github_project(user_client, comments=True)
     start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
     body = user_client.get(f"/api/projects/{project_id}/scans/1").json()
@@ -363,13 +392,11 @@ def test_findings_outside_the_diff_share_the_review_id(
     review = repo_gh.reviews[0]
     assert [c["line"] for c in review["comments"]] == [2]
     assert "app/a.py:6" in review["body"] and "app/a.py:10" in review["body"]
-    rows = {
-        (f.line_start, c.github_comment_id, c.github_review_id)
-        for c, f in db.execute(
-            select(PrComment, Finding).join(Finding, Finding.id == PrComment.finding_id)
-        ).all()
+    assert comment_rows(db) == {
+        ("app/a.py", 2, 100, None),
+        ("app/a.py", 6, None, 1),
+        ("app/a.py", 10, None, 1),
     }
-    assert rows == {(2, 100, None), (6, None, 1), (10, None, 1)}
 
 
 def test_pr_comment_needs_exactly_one_github_id(user_client, repo_gh, inline, db):
@@ -698,3 +725,205 @@ def test_diff_scan_still_has_the_whole_repository_as_context(
     assert ctx.target_files == ("app/a.py",)
     assert "app/helpers.py" in ctx.index.by_path
     assert ("app.a", "app.helpers") in set(ctx.index.graph.edges)
+
+
+# ------------------------------------------------- M6 Phase 7A: PR comments (FR5.22, FR17.8/9)
+
+
+def comments_on(client, project_id, enabled: bool) -> None:
+    r = client.put(
+        f"/api/projects/{project_id}/settings/exclusions",
+        json={"exclusions": [], "pr_comments_enabled": enabled},
+    )
+    assert r.status_code == 200, r.text
+
+
+def statuses(db) -> list[tuple[int, str]]:
+    db.expire_all()
+    return sorted((f.id, f.status) for f in db.scalars(select(Finding)).all())
+
+
+def test_full_scan_never_posts_comments(user_client, repo_gh, inline):
+    project_id = github_project(user_client, comments=True)
+    result = scan(user_client, project_id)
+    assert result["status"] == "COMPLETED", result
+    assert result["diff"] is None
+    assert repo_gh.reviews == [] and repo_gh.issue_comments == []
+
+
+def test_revision_scan_never_posts_comments(user_client, repo_gh, inline):
+    project_id = github_project(user_client, comments=True)
+    start(user_client, project_id, diff_mode="REVISIONS", base="main", head="feature/refunds")
+    body = user_client.get(f"/api/projects/{project_id}/scans/1").json()
+    assert body["status"] == "COMPLETED", body
+    assert body["diff"]["pr_comments"] is False
+    assert repo_gh.reviews == [] and repo_gh.issue_comments == []
+
+
+def test_finding_on_an_unchanged_file_is_not_posted(user_client, repo_gh, inline, db):
+    """app/b.py has an Open finding (from a full scan) but the PR doesn't change it."""
+    project_id = github_project(user_client, comments=True)
+    assert scan(user_client, project_id)["status"] == "COMPLETED"
+    assert {f.file_path for f in db.scalars(select(Finding)).all()} == {"app/b.py"}
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    review = repo_gh.reviews[0]
+    assert [c["path"] for c in review["comments"]] == ["app/a.py"]
+    assert "app/b.py" not in review["body"]
+    assert {path for path, *_ in comment_rows(db)} == {"app/a.py"}
+
+
+def test_finding_on_an_unchanged_line_of_a_changed_file_is_not_posted(
+    user_client, repo_gh, inline, db, monkeypatch
+):
+    """app/c.py's finding is on line 2; the PR only adds line 3. Nothing is eligible, so
+    no review is posted at all."""
+    monkeypatch.setitem(FILES["b" * 40], "app/c.py", BAD + b"x = 1\n")
+    repo_gh.compare_files = [
+        {"filename": "app/c.py", "status": "modified", "patch": "@@ -2,0 +3 @@\n+x = 1"}
+    ]
+    project_id = github_project(user_client, comments=True)
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    body = user_client.get(f"/api/projects/{project_id}/scans/1").json()
+    assert body["status"] == "COMPLETED", body
+    assert [(f.file_path, f.line_start) for f in db.scalars(select(Finding)).all()] == [
+        ("app/c.py", 2)
+    ]
+    assert body["summary"]["pr_comments_posted"] == 0
+    assert repo_gh.reviews == [] and db.scalar(select(PrComment)) is None
+
+
+def test_only_open_findings_are_posted(user_client, repo_gh, inline, db, monkeypatch):
+    monkeypatch.setitem(FILES["b" * 40], "app/a.py", THREE)
+    repo_gh.compare_files = [{"filename": "app/a.py", "status": "modified", "patch": ALL_ADDED}]
+    project_id = github_project(user_client)
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    ignored = db.scalars(select(Finding).where(Finding.line_start == 6)).one()
+    ignored.status = "IGNORED"
+    db.commit()
+    comments_on(user_client, project_id, True)
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    review = repo_gh.reviews[0]
+    assert sorted(c["line"] for c in review["comments"]) == [2, 10]
+    assert {line for _, line, *_ in comment_rows(db)} == {2, 10}
+
+
+def test_comment_failure_changes_no_finding_status(user_client, repo_gh, inline, db, monkeypatch):
+    monkeypatch.setitem(FILES["b" * 40], "app/a.py", THREE)
+    repo_gh.compare_files = [{"filename": "app/a.py", "status": "modified", "patch": ALL_ADDED}]
+    project_id = github_project(user_client)
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    db.scalars(select(Finding).where(Finding.line_start == 6)).one().status = "IGNORED"
+    db.commit()
+    before = statuses(db)
+    comments_on(user_client, project_id, True)
+    repo_gh.review_status = 500
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    body = user_client.get(f"/api/projects/{project_id}/scans/2").json()
+    assert body["status"] == "COMPLETED_WITH_WARNINGS", body
+    assert [w["type"] for w in body["warnings"]] == ["PR_COMMENTS_FAILED"]
+    assert statuses(db) == before
+    assert db.scalar(select(PrComment)) is None
+
+
+def test_invalid_connection_gives_a_warning_not_a_failure(
+    user_client, repo_gh, inline, db, monkeypatch
+):
+    """The connection turns Invalid after the scan started and before it posts."""
+    project_id = github_project(user_client, comments=True)
+    invalid = type("Conn", (), {"status": "INVALID", "installation_id": 42})()
+    monkeypatch.setattr(
+        pr_comments,
+        "github_connections",
+        type("Repo", (), {"for_user": staticmethod(lambda uow, user_id: invalid)}),
+    )
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    body = user_client.get(f"/api/projects/{project_id}/scans/1").json()
+    assert body["status"] == "COMPLETED_WITH_WARNINGS", body
+    assert body["warnings"][-1] == {
+        "type": "PR_COMMENTS_FAILED",
+        "message": "1 PR comment could not be posted to #42.",
+    }
+    assert repo_gh.reviews == []
+    assert statuses(db) == [(f.id, "OPEN") for f in db.scalars(select(Finding)).all()]
+    assert db.scalar(select(PrComment)) is None
+
+
+def test_successful_comment_saves_scan_pr_and_ids(user_client, repo_gh, inline, db):
+    project_id = github_project(user_client, comments=True)
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    scan_row = db.scalar(select(Scan))
+    [row] = db.scalars(select(PrComment)).all()
+    finding = db.get(Finding, row.finding_id)
+    assert (row.scan_id, row.pr_number, row.project_id) == (scan_row.id, 42, project_id)
+    assert (finding.file_path, finding.line_start) == ("app/a.py", 2)
+    assert (row.github_comment_id is None) != (row.github_review_id is None)
+
+
+def test_pr_comment_setting_is_saved_and_respected(user_client, repo_gh, inline):
+    """MK5.4: the project setting decides; turning it off and on again takes effect."""
+    project_id = github_project(user_client, comments=True)
+    comments_on(user_client, project_id, False)
+    settings = user_client.get(f"/api/projects/{project_id}/settings").json()
+    assert settings["pr_comments_enabled"] is False
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    assert repo_gh.reviews == []
+    comments_on(user_client, project_id, True)
+    assert user_client.get(f"/api/projects/{project_id}/settings").json()["pr_comments_enabled"]
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    assert len(repo_gh.reviews) == 1
+
+
+def test_successful_fallback_comment_is_not_a_warning(user_client, repo_gh, inline):
+    project_id = github_project(user_client, comments=True)
+    repo_gh.review_status = 422
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    body = user_client.get(f"/api/projects/{project_id}/scans/1").json()
+    assert body["status"] == "COMPLETED", body
+    assert body["warnings"] == []
+    assert body["summary"]["pr_comments_posted"] == 1
+    assert len(repo_gh.issue_comments) == 1
+
+
+def test_reconciled_review_is_counted_once(user_client, repo_gh, inline, db):
+    """The review POST times out after GitHub saved it; Phase 5B finds our review."""
+    project_id = github_project(user_client, comments=True)
+
+    def lost(request: httpx.Request) -> None:
+        sent = json.loads(request.content)
+        repo_gh.existing_reviews.append(
+            {
+                "id": 1,
+                "user": {"login": "codeaudit-app[bot]"},
+                "commit_id": sent["commit_id"],
+                "body": sent["body"],
+            }
+        )
+        raise httpx.ReadTimeout("timed out")
+
+    repo_gh.on_review = lost
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    body = user_client.get(f"/api/projects/{project_id}/scans/1").json()
+    assert body["status"] == "COMPLETED", body
+    assert body["summary"]["pr_comments_posted"] == 1
+    assert len(repo_gh.reviews) == 1
+    rows = db.scalars(select(PrComment)).all()
+    assert len(rows) == len({r.finding_id for r in rows}) == 1
+
+    repo_gh.on_review = None
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    again = user_client.get(f"/api/projects/{project_id}/scans/2").json()
+    assert again["summary"]["pr_comments_posted"] == 0
+    assert len(repo_gh.reviews) == 1 and len(db.scalars(select(PrComment)).all()) == 1
+
+
+def test_listed_findings_are_capped_with_a_more_line(user_client, repo_gh, inline, monkeypatch):
+    """The body list stops with "…and N more" (our limit, not an SRS number)."""
+    monkeypatch.setattr(pr_comments, "MAX_INLINE", 0)
+    monkeypatch.setattr(pr_comments, "MAX_LISTED", 1)
+    monkeypatch.setitem(FILES["b" * 40], "app/a.py", THREE)
+    repo_gh.compare_files = [{"filename": "app/a.py", "status": "modified", "patch": ALL_ADDED}]
+    project_id = github_project(user_client, comments=True)
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    review = repo_gh.reviews[0]
+    assert review["comments"] == []
+    assert "- …and 2 more. See the scan in CodeAudit." in review["body"]

@@ -1,8 +1,13 @@
-"""Posting a diff-aware scan's findings to its Pull Request (FR5.22, FR6.13).
+"""Posting a diff-aware scan's findings to its Pull Request (FR5.22, FR6.13, FR17.8, FR17.9).
 
-Only Open findings reported by this scan are posted, each once per Pull Request. Findings on
-lines the PR added become inline review comments; the rest are listed in the review body.
-Posting never fails the scan: problems are counted and shown as a warning.
+FR17.8: a finding is eligible when it is Open, reported by this scan, on a line the PR added
+or changed (head side), and not already posted on this PR. Findings without a line, or on
+unchanged lines, are not posted. Eligible findings become inline review comments, up to
+MAX_INLINE; only the overflow is listed in the review body, up to MAX_LISTED. Both limits are
+our implementation limits, not SRS requirements.
+
+FR17.9: posting never fails the scan and never changes a finding status: problems are
+counted and shown as a warning.
 """
 
 import logging
@@ -35,6 +40,12 @@ def scan_marker(scan: Scan) -> str:
     return f"<!-- codeaudit-scan:{scan.id} -->"
 
 
+def _on_changed_line(f: Finding, changed: dict[str, github.ChangedFile]) -> bool:
+    """FR17.8: on a line the PR added or changed. A removed line has no head-side finding."""
+    change = changed.get(f.file_path)
+    return change is not None and bool(f.line_start) and f.line_start in change.added_lines
+
+
 def post(
     uow: UnitOfWork, project: Project, scan: Scan, changed: dict[str, github.ChangedFile]
 ) -> tuple[int, int]:
@@ -43,7 +54,7 @@ def post(
     already = findings_repo.posted_pr_comments(uow, project.id, scan.pr_number or 0)
     rank = {s: i for i, s in enumerate(SEVERITIES)}
     todo = sorted(
-        ((f, sev) for f, sev in rows if f.id not in already and f.file_path in changed),
+        ((f, sev) for f, sev in rows if f.id not in already and _on_changed_line(f, changed)),
         key=lambda x: (rank.get(x[1], 9), x[0].file_path, x[0].line_start or 0),
     )
     if not todo:
@@ -51,8 +62,7 @@ def post(
 
     inline, listed = [], []
     for f, sev in todo:
-        lines = changed[f.file_path].added_lines
-        if f.line_start and f.line_start in lines and len(inline) < MAX_INLINE:
+        if len(inline) < MAX_INLINE:
             inline.append(
                 (
                     f,
@@ -71,7 +81,7 @@ def post(
     summary = ", ".join(f"{n} {s.lower()}" for s, n in counts.items() if n)
     body = [
         f"### CodeAudit scan #{scan.scan_number}",
-        f"{len(todo)} new findings in changed files ({summary}).",
+        f"{len(todo)} new findings on changed lines ({summary}).",
     ]
     if listed:
         body.append("")
