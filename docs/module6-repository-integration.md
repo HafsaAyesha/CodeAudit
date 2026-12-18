@@ -450,3 +450,30 @@ workflow and keep the fix cards `GENERATING`. M4's `workflows/fix_generation.py`
 and marks each live card Failed with a reason, so Retry is offered (SRS E9.3; SDS Figure 3.22:
 a suggestion is Generating until it becomes Ready or Failed). The workspace is still deleted;
 the indexing-fails test checks both.
+
+## Safe write retries and REL-3 to REL-6 re-check (M6 Phase 5B)
+
+SRS 2.0 Table 2.20, GitHub API Error or Rate Limit (FR10.6); Table 2.18 FR9.15 and FR9.16;
+FR17.9 (M13); Section 2.7.1 REL-3 to REL-6. Re-checked on 18 Dec 2026 after Phase 7B.
+
+| Behaviour | Classification | Tests |
+|---|---|---|
+| A write is retried at most once: a confirmed rate limit after the wait, an ambiguous failure only after GitHub shows nothing was made | SRS requirement (FR10.6) for the retry; checking first is our safeguard against duplicates | `tests/unit/test_github_retry.py` |
+| Only a branch, PR, review or comment that is provably ours is reused (`_our_branch`, `_our_pull`, `_our_review`, `_our_comment`; the hidden `codeaudit-scan:{id}` marker comes from M13) | Engineering safeguard; FR9.16 ("never pushes to an existing branch") | `test_github_retry.py`; `test_m6_write_retries.py` |
+| An existing branch is refused before any write | SRS requirement (FR9.15) | `test_pre_existing_branch_is_refused_before_any_write` |
+| A failed delivery leaves fixes Approved; a reconciled PR gives one Delivery | M4 contract with M6 | `test_delivery_failure_leaves_fixes_approved`, `test_reconciled_pr_gives_exactly_one_delivery` |
+| A failed comment is a warning; findings unchanged | SRS requirement (FR17.9, M13) | `test_review_list_unreadable_means_no_retry`; `test_diff_scans.py::test_comment_failure_is_a_warning` |
+| A failed scan changes no settings, earlier scans or finding statuses, and marks nothing Fixed | SRS requirement (REL-3) | `test_m6_reliability.py::test_failed_scan_changes_nothing_earlier` (snapshot, comparison, authorization, rate limit) |
+| The same for a failed validation, with its stage and reason saved (added 18 Dec 2026) | SRS requirement (REL-3, REL-4) | `test_failed_validation_changes_nothing_earlier` |
+| A failure is saved with stage and reason and shown within 10 seconds | SRS requirement (REL-4) | `test_github_failure_is_recorded_with_stage_and_reason`; Vitest `scans.test.tsx` "shows a GitHub failure reason on the next poll" (`POLL_MS` 5 s); validation and fix pages poll every 3 s |
+| A failed scan or validation restarts without re-entering settings | SRS requirement (REL-5) | `test_failed_scan_can_start_again_with_the_same_configuration`, `test_failed_validation_can_be_retried` |
+| With GitHub down, local uploads, local scans and findings still work | SRS requirement (REL-6, GitHub half) | `test_github_outage_breaks_only_github_operations` |
+
+**Gap filled.** REL-3 and REL-4 name validation jobs as well as scans, but only scans had a test
+that the earlier data stays as it was. The new test makes GitHub fail while a validation
+prepares the scanned code and checks the saved stage, reason and finish time, and that settings,
+scans, finding statuses and the fix card are unchanged.
+
+**Not covered here.** REL-6's LLM half (a provider outage) belongs to M4. The validation page's
+3-second poll is set by M4; its failed-run display has a Vitest test (E9.12) but no timing
+assertion.

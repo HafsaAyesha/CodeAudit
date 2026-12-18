@@ -1,7 +1,9 @@
 """GitHub failures and the reliability requirements REL-3 to REL-6 (M6 Phase 5B).
 
-- REL-3, earlier results and settings unchanged: test_failed_scan_changes_nothing_earlier.
+- REL-3, earlier results and settings unchanged: test_failed_scan_changes_nothing_earlier, and
+  for a validation job test_failed_validation_changes_nothing_earlier.
 - REL-4, failure saved with stage and reason: test_github_failure_is_recorded_with_stage_and_reason
+  (a validation job: test_failed_validation_changes_nothing_earlier)
   (shown within 10 seconds: frontend ``scans.test.tsx``).
 - REL-5, restart without re-entering settings:
   test_failed_scan_can_start_again_with_the_same_configuration,
@@ -226,6 +228,40 @@ def test_failed_validation_can_be_retried(
     assert retried["id"] != failed["id"]
     assert retried["status"] == "COMPLETED", retried
     assert [f["verdict"] for f in retried["fixes"]] == ["PASSED"]
+
+
+def test_failed_validation_changes_nothing_earlier(
+    user_client,
+    flaky,
+    inline,
+    fake,  # noqa: F811
+    fix_inline,  # noqa: F811
+    validate_inline,  # noqa: F811
+    db,
+):
+    """REL-3 and REL-4 name validation jobs too: a GitHub failure while preparing the scanned
+    code is saved with its stage and reason, and changes no settings, scan results, finding
+    statuses or fix cards."""
+    project_id = configured_project(user_client, db)
+    add_key(user_client)
+    fake["GEMINI"].replies = [GOOD_RUN]
+    [item] = user_client.get(f"/api/projects/{project_id}/findings").json()["items"]
+    user_client.post(f"/api/projects/{project_id}/fixes", json={"finding_ids": [item["id"]]})
+    [card] = user_client.get(f"/api/projects/{project_id}/fixes").json()["items"]
+    assert card["status"] == "READY", card
+    before = snapshot_of(user_client, db, project_id)
+
+    flaky.fail["/zipball/"] = failing(503)
+    assert validate(user_client, project_id, [card["id"]]).status_code == 202
+    failed = latest(user_client, project_id)["validation"]
+    assert failed["status"] == "FAILED"
+    assert failed["current_stage"] == "PREPARING"
+    assert "GitHub could not download the repository (HTTP 503)" in failed["failure_reason"]
+    assert failed["finished_at"] is not None
+
+    assert snapshot_of(user_client, db, project_id) == before
+    [after] = user_client.get(f"/api/projects/{project_id}/fixes").json()["items"]
+    assert (after["status"], after["diff"]) == (card["status"], card["diff"])
 
 
 # ------------------------------------------------------------------ REL-6
