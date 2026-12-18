@@ -13,6 +13,9 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "e2e:up": "docker compose -p codeaudit-e2e -f ../docker-compose.e2e.yml up -d --build --wait",
+    "e2e:down": "docker compose -p codeaudit-e2e -f ../docker-compose.e2e.yml down --remove-orphans",
+    "e2e:logs": "docker compose -p codeaudit-e2e -f ../docker-compose.e2e.yml logs --tail=200",
     "test:e2e:docker": "docker run --rm --init --ipc=host -v \"$PWD:/work\" -v codeaudit-playwright-node-modules:/work/node_modules -v codeaudit-playwright-npm:/root/.npm -w /work mcr.microsoft.com/playwright:v1.66.0-noble sh -c 'npx --yes --package=node@24.19.0 --call \"node --version && npm ci && npm run test:e2e\"'",
     "typecheck": "tsc -b"
   },

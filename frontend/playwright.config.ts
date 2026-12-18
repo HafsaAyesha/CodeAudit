@@ -1,14 +1,25 @@
 import { defineConfig, devices } from '@playwright/test'
+import { E2E_API_URL, E2E_FRONTEND_PORT, E2E_FRONTEND_URL } from './tests/e2e/support/env.ts'
 
+// End-to-end tests run the real frontend against the isolated backend stack in
+// docker-compose.e2e.yml (docs/testing/e2e.md). Start it first with `npm run e2e:up`.
 export default defineConfig({
   testDir: './tests/e2e',
-  fullyParallel: true,
+  globalSetup: './tests/e2e/global-setup.ts',
+  // Sequential for now: one worker, files and tests in order.
+  fullyParallel: false,
+  workers: 1,
   forbidOnly: Boolean(process.env.CI),
-  retries: process.env.CI ? 2 : 0,
-  reporter: 'list',
+  retries: 0,
+  timeout: 60_000,
+  expect: { timeout: 10_000 },
+  reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]],
+  outputDir: 'test-results',
   use: {
-    baseURL: 'http://127.0.0.1:4173',
+    baseURL: E2E_FRONTEND_URL,
     trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
+    video: 'retain-on-failure',
   },
   projects: [
     {
@@ -17,9 +28,11 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'npm run dev -- --host 127.0.0.1 --port 4173 --strictPort',
-    url: 'http://127.0.0.1:4173',
-    reuseExistingServer: !process.env.CI,
-    timeout: 30_000,
+    command: `npm run dev -- --host 127.0.0.1 --port ${E2E_FRONTEND_PORT} --strictPort`,
+    url: E2E_FRONTEND_URL,
+    // Never reuse a server already on the port: it could be proxying to another backend.
+    reuseExistingServer: false,
+    env: { VITE_API_PROXY: E2E_API_URL },
+    timeout: 60_000,
   },
 })

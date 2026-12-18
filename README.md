@@ -71,7 +71,7 @@ cd frontend
 nvm install && nvm use                         # Node 24.19.0, required by the frontend toolchain
 npm install
 npm run dev                                    # http://localhost:5173
-npm run test:e2e                               # native Chromium (macOS 13+): npx playwright install chromium
+npm run e2e:up && npm run test:e2e             # real-stack E2E (docs/testing/e2e.md); Chromium: npx playwright install chromium
 npm run test:e2e:docker                        # Docker Chromium; works on macOS 12 too
 ```
 
@@ -82,5 +82,9 @@ cd backend && uv run ruff check . && uv run pytest     # needs the codeaudit_tes
 cd frontend && npm run lint && npm run build && npm test
 cd frontend && npm run test:e2e:docker                # pinned Playwright image, including Chromium
 ```
+
+End-to-end tests against the real backend run on an isolated Docker stack with its own
+`codeaudit_e2e` database: `cd frontend && npm run e2e:up && npm run test:e2e && npm run e2e:down`.
+See [docs/testing/e2e.md](docs/testing/e2e.md).
 
 CI runs both on every pull request.
