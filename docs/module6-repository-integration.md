@@ -210,3 +210,23 @@ only to derive targets, and M5 still re-checks every file against the saved inde
   checks that only `pr_comments.py` builds `PrComment` rows and calls `post_review`, and that
   the client imports no business or repository code.
 
+## Fix delivery (M6 Phase 7B; FR9.15 to FR9.19, FR18.6, FR18.7)
+
+| Who | File | Job |
+| --- | --- | --- |
+| M4 | `services/fixes/deliveries.py` | Checks the fixes are approved and the scan current (`_require`), validates the branch name and title, refuses an existing branch before any write, builds the files from the **scanned** commit, calls M6; only `_deliver()` saves the `Delivery` and links the fixes |
+| M6 | `persistence/github/client.py` | `branch_exists`, `file_at`, `ensure_repository`, `create_fix_pull_request` (tree, commit whose parent is the scanned SHA, ref, PR; Phase 5B retries and reconciles); talks to GitHub only and saves nothing |
+| M6 | `persistence/filesystem/archives.py`, `persistence/storage/file_store.py` | Read the stored archive for a local patch (read-only) |
+
+- A local patch reads the stored archive, which is always the latest version. It matches the
+  scanned version because `_require()` refuses with `scan_outdated` once a newer version is
+  uploaded.
+- **A leftover branch.** When the branch is provably ours (the ref POST succeeded, or GitHub
+  showed it points at our new commit) and opening the PR then fails, the error adds "The
+  branch {name} was created on GitHub. Delete it there or choose another branch name before
+  trying again." CodeAudit never deletes a branch in the user's repository. When ownership
+  can't be proven, only GitHub's message is shown.
+- `tests/architecture/test_m6_boundaries.py::test_only_m4_saves_deliveries` checks that only
+  `deliveries.py` saves a `Delivery` or calls `create_fix_pull_request`, and that the client
+  imports no repository code.
+
