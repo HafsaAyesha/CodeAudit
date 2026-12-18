@@ -333,3 +333,24 @@ to stay inside the target folder.
 Classifications follow the owner's review of 18 Dec 2026. What the markers prove: none of these CodeAudit paths ran or loaded the files. They don't
 prove that every possible way of loading Python is impossible. Not exercised: the
 ARCHITECTURE, SE_STANDARDS and ML analysers, and M4's patch and Pull Request delivery. These results don't show that every analyser and workflow is isolated.
+
+## GitHub connection requirements and states (M6 Phase 2B)
+
+SRS 2.0 Table 2.6 (FR3.7 to FR3.14), Table 2.7 (E3.16), Table 2.10 (FR4.8 to FR4.10), Table
+2.20/2.21 (FR10.7) and SI-1.4; SDS 3.4.1.3 Sequence 3.14 and 3.4.1.4 State 3.25. The
+requirement-to-test table is the module docstring of
+`backend/tests/integration/test_github.py`; every row names a real test.
+
+Re-checked on 18 Dec 2026 after Phase 7B. Three gaps were filled, all tests only:
+
+- **FR3.7 and SI-1.4.** FR3.7 says the exact permissions are listed under External
+  Interfaces. SI-1.4 names them: Metadata (read), Contents (read and write), Pull requests
+  (read and write). `test_permissions_are_exactly_those_of_si_1_4` pins `PERMISSIONS` to that
+  list; before, the test only compared the page with the code's own list.
+- **State 3.25, Invalid to removed on account deletion.** SDS 3.4.1.4: "Revoking the
+  authorization or deleting the account removes it." Only the Connected case of account
+  deletion had a test; `test_state_invalid_removed_on_account_deletion` adds the Invalid one.
+- **FR3.13 covers the local list too.** The existing Vitest test in `LocalReposTab.test.tsx`
+  is now mapped next to the GitHub list's test.
+
+No bug found.
