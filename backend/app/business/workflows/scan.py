@@ -35,6 +35,19 @@ class ScanTimeout(Exception):
     pass
 
 
+def _comments_skipped_warning(skipped: list, pr_number: int | None) -> dict:
+    """Findings in changed files for which GitHub sent no line-level diff: their changed lines
+    are unknown, so they are not posted (FR17.8). This says why; findings are unchanged."""
+    paths = sorted({f.file_path for f in skipped})
+    shown = ", ".join(paths[:3]) + (f" and {len(paths) - 3} more" if len(paths) > 3 else "")
+    n = len(skipped)
+    return {
+        "type": "PR_COMMENTS_SKIPPED",
+        "message": f"{n} finding{'s' if n != 1 else ''} not posted to #{pr_number}: GitHub "
+        f"sent no line-level changes for {shown}.",
+    }
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -291,7 +304,7 @@ def _run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None) -> None:
         scans_repo.save(uow, scan)
         uow.commit()  # findings are saved before anything is posted to GitHub
         if diff and diff.get("pr_comments") and changed is not None:
-            posted, failed = pr_comments.post(uow, project, scan, changed)
+            posted, failed, skipped = pr_comments.post(uow, project, scan, changed)
             scan.summary = {**summary, "pr_comments_posted": posted}
             if failed:
                 warnings.append(
@@ -301,6 +314,8 @@ def _run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None) -> None:
                         f"be posted to #{scan.pr_number}.",
                     }
                 )
+            if skipped:
+                warnings.append(_comments_skipped_warning(skipped, scan.pr_number))
         scan.warnings = warnings
         scan.status = "COMPLETED_WITH_WARNINGS" if warnings else "COMPLETED"
         scan.current_stage = None

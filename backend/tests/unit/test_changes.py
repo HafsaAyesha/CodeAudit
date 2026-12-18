@@ -192,3 +192,33 @@ def test_invalid_connection_is_refused_without_asking_github(compare, monkeypatc
     with pytest.raises(SnapshotError, match="GitHub authorization required."):
         changed()
     assert compare.requests == []
+
+
+# ------------------------------------------------------------------ line-level diff present?
+
+
+def test_a_file_without_a_patch_is_marked_as_lines_unknown(compare):
+    """GitHub leaves out `patch` for a diff too large to show and for a pure rename; the
+    changed lines are then unknown, not empty (used to explain skipped PR comments)."""
+    compare.files = [
+        entry("app/small.py", patch="@@ -1 +1 @@\n-x = 0\n+x = 1"),
+        {"filename": "app/huge.py", "status": "modified"},
+        {"filename": "app/moved.py", "status": "renamed", "previous_filename": "app/old.py"},
+    ]
+    assert {f.path: f.has_patch for f in changed()} == {
+        "app/small.py": True,
+        "app/huge.py": False,
+        "app/moved.py": False,
+    }
+
+
+def test_skipped_warning_names_up_to_three_files():
+    skipped = [SimpleNamespace(file_path=f"app/{c}.py") for c in "edcba"] + [
+        SimpleNamespace(file_path="app/a.py")
+    ]
+    warning = scan_workflow._comments_skipped_warning(skipped, 42)
+    assert warning == {
+        "type": "PR_COMMENTS_SKIPPED",
+        "message": "6 findings not posted to #42: GitHub sent no line-level changes for "
+        "app/a.py, app/b.py, app/c.py and 2 more.",
+    }

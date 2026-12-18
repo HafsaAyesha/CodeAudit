@@ -8,6 +8,11 @@ our implementation limits, not SRS requirements.
 
 FR17.9: posting never fails the scan and never changes a finding status: problems are
 counted and shown as a warning.
+
+When GitHub sends no line-level diff for a changed file (a diff too large to show, or a pure
+rename), its changed lines are unknown, so none of its findings is eligible. Those findings are
+returned as skipped, so the scan can say why they were not posted (owner decision, 18 Dec 2026;
+a UX note, not an FR17.9 failure).
 """
 
 import logging
@@ -46,19 +51,28 @@ def _on_changed_line(f: Finding, changed: dict[str, github.ChangedFile]) -> bool
     return change is not None and bool(f.line_start) and f.line_start in change.added_lines
 
 
+def _lines_unknown(f: Finding, changed: dict[str, github.ChangedFile]) -> bool:
+    """In a changed file for which GitHub sent no line-level diff."""
+    change = changed.get(f.file_path)
+    return change is not None and not change.has_patch
+
+
 def post(
     uow: UnitOfWork, project: Project, scan: Scan, changed: dict[str, github.ChangedFile]
-) -> tuple[int, int]:
-    """Returns (comments posted, comments that could not be posted)."""
+) -> tuple[int, int, list[Finding]]:
+    """Returns (comments posted, comments that could not be posted, findings skipped because
+    GitHub sent no line-level diff for their file)."""
     rows = [(f, sev) for f, sev, _ in findings_repo.reported_by(uow, scan.id) if f.status == "OPEN"]
     already = findings_repo.posted_pr_comments(uow, project.id, scan.pr_number or 0)
     rank = {s: i for i, s in enumerate(SEVERITIES)}
+    fresh = [(f, sev) for f, sev in rows if f.id not in already]
+    skipped = [f for f, _ in fresh if _lines_unknown(f, changed)]
     todo = sorted(
-        ((f, sev) for f, sev in rows if f.id not in already and _on_changed_line(f, changed)),
+        ((f, sev) for f, sev in fresh if _on_changed_line(f, changed)),
         key=lambda x: (rank.get(x[1], 9), x[0].file_path, x[0].line_start or 0),
     )
     if not todo:
-        return 0, 0
+        return 0, 0, skipped
 
     inline, listed = [], []
     for f, sev in todo:
@@ -98,7 +112,7 @@ def post(
 
     conn = github_connections.for_user(uow, project.user_id)
     if conn is None or conn.status != "CONNECTED":
-        return 0, len(todo)
+        return 0, len(todo), skipped
     try:
         posted = github.post_review(
             conn.installation_id,
@@ -111,7 +125,7 @@ def post(
         )
     except Exception:  # noqa: BLE001  never let GitHub fail a finished scan
         log.exception("Posting PR comments for scan %s failed", scan.id)
-        return 0, len(todo)
+        return 0, len(todo), skipped
     for f, comment_id, review_id in _github_ids(posted, [f for f, _ in inline], listed):
         findings_repo.add_pr_comment(
             uow,
@@ -125,7 +139,7 @@ def post(
             ),
         )
     uow.commit()
-    return len(todo), 0
+    return len(todo), 0, skipped
 
 
 def _github_ids(
