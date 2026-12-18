@@ -277,6 +277,8 @@ FR3.18 and PER-3 (Phase 3B, 18 Dec 2026): four Vitest tests in `LocalReposTab.te
 
 REL-3 to REL-6 on GitHub failures (Phase 5B, re-checked 18 Dec 2026): `tests/integration/test_m6_reliability.py` fails GitHub during a scan (snapshot, comparison, authorization, rate limit after the retry) and, since the re-check, during a validation (`test_failed_validation_changes_nothing_earlier`). Each failed job is saved with its stage, reason and finish time, and settings, earlier scans, finding statuses and fix cards stay unchanged; nothing is marked Fixed. A failed scan or validation restarts with the same configuration (REL-5), and with GitHub down local uploads, local scans and findings still work (REL-6, GitHub half only; the LLM half belongs to M4). Safe write retries: `tests/unit/test_github_retry.py` and `tests/integration/test_m6_write_retries.py`.
 
+FR6.11 to FR6.13 and LI-7 (Phase 6A, re-checked 18 Dec 2026): the PR list, the resolved-revision checks and the saved SHAs are tested in `tests/integration/test_diff_scans.py`. Since the re-check, `tests/unit/test_github_pull_list.py` shows open Pull Requests past GitHub's first page of 100 are listed; the 5-page (500) stop is our safeguard.
+
 | Requirement | Description | Result |
 | --- | --- | --- |
 | FR10.1 | The system shall check, extract and register an uploaded ZIP archive in isolated storage. | Implemented, tests pass (GitHub API mocked) |
