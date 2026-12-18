@@ -284,7 +284,7 @@ FR3.18 and PER-3 (Phase 3B, 18 Dec 2026): four Vitest tests in `LocalReposTab.te
 | FR10.5 | The system shall determine the added, modified, deleted and renamed files between the selected revisions of a GitHub project. | Implemented, tests pass (GitHub API mocked) |
 | FR10.6 | The system shall handle GitHub rate limits and temporary failures, and fail the operation with the reason if it cannot complete within the execution limit. | Implemented, tests pass (GitHub API mocked) |
 | FR10.7 | The system shall mark the GitHub connection invalid when GitHub rejects the installation. | Implemented, tests pass (GitHub API mocked) |
-| FR10.8 | The system shall delete a job's workspace when its scan or fix workflow ends, whatever the outcome. | Implemented, tests pass (GitHub API mocked): scans on every outcome, validations, and since 18 Dec 2026 fix generation completed and stopped by an error (`test_m6_workspaces.py`). Open for M4: an indexing error in fix generation leaves the cards `GENERATING` (the workspace is still deleted) |
+| FR10.8 | The system shall delete a job's workspace when its scan or fix workflow ends, whatever the outcome. | Implemented, tests pass (GitHub API mocked): scans on every outcome, validations, and since 18 Dec 2026 fix generation completed and stopped by an error (`test_m6_workspaces.py`). An indexing error in fix generation now marks the cards Failed with a reason (E9.3), and the workspace is still deleted |
 
 ### Repository Parser and Indexer (M5)
 

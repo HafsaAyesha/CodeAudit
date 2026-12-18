@@ -250,13 +250,18 @@ def test_fix_generation_workspace_is_removed(
         raise RuntimeError("index failed")
 
     monkeypatch.setattr(fix_generation, "build_index", broken_index)
-    with pytest.raises(RuntimeError, match="index failed"):
-        user_client.post(
-            f"/api/projects/{project_id}/fixes", json={"finding_ids": [items[0]["id"]]}
-        )
+    r = user_client.post(
+        f"/api/projects/{project_id}/fixes", json={"finding_ids": [items[0]["id"]]}
+    )
+    assert r.status_code < 300, r.text
     assert dirs["workspaces"].exists()  # a workspace was made, then removed
     assert leftover(dirs) == []
     assert records(db) == before
+    # E9.3: the card leaves Generating for Failed with a reason, so Retry is offered.
+    cards = user_client.get(f"/api/projects/{project_id}/fixes").json()["items"]
+    assert [c["status"] for c in cards] == ["FAILED"]
+    assert cards[0]["failure_reason"] == fix_generation.INDEX_FAILED
+    assert fake["GEMINI"].replies == [GOOD_RUN]  # no provider request was sent
 
 
 # ------------------------------------------------------------------ snapshots
