@@ -143,3 +143,47 @@ resolved SHAs, and the worker compares and downloads those, even if a branch mov
 scan was queued. `tests/architecture/test_m6_boundaries.py` checks that the scans service
 never calls the GitHub client's PR list itself.
 
+## The change set (M6 Phase 6B, FR10.5)
+
+Table 2.20, Revision Comparison Requested: "Determine added, modified, deleted and renamed
+files between the base and head revisions. GitHub projects only. Excluded files are dropped."
+M6 builds it in `services/repositories/changes.py::changed_files(uow, project, base, head,
+exclusions)`; the scan workflow (M7) calls it with the SHAs saved at start.
+
+`ChangedFile` (`persistence/github/client.py`):
+
+| Field | Meaning |
+| --- | --- |
+| `path` | The file's path at the head revision (for a removed file, its last path) |
+| `status` | `added`, `modified`, `renamed` or `removed`. GitHub's `copied` is `added`, `changed` (mode only) is `modified`; `unchanged` entries are left out |
+| `previous_path` | For a rename (or copy), GitHub's `previous_filename`; else `None` |
+| `added_lines` | Head-side lines the patch adds (used by PR comments, M13) |
+
+Every change is returned, of every file type, removed files included. Exclusions:
+
+| Status | Old path | New path | Result |
+| --- | --- | --- | --- |
+| renamed | included | included | keep |
+| renamed | excluded | included | keep (M5 indexes the new path) |
+| renamed | included | excluded | keep (M5 drops the old entry; nothing analysed) |
+| renamed | excluded | excluded | drop |
+| any other | | excluded | drop |
+| any other | | included | keep |
+
+"Keep" means M6 returns the record in the change set. It does not mean "analyse". M7 alone
+decides analysis targets: added, modified and renamed Python files whose (new) path is not
+excluded and which M5 indexed (`workflows/scan.py::_analysis_targets`, plus the index check).
+No target: the scan completes with the `NO_CHANGED_FILES` warning.
+
+**GitHub's 300-file limit (GitHub's API limit, not an SRS requirement).** In GitHub's
+"Compare two commits", `per_page` and `page` page the commits; the files list is only on the
+first page and holds at most 300 files for the whole comparison, with no "more files" flag.
+So `compare()` makes one request with no paging parameters, and 300 or more entries fail the
+scan with "Too many changed files for a diff-aware scan: GitHub reports at most 300. Run a
+full scan." Never a partial list, never a silent full scan. The check counts GitHub's
+entries before exclusions, since the list GitHub sent may already be cut.
+
+For M5 Phase 9 (incremental index): the full change list, with removed paths and
+`previous_path`, is what `changes.changed_files()` returns; today the scan workflow uses it
+only to derive targets, and M5 still re-checks every file against the saved index.
+

@@ -66,6 +66,7 @@ class RepoGitHub(TreeGitHub):
         self.existing_reviews: list[dict] = []
         self.shas = dict(SHAS)  # branch heads; a test can move a branch
         self.paths: list[str] = []  # every path asked for, in order
+        self.compare_files: list[dict] | None = None  # None: the default change set
         self.reviews_unreadable = False
         self.on_review = None  # called on each review POST; may raise to lose the answer
         self.review_status = 200
@@ -121,21 +122,19 @@ class RepoGitHub(TreeGitHub):
             return httpx.Response(201, json={"id": 2})
         if path.startswith(prefix + "/compare/"):
             assert path.endswith("a" * 40 + "..." + "b" * 40)
-            return httpx.Response(
-                200,
-                json={
-                    "files": [
-                        {"filename": "app/a.py", "status": "modified", "patch": PATCH},
-                        {
-                            "filename": "app/c.py",
-                            "status": "modified",
-                            "patch": "@@ -2,0 +3 @@\n+x = 1",
-                        },
-                        {"filename": "README.md", "status": "modified", "patch": ""},
-                        {"filename": "app/old.py", "status": "removed"},
-                    ]
-                },
-            )
+            files = self.compare_files
+            if files is None:
+                files = [
+                    {"filename": "app/a.py", "status": "modified", "patch": PATCH},
+                    {
+                        "filename": "app/c.py",
+                        "status": "modified",
+                        "patch": "@@ -2,0 +3 @@\n+x = 1",
+                    },
+                    {"filename": "README.md", "status": "modified", "patch": ""},
+                    {"filename": "app/old.py", "status": "removed"},
+                ]
+            return httpx.Response(200, json={"files": files})
         return super().__call__(request)
 
 
@@ -602,3 +601,100 @@ def test_scan_uses_the_saved_shas_after_the_branch_moves(
     assert f"/compare/{'a' * 40}...{'b' * 40}" in asked
     assert f"/zipball/{'b' * 40}" in asked
     assert not any("f" * 40 in p or p.startswith("/commits/") for p in asked)
+
+
+# ------------------------------------------------- M6 Phase 6B: the change set (FR10.5)
+
+
+def record_contexts(monkeypatch) -> list:
+    contexts = []
+    real_context = scan_workflow.AnalysisContext
+
+    def record(**kwargs):
+        contexts.append(real_context(**kwargs))
+        return contexts[-1]
+
+    monkeypatch.setattr(scan_workflow, "AnalysisContext", record)
+    return contexts
+
+
+def test_only_added_modified_and_renamed_python_files_are_analysed(
+    user_client, repo_gh, inline, db, monkeypatch
+):
+    head = FILES["b" * 40]
+    for path in ("app/new.py", "app/moved.py", "venv/tool.py", "app/copy.py"):
+        monkeypatch.setitem(head, path, BAD)
+    monkeypatch.delitem(head, "app/c.py")
+    repo_gh.compare_files = [
+        {"filename": "app/a.py", "status": "modified", "patch": PATCH},
+        {"filename": "app/new.py", "status": "added", "patch": "@@ -0,0 +1,2 @@\n+a\n+b"},
+        {"filename": "app/moved.py", "status": "renamed", "previous_filename": "app/c.py"},
+        {"filename": "app/copy.py", "status": "copied", "previous_filename": "app/b.py"},
+        {"filename": "app/b.py", "status": "unchanged"},
+        {"filename": "app/old.py", "status": "removed"},
+        {"filename": "venv/tool.py", "status": "added"},  # excluded
+        {"filename": "README.md", "status": "modified"},
+    ]
+    contexts = record_contexts(monkeypatch)
+    project_id = github_project(user_client)
+    user_client.put(
+        f"/api/projects/{project_id}/settings/exclusions",
+        json={"exclusions": ["venv"], "pr_comments_enabled": False},
+    )
+    start(user_client, project_id, diff_mode="REVISIONS", base="main", head="feature/refunds")
+    body = user_client.get(f"/api/projects/{project_id}/scans/1").json()
+    assert body["status"] == "COMPLETED", body
+    analysed = {"app/a.py", "app/copy.py", "app/moved.py", "app/new.py"}
+    assert body["changed_file_count"] == 4
+    [ctx] = contexts
+    assert set(ctx.target_files) == analysed
+    assert {f.file_path for f in db.scalars(select(Finding)).all()} == analysed
+
+
+def test_no_changed_python_file_completes_without_analysis(
+    user_client, repo_gh, inline, db, monkeypatch
+):
+    repo_gh.compare_files = [{"filename": "README.md", "status": "modified"}]
+    contexts = record_contexts(monkeypatch)
+    project_id = github_project(user_client)
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    body = user_client.get(f"/api/projects/{project_id}/scans/1").json()
+    assert body["status"] == "COMPLETED_WITH_WARNINGS", body
+    assert body["changed_file_count"] == 0
+    assert [w["type"] for w in body["warnings"]] == ["NO_CHANGED_FILES"]
+    assert [ctx.target_files for ctx in contexts] == [()]
+    assert db.scalars(select(Finding)).all() == []
+
+
+def test_too_many_changed_files_fails_the_scan(user_client, repo_gh, inline, db, monkeypatch):
+    repo_gh.compare_files = [{"filename": f"app/m{i}.py", "status": "added"} for i in range(300)]
+    contexts = record_contexts(monkeypatch)
+    project_id = github_project(user_client)
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    body = user_client.get(f"/api/projects/{project_id}/scans/1").json()
+    assert body["status"] == "FAILED"
+    assert body["failure_reason"] == (
+        "Too many changed files for a diff-aware scan: GitHub reports at most 300. Run a full scan."
+    )
+    assert body["current_stage"] == "PREPARING_SNAPSHOT"
+    assert contexts == []  # no analysis, and no silent full scan
+    assert db.scalars(select(Finding)).all() == []
+
+
+def test_diff_scan_still_has_the_whole_repository_as_context(
+    user_client, repo_gh, inline, monkeypatch
+):
+    """FR6.13: app/a.py changed and imports app/helpers.py, which did not change."""
+    for sha in FILES:
+        monkeypatch.setitem(FILES[sha], "app/helpers.py", b"def helper():\n    return 1\n")
+    monkeypatch.setitem(FILES["b" * 40], "app/a.py", b"import app.helpers\n" + BAD)
+    repo_gh.compare_files = [{"filename": "app/a.py", "status": "modified", "patch": PATCH}]
+    contexts = record_contexts(monkeypatch)
+    project_id = github_project(user_client)
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    body = user_client.get(f"/api/projects/{project_id}/scans/1").json()
+    assert body["status"] == "COMPLETED", body
+    [ctx] = contexts
+    assert ctx.target_files == ("app/a.py",)
+    assert "app/helpers.py" in ctx.index.by_path
+    assert ("app.a", "app.helpers") in set(ctx.index.graph.edges)
