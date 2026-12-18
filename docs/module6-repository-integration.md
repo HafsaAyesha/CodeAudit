@@ -230,3 +230,48 @@ only to derive targets, and M5 still re-checks every file against the saved inde
   `deliveries.py` saves a `Delivery` or calls `create_fix_pull_request`, and that the client
   imports no repository code.
 
+
+## Cross-account access on the M6 routes (M6 Phase 1A, SEC-1)
+
+SRS 2.0 Section 2.7, SEC-1: "A user shall not be able to view or change another user's
+projects, repositories, uploads, scans, findings or API keys. Security testing of every API
+endpoint with a second account shall find 0 successful cross-account accesses." SDS 3.5 (Data
+Design): "Every user-owned table links back to a user, directly or through its project, so
+each query is restricted to the owner's data (SEC-1)."
+
+What is required and what is ours:
+
+| Item | Classification |
+|---|---|
+| A second account gets no access on every endpoint | SRS requirement (SEC-1) |
+| Every query is restricted through the owner link | SDS design (3.5) |
+| Another user's resource answers 404, so ids aren't confirmed | Our policy |
+| 409 with no GitHub connection, or a repository the caller's own installation doesn't grant; 422 for another user's upload id (ids are namespaced per user) | Existing responses, accepted because nothing is read, changed or linked |
+| Ownership checks live in the business services (`owned_project`, the per-user local repository and upload lookups), never in a router | Owner-approved architecture (strict four layers) |
+
+Route to test. Tests are in `backend/tests/integration/test_m6_cross_account.py` unless a file
+is named. Each one checks that the second user is refused and that the first user's data is
+unchanged afterwards. Upload cases run on local and database storage.
+
+| Route | Test |
+|---|---|
+| `GET /api/github/connection` | `test_second_user_does_not_see_another_users_connection`; `test_github.py::test_connection_belongs_to_its_user_only` |
+| `POST /api/github/connect` | `test_second_user_connect_flow_is_isolated` (state isolation, not resource access) |
+| `GET /api/github/callback` | `test_github.py::test_state_from_another_user_is_refused` |
+| `GET /api/github/repositories` | `test_second_user_cannot_list_another_users_repositories`; `test_github.py::test_connection_belongs_to_its_user_only` |
+| `GET /api/github/repositories/{owner}/{repo}/branches` | `test_second_user_without_connection_cannot_list_branches`; `test_second_user_own_installation_cannot_list_another_users_branches` |
+| `DELETE /api/github/connection` | `test_second_user_revoke_leaves_another_users_connection`; `test_github.py::test_connection_belongs_to_its_user_only` |
+| `GET /api/local-repositories` | `test_second_user_lists_no_local_repositories`; `test_local_repositories.py::test_users_cannot_see_or_touch_each_others_repositories` |
+| `POST /api/local-repositories` (another user's `upload_id`) | `test_second_user_cannot_complete_another_users_upload`; `test_local_repositories.py::test_parts_are_private_to_their_user` |
+| `POST /api/local-repositories/{repo_id}/versions` (file) | `test_second_user_cannot_add_a_version_to_another_users_repository` |
+| `POST /api/local-repositories/{repo_id}/versions` (another user's `upload_id`) | `test_second_user_cannot_complete_another_users_upload_as_a_version` |
+| `DELETE /api/local-repositories/{repo_id}` | `test_second_user_cannot_delete_another_users_repository` |
+| `POST /api/uploads` | `test_second_user_starting_an_upload_keeps_another_users_parts` |
+| `PUT /api/uploads/{upload_id}/parts/{number}` | `test_second_user_cannot_write_another_users_upload_parts` |
+| `GET /api/projects/{project_id}/pull-requests` | `test_second_user_cannot_list_another_users_pull_requests` (still passes after Phase 6A moved the listing into M6) |
+| `GET /api/projects/{project_id}/folders` | `test_second_user_cannot_list_another_users_folders` (GitHub and local projects) |
+| Every id-taking route, guessed ids 1 to 5 and a random upload id | `test_second_user_guessed_ids_get_no_access` |
+
+Re-checked on 18 Dec 2026 against `main` after Phase 7B: the M6 routers still expose exactly
+these 14 routes, and all 40 cases pass. Scope: this is the M6 routes' share of SEC-1. Scans,
+findings, fixes and validations belong to other modules and are not part of this sweep.
