@@ -9,7 +9,7 @@ import contextvars
 import logging
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -54,6 +54,8 @@ class GitHubError(Exception):
         self.auth_failed = auth_failed
         self.temporary = temporary
         self.http_status = http_status  # GitHub's own status code; None for network errors
+        # Set by create_fix_pull_request when our branch exists but opening the PR failed.
+        self.branch_created = False
 
 
 class GitHubNotConfigured(GitHubError):
@@ -179,7 +181,7 @@ def _check(response: httpx.Response, what: str, installation: bool = False) -> A
 # ---------------------------------------------------------------- retries (FR10.6, Table 2.20)
 #
 # "GitHub API Error or Rate Limit: retry once; stop if the job's execution limit would be
-# passed; then fail with GitHub's message." Read calls retry once; write calls don't (Phase 5B).
+# passed; then fail with GitHub's message." Read calls retry once; writes are below (Phase 5B).
 
 # Tests replace these to run without real waiting.
 _sleep = time.sleep
@@ -290,6 +292,128 @@ def _get(client: httpx.Client, url: str, what: str, **kwargs: Any) -> httpx.Resp
     return _request(client, "GET", url, what=what, **kwargs)
 
 
+# ---------------------------------------------------------------- write retries (M6 Phase 5B)
+#
+# A confirmed rate limit means GitHub did nothing: wait, then retry once. A timeout, a network
+# error or a 5xx is ambiguous, because GitHub may have done it: `find` checks GitHub first and
+# returns the object if it exists and is provably ours, None if it provably doesn't exist (then
+# one retry), or raises if neither can be shown. A write with no `find` is safe to repeat.
+
+AMBIGUOUS = ("temporary", "network")
+
+
+def _write(
+    client: httpx.Client,
+    url: str,
+    *,
+    what: str,
+    find: Callable[[], Any] | None = None,
+    check: Callable[[httpx.Response, str], Any] | None = None,
+    ambiguous: str | None = None,
+    **kwargs: Any,
+) -> Any:
+    """POST once, retrying at most once as above, and return GitHub's JSON (or what `find`
+    found). `ambiguous` is the message for writes that must never be repeated after an unclear
+    failure (the single-use code exchange)."""
+    check = check or _write_check
+    end = _end()
+    for attempt in (1, 2):
+        remaining = end - _now()
+        if remaining <= 0:
+            raise _out_of_time(what)
+        try:
+            response: httpx.Response | None = client.post(
+                url, timeout=min(REQUEST_TIMEOUT_SECONDS, remaining), **kwargs
+            )
+        except httpx.TransportError:
+            response = None
+        kind = "network" if response is None else classify(response)
+        if response is not None and kind in ("primary_limit", "secondary_limit"):
+            wait = _retry_wait(response, kind)
+            if attempt == 1 and wait is not None and _now() + wait <= end:
+                response.close()
+                _sleep(wait)
+                continue
+            return check(response, what)
+        if kind not in AMBIGUOUS:
+            assert response is not None
+            return check(response, what)
+        if ambiguous is not None:
+            raise GitHubError(
+                ambiguous,
+                502,
+                temporary=True,
+                http_status=None if response is None else response.status_code,
+            )
+        if find is not None:
+            found = find()
+            if found is not None:
+                return found
+        if attempt == 2 or _now() + TEMPORARY_WAIT_SECONDS > end:
+            if response is None:
+                raise _unreachable(what)
+            return check(response, what)
+        if response is not None:
+            response.close()
+        _sleep(TEMPORARY_WAIT_SECONDS)
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _all_pages(client: httpx.Client, url: str, what: str) -> list[dict] | None:
+    """Every item of a paged list, or None if any page can't be read (absence not proven)."""
+    items: list[dict] = []
+    page = 1
+    while True:
+        try:
+            r = _get(client, url, what, params={"per_page": 100, "page": page})
+        except GitHubError:
+            return None
+        if r.status_code != 200:
+            return None
+        batch = r.json()
+        if not isinstance(batch, list):
+            return None
+        items += batch
+        if len(batch) < 100:
+            return items
+        page += 1
+
+
+def _unconfirmed(what: str, where: str) -> GitHubError:
+    return GitHubError(
+        f"GitHub may have {what}, but CodeAudit couldn't confirm it. Check the {where} before "
+        "trying again.",
+        502,
+    )
+
+
+def _bot_login() -> str:
+    return f"{get_settings().github_app_slug}[bot]"
+
+
+def _our_branch(ref: dict, commit_sha: str) -> bool:
+    """The branch is ours only if it points at the commit we just created."""
+    return (ref.get("object") or {}).get("sha") == commit_sha
+
+
+def _our_pull(pull: dict, commit_sha: str, full_name: str) -> bool:
+    return (pull.get("head") or {}).get("sha") == commit_sha and (
+        (pull.get("base") or {}).get("repo") or {}
+    ).get("full_name", "").lower() == full_name.lower()
+
+
+def _our_review(review: dict, bot: str, commit_sha: str, marker: str) -> bool:
+    return (
+        (review.get("user") or {}).get("login") == bot
+        and review.get("commit_id") == commit_sha
+        and marker in (review.get("body") or "")
+    )
+
+
+def _our_comment(comment: dict, bot: str, marker: str) -> bool:
+    return (comment.get("user") or {}).get("login") == bot and marker in (comment.get("body") or "")
+
+
 def app_jwt() -> str:
     settings = get_settings()
     if not settings.github_configured:
@@ -327,14 +451,14 @@ def exchange_user_code(code: str) -> str:
     """OAuth code from the install redirect -> user access token (used once, never stored)."""
     settings = get_settings()
     with _client(base=settings.github_web_url) as client:
-        # Never retried: the code is single-use, so a second try after an unclear failure
-        # could not succeed.
-        response = _request(
+        # The code is single-use: an unclear failure is never retried (GitHub may have used
+        # it). Only a confirmed rate limit, where GitHub did nothing, is retried once.
+        data = _write(
             client,
-            "POST",
             "/login/oauth/access_token",
             what="complete authorization",
-            retry=False,
+            check=_check,
+            ambiguous="GitHub authorization could not be completed. Try again.",
             data={
                 "client_id": settings.github_app_client_id,
                 "client_secret": settings.github_app_client_secret,
@@ -342,8 +466,7 @@ def exchange_user_code(code: str) -> str:
             },
             headers={"Accept": "application/json"},
         )
-    data = _check(response, "complete authorization") or {}
-    token = data.get("access_token")
+    token = (data or {}).get("access_token")
     if not token:
         raise GitHubError("GitHub authorization was not completed.", 400)
     return token
@@ -741,33 +864,61 @@ def post_review(
     commit_sha: str,
     body: str,
     comments: list[dict],
+    *,
+    marker: str,
 ) -> PostedReview:
     """One review with inline comments; falls back to a plain PR comment if GitHub rejects
-    the inline positions (for example after the PR moved on)."""
+    the inline positions (for example after the PR moved on).
+
+    `marker` is the hidden line the caller put in `body` for this one operation. After an
+    unclear failure it is how an existing review or comment is recognised as ours, so a retry
+    never posts a second one (M6 Phase 5B)."""
     token = installation_token(installation_id)
+    bot = _bot_login()
+    what = "post pull request comments"
+
+    def find(url: str, ours: Callable[[dict], bool]) -> Callable[[], dict | None]:
+        def look() -> dict | None:
+            items = _all_pages(client, url, "read the pull request comments")
+            if items is None:
+                raise _unconfirmed("posted the comments", "Pull Request")
+            return next((x for x in items if ours(x)), None)
+
+        return look
+
     with _client(token) as client:
-        r = _request(
-            client,
-            "POST",
-            f"/repos/{full_name}/pulls/{number}/reviews",
-            what="post pull request comments",
-            retry=False,
-            json={"commit_id": commit_sha, "event": "COMMENT", "body": body, "comments": comments},
-        )
-        if r.status_code == 422 and comments:
+        reviews = f"/repos/{full_name}/pulls/{number}/reviews"
+        try:
+            review = _write(
+                client,
+                reviews,
+                what=what,
+                check=_check,
+                find=find(reviews, lambda r: _our_review(r, bot, commit_sha, marker)),
+                json={
+                    "commit_id": commit_sha,
+                    "event": "COMMENT",
+                    "body": body,
+                    "comments": comments,
+                },
+            )
+        except GitHubError as exc:
+            if exc.http_status != 422 or not comments:
+                raise
             extra = "\n".join(
                 f"- `{c['path']}:{c['line']}` {c['body'].splitlines()[0]}" for c in comments
             )
-            r = _request(
+            issue = f"/repos/{full_name}/issues/{number}/comments"
+            created = _write(
                 client,
-                "POST",
-                f"/repos/{full_name}/issues/{number}/comments",
-                what="post pull request comments",
-                retry=False,
+                issue,
+                what=what,
+                check=_check,
+                find=find(issue, lambda c: _our_comment(c, bot, marker)),
                 json={"body": f"{body}\n\n{extra}"},
             )
-            return PostedReview(issue_comment_id=_check(r, "post pull request comments")["id"])
-        review_id = _check(r, "post pull request comments")["id"]
+            return PostedReview(issue_comment_id=created["id"])
+        review_id = review["id"]
         ids = (
             _review_comment_ids(client, full_name, number, review_id, comments) if comments else []
         )
@@ -778,26 +929,31 @@ def post_review(
 
 
 def _write_check(response: httpx.Response, what: str) -> Any:
-    """Like _check, but a 403 on a write means missing permission, not a lost installation."""
-    if response.status_code == 403 and response.headers.get("x-ratelimit-remaining") != "0":
+    """Like _check, but a plain 403 on a write means missing permission, not a lost
+    installation, and a failure keeps GitHub's own message."""
+    kind = classify(response)
+    status = response.status_code
+    message = _github_message(response)
+    if kind == "permission":
         raise GitHubError(
             f"CodeAudit's GitHub App is not allowed to {what}. Check that it has Contents and "
             "Pull requests write access.",
             403,
+            http_status=status,
         )
-    if response.status_code == 422:
-        try:
-            message = response.json().get("message") or ""
-        except ValueError:
-            message = ""
-        raise GitHubError(f"GitHub could not {what}: {message or 'invalid request'}.", 422)
+    if status == 422:
+        raise GitHubError(
+            f"GitHub could not {what}: {message or 'invalid request'}.", 422, http_status=status
+        )
+    if kind == "temporary":
+        detail = f": {message}" if message else ""
+        raise GitHubError(
+            f"GitHub could not {what} (HTTP {status}){detail}.",
+            502,
+            temporary=True,
+            http_status=status,
+        )
     return _check(response, what)
-
-
-def _post(client: httpx.Client, url: str, json: Any) -> httpx.Response:
-    """A write: not retried here (M6 Phase 5B decides when a write may be retried); a network
-    error still becomes GitHubError."""
-    return _request(client, "POST", url, what="write to the repository", retry=False, json=json)
 
 
 def branch_exists(installation_id: int, full_name: str, branch: str) -> bool:
@@ -848,49 +1004,106 @@ def create_fix_pull_request(
     message: str,
 ) -> CreatedPull:
     """Commit `files` on a new branch created from base_sha, then open a PR into base_branch.
-    Never writes to an existing branch: creating the ref fails if it already exists."""
+    Never writes to an existing branch: creating the ref fails if it already exists.
+
+    Retries (M6 Phase 5B): the tree and the commit are content-addressed, so repeating them
+    creates nothing new. The branch and the PR are checked on GitHub after an unclear failure
+    and used only if provably ours; anything else is refused, never adopted."""
     token = installation_token(installation_id)
     with _client(token) as client:
         commit = _check(
             _get(client, f"/repos/{full_name}/git/commits/{base_sha}", "read the commit"),
             "read the commit",
         )
-        tree = _write_check(
-            _post(
-                client,
-                f"/repos/{full_name}/git/trees",
-                json={
-                    "base_tree": commit["tree"]["sha"],
-                    "tree": [
-                        {"path": p, "mode": "100644", "type": "blob", "content": text}
-                        for p, text in sorted(files.items())
-                    ],
-                },
-            ),
-            "create the commit",
-        )
-        new_commit = _write_check(
-            _post(
-                client,
-                f"/repos/{full_name}/git/commits",
-                json={"message": message, "tree": tree["sha"], "parents": [base_sha]},
-            ),
-            "create the commit",
-        )
-        ref = _post(
+        tree = _write(
             client,
-            f"/repos/{full_name}/git/refs",
-            json={"ref": f"refs/heads/{branch}", "sha": new_commit["sha"]},
+            f"/repos/{full_name}/git/trees",
+            what="create the commit",
+            json={
+                "base_tree": commit["tree"]["sha"],
+                "tree": [
+                    {"path": p, "mode": "100644", "type": "blob", "content": text}
+                    for p, text in sorted(files.items())
+                ],
+            },
         )
-        if ref.status_code == 422:
-            raise GitHubError("Branch already exists.", 422)
-        _write_check(ref, "create the branch")
-        pull = _write_check(
-            _post(
-                client,
-                f"/repos/{full_name}/pulls",
-                json={"title": title, "head": branch, "base": base_branch, "body": body},
-            ),
-            "open the pull request",
-        )
+        new_sha = _write(
+            client,
+            f"/repos/{full_name}/git/commits",
+            what="create the commit",
+            json={"message": message, "tree": tree["sha"], "parents": [base_sha]},
+        )["sha"]
+        _create_branch(client, full_name, branch, new_sha)
+        try:
+            pull = _open_pull(client, full_name, branch, base_branch, new_sha, title, body)
+        except GitHubError as exc:
+            exc.branch_created = True
+            raise
     return CreatedPull(int(pull["number"]), pull["html_url"])
+
+
+def _create_branch(client: httpx.Client, full_name: str, branch: str, sha: str) -> None:
+    def find() -> dict | None:
+        r = _get(
+            client,
+            f"/repos/{full_name}/git/ref/heads/{quote(branch, safe='/')}",
+            "check the branch",
+        )
+        if r.status_code == 404:
+            return None
+        if r.status_code != 200:
+            raise _unconfirmed("created the branch", "repository")
+        ref = r.json()
+        if not _our_branch(ref, sha):
+            raise GitHubError("Branch already exists.", 422)
+        return ref
+
+    def check(response: httpx.Response, what: str) -> Any:
+        if response.status_code == 422:
+            raise GitHubError("Branch already exists.", 422, http_status=422)
+        return _write_check(response, what)
+
+    _write(
+        client,
+        f"/repos/{full_name}/git/refs",
+        what="create the branch",
+        find=find,
+        check=check,
+        json={"ref": f"refs/heads/{branch}", "sha": sha},
+    )
+
+
+def _open_pull(
+    client: httpx.Client,
+    full_name: str,
+    branch: str,
+    base_branch: str,
+    sha: str,
+    title: str,
+    body: str,
+) -> dict:
+    owner = full_name.split("/", 1)[0]
+
+    def find() -> dict | None:
+        r = _get(
+            client,
+            f"/repos/{full_name}/pulls",
+            "check the pull request",
+            params={"state": "open", "head": f"{owner}:{branch}", "base": base_branch},
+        )
+        if r.status_code != 200:
+            raise _unconfirmed("created the Pull Request", "repository")
+        pulls = r.json()
+        if not pulls:
+            return None
+        if len(pulls) == 1 and _our_pull(pulls[0], sha, full_name):
+            return pulls[0]
+        raise _unconfirmed("created the Pull Request", "repository")
+
+    return _write(
+        client,
+        f"/repos/{full_name}/pulls",
+        what="open the pull request",
+        find=find,
+        json={"title": title, "head": branch, "base": base_branch, "body": body},
+    )

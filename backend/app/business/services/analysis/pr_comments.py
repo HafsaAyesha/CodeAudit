@@ -30,6 +30,11 @@ def _comment(f: Finding, severity: str) -> str:
     )
 
 
+def scan_marker(scan: Scan) -> str:
+    """GitHub doesn't render HTML comments, so users don't see it."""
+    return f"<!-- codeaudit-scan:{scan.id} -->"
+
+
 def post(
     uow: UnitOfWork, project: Project, scan: Scan, changed: dict[str, github.ChangedFile]
 ) -> tuple[int, int]:
@@ -76,6 +81,11 @@ def post(
         if len(listed) > MAX_LISTED:
             body.append(f"- …and {len(listed) - MAX_LISTED} more. See the scan in CodeAudit.")
 
+    # One hidden line ties the review to this scan, so after an unclear GitHub failure the
+    # client can tell our review from an older one with the same text (M6 Phase 5B).
+    marker = scan_marker(scan)
+    body += ["", marker]
+
     conn = github_connections.for_user(uow, project.user_id)
     if conn is None or conn.status != "CONNECTED":
         return 0, len(todo)
@@ -87,6 +97,7 @@ def post(
             scan.head_revision or "",
             "\n".join(body),
             [c for _, c in inline],
+            marker=marker,
         )
     except Exception:  # noqa: BLE001  never let GitHub fail a finished scan
         log.exception("Posting PR comments for scan %s failed", scan.id)

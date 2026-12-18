@@ -9,6 +9,7 @@ import { scansApi } from '../../../../persistence/api/endpoints/scans'
 import { githubApi } from '../../../../persistence/api/endpoints/repositories'
 import ProjectLayout from '../../../layouts/ProjectLayout'
 import ScansPage from './ScansPage'
+import { POLL_MS } from './CurrentScanTab'
 
 vi.mock('../../../../persistence/api/endpoints/projects', () => ({ projectsApi: { get: vi.fn() } }))
 vi.mock('../../../../persistence/api/endpoints/repositories', () => ({ githubApi: { branches: vi.fn() } }))
@@ -223,6 +224,30 @@ describe('Current scan (MK7.1)', () => {
     expect(screen.getByText('Failed')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'View Findings' })).toHaveAttribute('href', '/projects/7/findings?scan=1')
     expect(projectsApi.get).toHaveBeenCalledTimes(2) // header refreshed when the scan ended
+  })
+
+  it('shows a GitHub failure reason on the next poll', async () => {
+    // REL-4: a failure is visible within 10 seconds, so one poll must come sooner.
+    expect(POLL_MS).toBeLessThanOrEqual(10000)
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const reason = 'GitHub error: GitHub could not download the repository (HTTP 503).'
+    vi.mocked(scansApi.current)
+      .mockResolvedValueOnce(makeScan({ current_stage: 'PREPARING_SNAPSHOT', analyser_runs: [] }))
+      .mockResolvedValue(
+        makeScan({
+          status: 'FAILED', current_stage: 'PREPARING_SNAPSHOT', failure_reason: reason,
+          finished_at: '2026-10-20T10:00:09Z', analyser_runs: [],
+        }),
+      )
+    renderAt('/projects/7/scans')
+    expect(await screen.findByText('Fetching')).toBeInTheDocument()
+    expect(screen.queryByText(/could not download/)).not.toBeInTheDocument()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS)
+    })
+    expect(await screen.findByText(`Scan failed: ${reason} Finding statuses are unchanged.`)).toBeInTheDocument()
+    expect(screen.getByText('Fetching').closest('.step')).toHaveClass('failed')
+    expect(scansApi.current).toHaveBeenCalledTimes(2)
   })
 
   it('shows why a scan failed', async () => {
