@@ -137,6 +137,13 @@ def resolve_diff(
                 )
             base_sha = github.resolve_ref(conn.installation_id, repo, base)
             head_sha = github.resolve_ref(conn.installation_id, repo, head)
+            # FR6.12 on what the names point to: a branch and its head SHA differ as names.
+            if base_sha == head_sha:
+                raise BusinessError(
+                    ErrorKind.INVALID,
+                    "validation_error",
+                    "Base and head point to the same commit.",
+                )
             return DiffTarget("REVISIONS", base, head, base_sha, head_sha)
     except github.GitHubError as exc:
         if exc.auth_failed:
@@ -321,18 +328,5 @@ def by_number(uow: UnitOfWork, project: Project, scan_number: int) -> ScanView:
 
 
 def pull_requests(uow: UnitOfWork, project: Project) -> list:
-    """FR6.11: open Pull Requests whose base is the project's branch (E6.6)."""
-    if project.source_type != "GITHUB":
-        raise BusinessError(
-            ErrorKind.INVALID, "validation_error", "Available for GitHub projects only."
-        )
-    conn = github_connections.for_user(uow, project.user_id)
-    if conn is None or conn.status != "CONNECTED":
-        raise BusinessError(ErrorKind.CONFLICT, "github_invalid", "GitHub authorization required.")
-    try:
-        repo = github.ensure_repository(
-            conn.installation_id, project.github_repo_full_name or "", project.github_repo_id
-        )
-        return github.list_pull_requests(conn.installation_id, repo.full_name, project.branch or "")
-    except github.GitHubError as exc:
-        raise github_connections_service.failure(uow, conn, exc) from exc
+    """FR6.11: open Pull Requests whose base is the project's branch (E6.6). M6 serves them."""
+    return github_connections_service.open_pull_requests(uow, project)

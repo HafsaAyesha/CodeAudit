@@ -18,6 +18,7 @@ selection = select_targets(snapshot.root, exclusions)         # M7
 | --- | --- | --- | --- |
 | M6 | `services/analysis/snapshot.py::prepare(uow, project, ref=None)` | `Snapshot(workspace, root, revision, source_type)` with `cleanup()` | Local archive copy or GitHub download (access checked again, branch head resolved when `ref` is None), safe extraction, the 200 MB download cap and the extraction size check (FE-2, FR10.3, FR10.4) |
 | M7 | `services/scans/targets.py::select_targets(root, exclusions)` | `TargetSelection(target_files, extracted_size, python_file_count)` | Exclusions, the 50 MB and 500-Python-file limits after exclusions, and "no Python files left" (FR12.3) |
+| M6 | `services/repositories/github_connections.py::open_pull_requests(uow, project)` (M6 Phase 6A) | The open Pull Requests whose base is the project's branch (FR6.11, E6.6) | The GitHub-project check, the connection check ("GitHub authorization required."), repository access and the GitHub call. M7's `scans.pull_requests()` and its route only pass it on |
 
 Both raise `SnapshotError` (defined in `snapshot.py`); its message becomes the job's failure
 reason. If `prepare` fails it removes its own workspace. If `select_targets` fails, the caller's
@@ -130,4 +131,15 @@ GitHub is back (REL-5); with GitHub unreachable, local uploads, scans and findin
 GitHub tab shows the error and keeps the connection, and a GitHub scan is refused with
 GitHub's message (REL-6). Starting a GitHub scan checks access first (FR3.11), so during an
 outage the scan is refused at once rather than saved as Failed.
+
+## Revisions resolve to different commits (M6 Phase 6A, FR6.12)
+
+In revision mode `scans.resolve_diff` (M7) first refuses two equal names ("Base and head must
+be different."), then resolves both on GitHub; a missing one is a 422 `github_error` with
+GitHub's message ("... was not found."). Only when both resolved does it compare the SHAs:
+two names for one commit (a branch and its head SHA) are refused with "Base and head point to
+the same commit." No scan row is created when any of these fails. The scan stores the
+resolved SHAs, and the worker compares and downloads those, even if a branch moves after the
+scan was queued. `tests/architecture/test_m6_boundaries.py` checks that the scans service
+never calls the GitHub client's PR list itself.
 

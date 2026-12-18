@@ -47,6 +47,15 @@ PR = {
     "base": {"ref": "main", "sha": "a" * 40},
     "updated_at": "2026-11-28T10:00:00Z",
 }
+# Two more PRs that must never be listed or scanned: one into another base, one closed.
+OTHER_BASE_PR = {
+    **PR,
+    "number": 43,
+    "title": "Merge into develop",
+    "base": {"ref": "develop", "sha": "a" * 40},
+}
+CLOSED_PR = {**PR, "number": 44, "title": "Old refund attempt", "state": "closed"}
+PULLS = [PR, OTHER_BASE_PR, CLOSED_PR]
 
 
 class RepoGitHub(TreeGitHub):
@@ -55,24 +64,39 @@ class RepoGitHub(TreeGitHub):
         self.reviews: list[dict] = []
         self.issue_comments: list[dict] = []
         self.existing_reviews: list[dict] = []
+        self.shas = dict(SHAS)  # branch heads; a test can move a branch
+        self.paths: list[str] = []  # every path asked for, in order
         self.reviews_unreadable = False
         self.on_review = None  # called on each review POST; may raise to lose the answer
         self.review_status = 200
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        self.paths.append(path)
         prefix = f"/repos/{REPO}"
         if path.startswith(prefix + "/commits/"):
             ref = path.removeprefix(prefix + "/commits/")
-            sha = SHAS.get(ref) or (ref if ref in FILES else None)
+            sha = self.shas.get(ref) or (ref if ref in FILES else None)
             return httpx.Response(200, json={"sha": sha}) if sha else httpx.Response(404)
         if path.startswith(prefix + "/zipball/"):
             return httpx.Response(200, content=zipball(path.rsplit("/", 1)[1]))
-        if path == prefix + "/pulls":
-            assert request.url.params["base"] == "main"
-            return httpx.Response(200, json=[PR])
-        if path == prefix + "/pulls/42":
-            return httpx.Response(200, json=PR)
+        if path == prefix + "/pulls" and request.method == "GET":
+            # GitHub filters by state (default "open") and base.
+            params = request.url.params
+            state, base = params.get("state", "open"), params.get("base")
+            return httpx.Response(
+                200,
+                json=[
+                    p
+                    for p in PULLS
+                    if (state == "all" or p["state"] == state)
+                    and (base is None or p["base"]["ref"] == base)
+                ],
+            )
+        number = path.removeprefix(prefix + "/pulls/")
+        if number.isdigit():
+            pull = next((p for p in PULLS if p["number"] == int(number)), None)
+            return httpx.Response(200, json=pull) if pull else httpx.Response(404)
         if path.startswith(prefix + "/pulls/"):
             if path.endswith("/reviews") and request.method == "GET":
                 # The reviews GitHub holds, as a test planted them (M6 Phase 5B).
@@ -475,3 +499,106 @@ def test_scan_retries_a_temporary_github_error_once(user_client, repo_gh, inline
     result = scan(user_client, project_id)
     assert result["status"] == "COMPLETED", result
     assert len(seen) == 2
+
+
+# ------------------------------------------------- M6 Phase 6A: PR listing and revisions
+
+
+def test_pr_list_shows_only_open_prs_on_the_project_branch(user_client, repo_gh):
+    """FR6.11: of an open PR into main, an open PR into develop and a closed PR into main,
+    only the first is listed."""
+    project_id = github_project(user_client)
+    pulls = user_client.get(f"/api/projects/{project_id}/pull-requests")
+    assert pulls.status_code == 200, pulls.text
+    assert [p["number"] for p in pulls.json()] == [42]
+
+
+def test_pr_list_needs_a_github_project_and_a_valid_connection(user_client, repo_gh, db):
+    from tests.integration.test_scans import upload_project
+
+    local_id, _ = upload_project(user_client, {"app/a.py": BAD})
+    local = user_client.get(f"/api/projects/{local_id}/pull-requests")
+    assert local.status_code == 422
+    assert local.json()["detail"]["message"] == "Available for GitHub projects only."
+
+    project_id = github_project(user_client)
+    conn = db.scalar(select(GitHubConnection))
+    conn.status = "INVALID"
+    db.commit()
+    invalid = user_client.get(f"/api/projects/{project_id}/pull-requests")
+    assert invalid.status_code == 409
+    assert invalid.json()["detail"]["message"] == "GitHub authorization required."
+
+
+@pytest.mark.parametrize(
+    ("number", "message"),
+    [(44, "Pull Request #44 is not open."), (43, "Pull Request #43 does not target main.")],
+)
+def test_closed_pr_or_other_base_is_refused_at_start(
+    user_client, repo_gh, analysers, db, number, message
+):
+    project_id = github_project(user_client)
+    response = start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=number)
+    assert response.status_code == 422
+    assert response.json()["detail"]["message"] == message
+    assert db.scalar(select(Scan)) is None
+
+
+def test_revisions_must_resolve_to_different_commits(user_client, repo_gh, analysers, db):
+    """FR6.12: `main` and main's head SHA are different names for one commit."""
+    project_id = github_project(user_client)
+    response = start(user_client, project_id, diff_mode="REVISIONS", base="main", head="a" * 40)
+    assert response.status_code == 422
+    assert response.json()["detail"] == {
+        "code": "validation_error",
+        "message": "Base and head point to the same commit.",
+    }
+    assert db.scalar(select(Scan)) is None
+
+
+@pytest.mark.parametrize(
+    ("base", "head", "missing"),
+    [("nope", "feature/refunds", "nope"), ("main", "gone", "gone")],
+)
+def test_missing_base_or_head_is_refused(user_client, repo_gh, analysers, db, base, head, missing):
+    project_id = github_project(user_client)
+    response = start(user_client, project_id, diff_mode="REVISIONS", base=base, head=head)
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "github_error"
+    assert f"{missing} was not found" in response.json()["detail"]["message"]
+    assert db.scalar(select(Scan)) is None
+
+
+def test_missing_revision_creates_no_scan(user_client, repo_gh, analysers, db):
+    project_id = github_project(user_client)
+    start(user_client, project_id, diff_mode="REVISIONS", base="main", head="nope")
+    start(user_client, project_id, diff_mode="REVISIONS", base="main", head="a" * 40)
+    assert db.scalars(select(Scan)).all() == []
+    assert user_client.get(f"/api/projects/{project_id}/scans/current").json() is None
+
+
+def test_scan_uses_the_saved_shas_after_the_branch_moves(
+    user_client, repo_gh, analysers, db, monkeypatch
+):
+    monkeypatch.setattr(scan_service, "_enqueue", lambda scan_id: None)  # stays queued
+    project_id = github_project(user_client)
+    response = start(
+        user_client, project_id, diff_mode="REVISIONS", base="main", head="feature/refunds"
+    )
+    assert response.status_code == 201, response.text
+    scan_id = response.json()["id"]
+    repo_gh.shas["feature/refunds"] = "f" * 40  # someone pushes after the scan was queued
+    repo_gh.paths.clear()
+
+    session = new_unit_of_work()
+    try:
+        run_scan(session, scan_id)
+    finally:
+        session.close()
+    body = user_client.get(f"/api/projects/{project_id}/scans/1").json()
+    assert body["status"] == "COMPLETED", body
+    assert body["head_revision"] == "b" * 40
+    asked = [p.removeprefix(f"/repos/{REPO}") for p in repo_gh.paths if "/repos/" in p]
+    assert f"/compare/{'a' * 40}...{'b' * 40}" in asked
+    assert f"/zipball/{'b' * 40}" in asked
+    assert not any("f" * 40 in p or p.startswith("/commits/") for p in asked)
