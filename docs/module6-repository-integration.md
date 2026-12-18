@@ -407,3 +407,20 @@ shall begin within 5 seconds of the upload reaching the server"); SDS Sequence 3
 Local results on 18 Dec 2026: parts, local storage start 0.10 s (finish 0.03 s); database
 storage start 0.49 s (finish 0.02 s). Single request: 0.03 to 0.05 s on both backends. Not
 measured on the deployed host.
+
+## M6/M7 boundary re-check (M6 Phase 4A)
+
+SRS 2.0 Table 2.20 (GitHub Snapshot Requested, Local Snapshot Requested), Table 2.21 (FR10.3,
+FR10.4) and Table 2.25 (FR12.3: "At most 50 MB total extracted size and 500 Python files after
+exclusions"); SDS Sequence 3.16 (the scan fails on a size limit). Re-checked on 18 Dec 2026
+after Phase 7B:
+
+- All three callers (`workflows/scan.py`, `fix_validation.py`, `fix_generation.py`) call
+  `select_targets()` right after `prepare()`, inside the block that cleans the workspace. The
+  Phase 6B change set kept this order.
+- Revision handling is unchanged: a full scan resolves the branch head once in the worker, a
+  diff-aware scan and a validation use the saved SHA, and a local project uses its latest
+  version.
+- **Gap filled.** FR12.3 says "at most", but no test showed that a repository exactly at the
+  limits is analysed. `tests/unit/test_targets.py::test_exactly_at_both_limits_is_accepted`
+  checks both limits and one past each; changing `>` to `>=` in `select_targets()` fails it.

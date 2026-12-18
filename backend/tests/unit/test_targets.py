@@ -96,3 +96,23 @@ def test_size_is_checked_before_the_python_count(tmp_path, monkeypatch):
     root = tree(tmp_path, {"a.py": "x = 1\n", "b.py": "y = 2\n"})
     with pytest.raises(SnapshotError, match="larger than 50 MB"):
         select_targets(root, [])
+
+
+def test_exactly_at_both_limits_is_accepted(tmp_path, monkeypatch):
+    """FR12.3 says "at most": a repository exactly at the size and Python-file limits is
+    analysed; one byte or one file more is refused."""
+    files = {"a.py": "x = 1\n", "b.py": "y = 2\n", "notes.txt": "abc\n"}
+    root = tree(tmp_path, files)
+    size = sum(len(text) for text in files.values())
+    monkeypatch.setattr(get_settings(), "upload_max_bytes", size)
+    monkeypatch.setattr(get_settings(), "upload_max_python_files", 2)
+    selection = select_targets(root, [])
+    assert (selection.extracted_size, selection.python_file_count) == (size, 2)
+
+    monkeypatch.setattr(get_settings(), "upload_max_bytes", size - 1)
+    with pytest.raises(SnapshotError, match="larger than 50 MB"):
+        select_targets(root, [])
+    monkeypatch.setattr(get_settings(), "upload_max_bytes", size)
+    monkeypatch.setattr(get_settings(), "upload_max_python_files", 1)
+    with pytest.raises(SnapshotError, match="has 2 Python files"):
+        select_targets(root, [])
