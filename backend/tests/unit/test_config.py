@@ -50,6 +50,9 @@ def test_production_with_https_addresses_loads(monkeypatch):
         ("CORS_ORIGINS", "https://codeaudit.example.com, http://evil.example.com"),
         ("GITHUB_API_URL", "http://api.github.com"),
         ("GITHUB_WEB_URL", "http://github.com"),
+        ("GEMINI_API_URL", "http://generativelanguage.googleapis.com"),
+        ("OPENAI_API_URL", "http://api.openai.com"),
+        ("ANTHROPIC_API_URL", "http://api.anthropic.com"),
     ],
 )
 def test_production_refuses_a_plain_http_address(monkeypatch, name, value):

@@ -14,6 +14,7 @@ from app.persistence.llm.base import (
     LLMProvider,
     LLMResponse,
     ProviderError,
+    without_key,
 )
 
 # Tests replace this with a DefaultHttpxClient on a mock transport.
@@ -36,7 +37,15 @@ def _client(api_key: str) -> anthropic.Anthropic:
     )
 
 
-def _translate(exc: Exception) -> ProviderError:
+def _translate(exc: Exception, api_key: str | None = None) -> ProviderError:
+    error = _translate_raw(exc)
+    # Anthropic's own text is shown and recorded: never with the key in it (SEC-3, SEC-4).
+    error.message = without_key(error.message, api_key)
+    error.args = (error.message,)
+    return error
+
+
+def _translate_raw(exc: Exception) -> ProviderError:
     if isinstance(exc, anthropic.APITimeoutError):
         return ProviderError(TIMEOUT, "Anthropic did not respond in time.")
     if isinstance(exc, anthropic.APIConnectionError):
@@ -74,7 +83,7 @@ class AnthropicProvider(LLMProvider):
         try:
             _client(api_key).models.retrieve(self.model)
         except anthropic.APIError as exc:
-            raise _translate(exc) from exc
+            raise _translate(exc, api_key) from exc
 
     def generate(self, api_key: str, system: str, prompt: str, max_tokens: int) -> LLMResponse:
         try:
@@ -89,7 +98,7 @@ class AnthropicProvider(LLMProvider):
                 fallbacks="default",
             )
         except anthropic.APIError as exc:
-            raise _translate(exc) from exc
+            raise _translate(exc, api_key) from exc
         text = "".join(block.text for block in message.content if block.type == "text")
         return LLMResponse(
             text,

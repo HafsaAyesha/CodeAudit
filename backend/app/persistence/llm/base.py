@@ -4,6 +4,7 @@ Every call to an LLM goes through an LLMProvider. Adapters translate provider er
 ProviderError kinds so the fix service can apply one retry policy (FR18.3, FR18.9).
 """
 
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
@@ -17,6 +18,20 @@ UNREACHABLE = "UNREACHABLE"  # network failure; recorded as OTHER_ERROR
 # The key works but CodeAudit's model is not available to it; recorded as OTHER_ERROR.
 MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE"
 RETRYABLE = (TIMEOUT, RATE_LIMITED, UNREACHABLE)
+
+
+# Shapes of provider API keys (Gemini "AIza...", OpenAI "sk-..." and "sk-proj-...", Anthropic
+# "sk-ant-..."), and any value after "Bearer".
+_KEY_SHAPES = re.compile(r"AIza[0-9A-Za-z_\-]{8,}|\bsk-[0-9A-Za-z_\-]{8,}|(?i:bearer)\s+\S+")
+
+
+def without_key(message: str, api_key: str | None) -> str:
+    """A provider's error text with the caller's key and anything shaped like a key removed,
+    so it can be shown and recorded (SEC-3, SEC-4). Providers aren't known to echo keys on
+    the statuses whose text CodeAudit shows; this is an engineering safeguard."""
+    if api_key and len(api_key) >= 8:
+        message = message.replace(api_key, "[key removed]")
+    return _KEY_SHAPES.sub("[key removed]", message)
 
 
 class ProviderError(Exception):

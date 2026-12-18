@@ -12,6 +12,7 @@ from app.persistence.llm.base import (
     TIMEOUT,
     UNREACHABLE,
     ProviderError,
+    without_key,
 )
 
 # Tests replace this to answer requests without the network.
@@ -31,7 +32,21 @@ def client(base_url: str) -> httpx.Client:
     )
 
 
+def _sent_key(response: httpx.Response) -> str | None:
+    try:
+        headers = response.request.headers
+    except RuntimeError:  # a response built without a request
+        return None
+    key = headers.get("x-goog-api-key") or headers.get("authorization", "")
+    return key.removeprefix("Bearer ") or None
+
+
 def error_message(response: httpx.Response) -> str:
+    """The provider's own error text, without the key the request carried (SEC-3, SEC-4)."""
+    return without_key(_raw_message(response), _sent_key(response))[:300]
+
+
+def _raw_message(response: httpx.Response) -> str:
     try:
         body = response.json()
     except ValueError:
