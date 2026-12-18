@@ -76,6 +76,8 @@ registered first.
 | Startup migrations unsafe over Neon's pooled connection | Deployment review | PR #13 |
 | Celery refused Upstash's `rediss://` URL | Deployment review | PR #13 |
 | ZIP uploads over 4.5 MB rejected by Vercel | Deployment review | PR #12 (uploads in parts) |
+| A provider's error text could carry the user's LLM key into the fix card and `llm_requests` (SEC-3, SEC-4; safeguard) | `test_llm_credentials.py`, 18 Dec 2026 | `without_key()` in the LLM adapters |
+| Production accepted `http://` LLM provider URLs (SEC-2, CI-2) | Cross-module re-check, 18 Dec 2026 | `config.py::_https_in_production` |
 
 ## Results by requirement
 
@@ -412,6 +414,75 @@ Tests: backend test_ml.py.
 | FR19.7 | The offline pipeline shall report per-category precision, recall, F1-score and false positives on the held-out test set, and compare the classifier with the selected rule-based and general-purpose LLM baselines. | Implemented, tests pass |
 | FR19.8 | The offline pipeline shall compare the token usage of fixes using bounded CodeAudit context with a larger-context baseline, such as whole-file context. | Not implemented |
 | FR19.9 | The offline pipeline shall measure recall and false-positive rate of the Static Analysis Engine, Architecture Conformance Checker and SE Standards Checker on labelled defective and non-defective cases, and report the fix re-check pass rate. | Not implemented |
+
+### Cross-module security and reliability (SEC-1 to SEC-4, SEC-7, CON-3, REL-6)
+
+Added on 18 Dec 2026 to close the gaps the Module 6 re-checks left for other modules. Each test
+file's docstring quotes the SRS 2.0 and SDS clauses and maps each route or check to its test.
+"Requirement" below means SRS 2.0 or SDS; "safeguard" means our own engineering choice.
+
+**SEC-1 on the project, scan, finding, fix, validation and delivery routes.**
+`tests/integration/test_cross_account.py` (7 tests). Requirement: SRS SEC-1 ("0 successful
+cross-account accesses") and SDS 3.5 (every query restricted through the owner link). A second
+account tries all 28 routes under `/api/projects/{id}` (project, settings, scan options, scans,
+dashboard, findings, status change, exports, fixes, regenerate, reject, validations, approve,
+branch check, deliveries, patch download) with the owner's project id and with guessed ids 1 to
+5: every one answers 404 (our policy, so ids aren't confirmed). It also uses its own project id
+with the owner's finding, fix, validation and delivery ids: 404, except a fix request for the
+owner's findings, which answers 422 exactly as for unknown ids. Provider keys, running jobs,
+account deletion and building a project on the owner's local repository are covered too. After
+each test the owner's data, read back through the owner's session (13 views including the
+patch and an export), is unchanged. No leak found. Removing the project check from
+`owned_suggestion` makes the test fail. With `test_m6_cross_account.py` this covers every API
+route that takes a user resource.
+
+**SEC-2 to SEC-4 on passwords, LLM keys and the LLM provider path (M1, M4).**
+`tests/integration/test_llm_credentials.py` (1 flow test), `tests/unit/test_llm_key_removal.py`
+(22 cases), 3 new cases in `tests/unit/test_config.py`. The flow runs register, login,
+password change, reset, keys for Gemini, OpenAI and Anthropic, and fix generation through the
+real adapters (fake provider servers), with each provider answering success, 400, two
+temporary errors, two rate limits, a used-up quota and a rejected key, and echoing the key in
+every error message. It then searches every response, log line, traceback and table row for
+the three passwords, the three keys and the Fernet key.
+
+- Requirement (SRS SEC-3, SDS 3.5): passwords stored as Argon2 hashes, keys as Fernet tokens
+  that decrypt to the saved keys; no password, key or Fernet key in any table or log. Passed.
+- Requirement (SRS SEC-4): no key returned to the browser. **Found and fixed:** a provider's own
+  error text, shown as the fix card's reason and saved in `llm_requests.error_message`, kept
+  anything the provider echoed, including the key (the flow test failed). `without_key()` in
+  `app/persistence/llm/base.py` now removes the request's key and any key-shaped value
+  (`AIza...`, `sk-...`, a value after "Bearer") in the httpx adapters (`http.error_message`)
+  and the Anthropic adapter (`_translate`). No provider is known to echo a key on these
+  statuses (OpenAI does on a 401, already handled), so this is a safeguard; the reasons are
+  still shown, without the key.
+- Requirement (SRS SEC-2, CI-2): LLM traffic only over HTTPS. **Fixed:** production settings
+  checked GitHub and browser addresses but not `GEMINI_API_URL`, `OPENAI_API_URL` and
+  `ANTHROPIC_API_URL`; they now must start with `https://` too (`config.py`). The defaults were
+  already `https://`, so this only matters if someone overrides them. TLS versions come from the
+  hosts.
+
+**CON-3 and SEC-7 on the ARCHITECTURE, SE_STANDARDS and ML analysers and M4 delivery.**
+`tests/integration/test_analyser_isolation.py` (3 tests). Requirement: SRS CON-3 (no repository
+code or tool configuration executed or loaded), SEC-7, FR18.5; SDS 3.5 (per-job workspaces).
+The M6 hostile repository, plus pycodestyle, Vulture and Radon configuration that would hide
+findings if loaded, goes through a full scan with the real STATIC, ARCHITECTURE and
+SE_STANDARDS analysers and the ML analyser, and through patch and Pull Request delivery. No
+marker appears; the architecture, PEP 8, unused-code and complexity findings are still reported
+(so the repository's configuration was not used); no file appears outside the configured
+workspace, storage and temporary folders, and no source is left in the workspace. ML runs its
+real preprocessing on the repository's functions with a scoring stub in place of the trained
+model, because PyTorch is an optional install not present in CI; the model is CodeAudit's own
+export and only receives token ids. No problem found.
+
+**REL-6 for LLM providers (M4).** `tests/integration/test_llm_outage.py` (2 cases: connection
+refused, no response in time). Requirement: SRS REL-6, OE-8, Table 2.36 (LLM Provider Failure:
+retry once, fail the fix with the reason, record metrics; "Scans and findings unaffected"),
+FR18.3 and REL-5. Every provider goes down at the network level through the real adapters.
+Fix generation fails with the reason after one retry, both attempts are recorded, and the keys
+stay Verified; replacing a key is refused and the saved key kept. Everything else works and
+calls no provider: listing providers, validating a fix generated earlier, patch delivery,
+dashboard, findings, status change, export, settings, a new scan, the profile and a new upload
+version. When the providers are back, a new fix is generated. No problem found.
 
 ## Known gaps
 
