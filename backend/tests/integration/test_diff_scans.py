@@ -792,6 +792,33 @@ def test_finding_on_an_unchanged_line_of_a_changed_file_is_not_posted(
     assert repo_gh.reviews == [] and db.scalar(select(PrComment)) is None
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"filename": "app/a.py", "status": "modified"},
+        {"filename": "app/a.py", "status": "renamed", "previous_filename": "app/old_a.py"},
+    ],
+    ids=["diff-too-large", "pure-rename"],
+)
+def test_changed_file_without_a_patch_is_analysed_but_not_commented(
+    user_client, repo_gh, inline, db, change
+):
+    """GitHub leaves out ``patch`` when a file's diff is too large, and a pure rename has
+    none. The file is still analysed (FR6.13), but no changed line is known, so none of its
+    findings is eligible (FR17.8: "on a line changed in the Pull Request"): nothing is
+    posted and the scan completes without a warning."""
+    repo_gh.compare_files = [change]
+    project_id = github_project(user_client, comments=True)
+    start(user_client, project_id, diff_mode="PULL_REQUEST", pr_number=42)
+    body = user_client.get(f"/api/projects/{project_id}/scans/1").json()
+    assert body["status"] == "COMPLETED", body
+    assert body["changed_file_count"] == 1
+    assert [f.file_path for f in db.scalars(select(Finding)).all()] == ["app/a.py"]
+    assert body["summary"]["pr_comments_posted"] == 0
+    assert repo_gh.reviews == [] and repo_gh.issue_comments == []
+    assert db.scalar(select(PrComment)) is None
+
+
 def test_only_open_findings_are_posted(user_client, repo_gh, inline, db, monkeypatch):
     monkeypatch.setitem(FILES["b" * 40], "app/a.py", THREE)
     repo_gh.compare_files = [{"filename": "app/a.py", "status": "modified", "patch": ALL_ADDED}]

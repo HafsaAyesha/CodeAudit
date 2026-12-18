@@ -281,6 +281,8 @@ REL-3 to REL-6 on GitHub failures (Phase 5B, re-checked 18 Dec 2026): `tests/int
 
 FR6.11 to FR6.13 and LI-7 (Phase 6A, re-checked 18 Dec 2026): the PR list, the resolved-revision checks and the saved SHAs are tested in `tests/integration/test_diff_scans.py`. Since the re-check, `tests/unit/test_github_pull_list.py` shows open Pull Requests past GitHub's first page of 100 are listed; the 5-page (500) stop is our safeguard.
 
+FR10.5, FR17.8 and FR9.15 to FR9.19 (Phases 6B, 7A, 7B, re-checked 18 Dec 2026): every named test exists (7B's retry-after-timeout case is 5B's `test_pr_open_timeout_where_the_pr_exists_makes_no_second_pr`). Since the re-check, `test_changed_file_without_a_patch_is_analysed_but_not_commented` shows a changed file whose diff GitHub leaves out (too large, or a pure rename) is analysed but not commented, since no changed line is known (FR17.8).
+
 | Requirement | Description | Result |
 | --- | --- | --- |
 | FR10.1 | The system shall check, extract and register an uploaded ZIP archive in isolated storage. | Implemented, tests pass (GitHub API mocked) |

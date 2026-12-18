@@ -502,3 +502,32 @@ three.
 
 **Prompt correction.** The prompt says a missing revision gives a 400; the code answers 422
 `github_error` with GitHub's message, as the section above records. Behaviour unchanged.
+
+## Change set, PR comments and fix delivery re-check (M6 Phases 6B, 7A, 7B)
+
+SRS 2.0 Table 2.20 FR10.5; Table 2.12 FR6.13; FR5.22; FR17.8 ("Eligible means Open, on a line
+changed in the Pull Request, and not already posted there"), FR17.9; Table 2.18 FR9.15 to
+FR9.19; FR18.6, FR18.7. Re-checked on 18 Dec 2026 after Phase 7B.
+
+Every test the three prompts name exists and passes, with one exception that was never added
+on purpose: 7B's `test_retry_after_timeout_creates_one_pull_request` is the same case as 5B's
+`tests/unit/test_github_retry.py::test_pr_open_timeout_where_the_pr_exists_makes_no_second_pr`
+(one PR POST, the found PR's number and URL returned), as the 7B prompt allowed.
+
+| Behaviour | Classification | Tests |
+|---|---|---|
+| All four statuses and `previous_path`; exclusions follow the rename table; one compare request; 300 or more files fails the scan | SRS requirement (FR10.5); the 300-file rule is GitHub's API limit | `tests/unit/test_changes.py`; `test_too_many_changed_files_fails_the_scan` |
+| Only added, modified and renamed Python files are analysed, with the whole repository as context | SRS requirement (FR6.13) | `test_only_added_modified_and_renamed_python_files_are_analysed`, `test_diff_scan_still_has_the_whole_repository_as_context` |
+| Only Open findings on a changed line, not already posted, are commented; full and revision scans never post | SRS requirement (FR5.22, FR17.8) | the comment tests in `test_diff_scans.py` |
+| A changed file whose diff GitHub leaves out (too large, or a pure rename) is analysed, but none of its findings is commented (added 18 Dec 2026) | SRS requirement (FR17.8, FR6.13) | `test_changed_file_without_a_patch_is_analysed_but_not_commented` |
+| A failed comment is a warning and changes no status | SRS requirement (FR17.9) | `test_comment_failure_changes_no_finding_status`, `test_invalid_connection_gives_a_warning_not_a_failure` |
+| Fix delivery: branch from the scanned commit, existing branch refused before any write, PR number and link, nothing saved on failure, local patch only of approved fixes against the scanned version | SRS requirement (FR9.15 to FR9.19, FR18.6, FR18.7) | `test_validation.py` delivery tests; Vitest `fixes.test.tsx` (PR link, "git apply") |
+| Only M13 selects and saves PR comments; only M4 saves deliveries | SDS module split | `test_m6_boundaries.py::test_only_m13_selects_and_saves_pr_comments`, `test_only_m4_saves_deliveries` |
+
+**Gap filled.** No test covered a changed file without a `patch`. GitHub leaves it out when a
+file's diff is too large, and a pure rename has none. The new test shows the file is still
+analysed but none of its findings is commented, because no changed line is known; it fails if
+eligibility falls back to "any line of a changed file".
+
+**For the owner.** Those findings are not posted, and the user isn't told why: this follows
+FR17.8's wording, but a note in the review or a scan warning would need a decision.
