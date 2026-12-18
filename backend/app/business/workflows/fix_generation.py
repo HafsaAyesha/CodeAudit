@@ -34,6 +34,7 @@ from app.persistence.repositories import scans as scans_repo
 
 log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 2
+INDEX_FAILED = "The scanned code could not be indexed for this fix. Try again."
 
 
 def _live(uow: UnitOfWork, suggestion_id: int, generation: int) -> FixSuggestion | None:
@@ -206,7 +207,17 @@ def generate(uow: UnitOfWork, jobs: list[tuple[int, int]]) -> None:
             uow.commit()
             continue
         try:
-            index = build_index(snapshot.root, selection.target_files)
+            try:
+                index = build_index(snapshot.root, selection.target_files)
+            except Exception:  # E9.3: the cards fail with a reason and Retry, never stay Generating
+                log.exception("Indexing for fix generation failed for scan %s", scan_id)
+                uow.rollback()
+                for sid, gen in items:
+                    s = _live(uow, sid, gen)
+                    if s is not None:
+                        _fail(uow, s, INDEX_FAILED)
+                uow.commit()
+                continue
             for sid, gen in items:
                 try:
                     _generate_one(uow, project, index, sid, gen)

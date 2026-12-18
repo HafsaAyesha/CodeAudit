@@ -445,7 +445,8 @@ job ends"). Re-checked on 18 Dec 2026 after Phase 7B.
 a cleanup test. The new test covers a completed generation and one stopped by an indexing error;
 removing the `finally` cleanup fails both.
 
-**For M4 (not changed here).** When indexing raises inside fix generation, the exception
-leaves the workflow and the fix cards stay `GENERATING`; only the per-card step catches
-errors. The workspace is still deleted. Marking those cards failed belongs to M4's
-`workflows/fix_generation.py`.
+**Fixed in M4 (18 Dec 2026).** An indexing error inside fix generation used to leave the
+workflow and keep the fix cards `GENERATING`. M4's `workflows/fix_generation.py` now catches it
+and marks each live card Failed with a reason, so Retry is offered (SRS E9.3; SDS Figure 3.22:
+a suggestion is Generating until it becomes Ready or Failed). The workspace is still deleted;
+the indexing-fails test checks both.
