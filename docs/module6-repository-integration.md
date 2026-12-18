@@ -385,3 +385,25 @@ Two gaps were filled, tests only:
   cross-account tests.
 
 No bug found.
+
+## Upload progress and PER-3 (M6 Phase 3B)
+
+SRS 2.0 FR3.18 ("display upload progress and then confirm success or state why the archive
+was rejected") and PER-3 ("Validation of an uploaded archive within the supported limits
+shall begin within 5 seconds of the upload reaching the server"); SDS Sequence 3.15.
+
+- **FR3.18** is covered by four Vitest tests in `LocalReposTab.test.tsx`: progress then
+  success for a new repository, the rejection reason for a refused archive, progress and the
+  result for a new version, and the reason for a rejected version with the current one kept.
+- **PER-3** has two `benchmark` tests, both in the normal suite and in CI:
+  - `test_per3_validation_starts_within_5_seconds_of_the_final_part`: a 48 MB archive sent
+    in 4 MB parts; the clock starts when the last part's PUT returns.
+  - `test_per3_single_request_upload_starts_validation_within_5_seconds` (added 18 Dec
+    2026): an archive of up to 4 MB (the browser's single-request size) sent in one request,
+    as a new repository and as a new version. The clock starts before the request is sent,
+    so the time is an upper bound. Before this, the single-request path, which PER-3 also
+    covers, had no timing test.
+
+Local results on 18 Dec 2026: parts, local storage start 0.10 s (finish 0.03 s); database
+storage start 0.49 s (finish 0.02 s). Single request: 0.03 to 0.05 s on both backends. Not
+measured on the deployed host.

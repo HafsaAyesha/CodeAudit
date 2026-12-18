@@ -422,4 +422,4 @@ Tests: backend test_ml.py.
   and the recall/false-positive measurement of the rule-based analysers are evaluation studies
   that are not scripted yet.
 - **FR14.x.** Implemented and tested, but switched off in production until a trained model is
-  exported (BO-1 cannot be measured before then).
+  exported (BO-1 cannot be measured before then).. Re-checked 18 Dec 2026: the single-request path (archives up to 4 MB, new repository and new version) is now timed too (`test_per3_single_request_upload_starts_validation_within_5_seconds`, start within 0.03 to 0.05 s on both backends) |
