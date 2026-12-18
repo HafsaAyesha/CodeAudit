@@ -792,7 +792,6 @@ def test_finding_on_an_unchanged_line_of_a_changed_file_is_not_posted(
     assert repo_gh.reviews == [] and db.scalar(select(PrComment)) is None
 
 
-
 @pytest.mark.parametrize(
     "change",
     [
@@ -818,6 +817,7 @@ def test_changed_file_without_a_patch_is_analysed_but_not_commented(
     assert body["summary"]["pr_comments_posted"] == 0
     assert repo_gh.reviews == [] and repo_gh.issue_comments == []
     assert db.scalar(select(PrComment)) is None
+
 
 def test_only_open_findings_are_posted(user_client, repo_gh, inline, db, monkeypatch):
     monkeypatch.setitem(FILES["b" * 40], "app/a.py", THREE)
