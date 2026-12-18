@@ -424,3 +424,28 @@ after Phase 7B:
 - **Gap filled.** FR12.3 says "at most", but no test showed that a repository exactly at the
   limits is analysed. `tests/unit/test_targets.py::test_exactly_at_both_limits_is_accepted`
   checks both limits and one past each; changing `>` to `>=` in `select_targets()` fails it.
+
+## Workspace cleanup re-check (M6 Phase 4B)
+
+SRS 2.0 Table 2.20, Workflow Ended ("Delete the snapshot and temporary files ... Cleanup
+failure is logged and retried"), and FR10.8 ("delete a job's workspace when its scan or fix
+workflow ends, whatever the outcome"); SDS 3.5 Temporary Worker Workspaces ("deleted when the
+job ends"). Re-checked on 18 Dec 2026 after Phase 7B.
+
+| Behaviour | Classification | Tests |
+|---|---|---|
+| A scan deletes its workspace on every outcome (completed, snapshot, targets, indexing, analysis, timeout) | SRS requirement (FR10.8) | `test_m6_workspaces.py::test_scan_workspace_is_removed_on_every_outcome` |
+| A fix validation deletes its workspace, completed or failed | SRS requirement (FR10.8) | `test_validation_workspace_is_removed` |
+| Fix generation deletes its workspace, completed or stopped by an error (added 18 Dec 2026) | SRS requirement (FR10.8) | `test_fix_generation_workspace_is_removed`; `test_m6_snapshot_split.py::test_limit_failure_still_cleans_the_workspace_for_fix_generation` |
+| A failed cleanup is logged and retried once | SRS requirement (Table 2.20) | `tests/unit/test_workspace.py` remove_tree tests; `test_failed_first_cleanup_is_retried_and_the_scan_keeps_its_status` |
+| A cleanup failure never changes the job's result | Our policy | `test_cleanup_that_keeps_failing_never_changes_the_scan_result` |
+| The start-up sweep deletes `WORKSPACE_DIR` folders older than 45 minutes | Engineering safeguard (FR12.7's 30 minutes plus a margin); not a replacement for FR10.8 | `tests/unit/test_workspace.py` sweep tests |
+
+**Gap filled.** Fix generation (M4) makes its own snapshot, but only its limit-failure path had
+a cleanup test. The new test covers a completed generation and one stopped by an indexing error;
+removing the `finally` cleanup fails both.
+
+**For M4 (not changed here).** When indexing raises inside fix generation, the exception
+leaves the workflow and the fix cards stay `GENERATING`; only the per-card step catches
+errors. The workspace is still deleted. Marking those cards failed belongs to M4's
+`workflows/fix_generation.py`.

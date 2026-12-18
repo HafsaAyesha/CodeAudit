@@ -13,6 +13,7 @@ from app.business.services.analysis import snapshot as snapshot_service
 from app.business.services.analysis.snapshot import SnapshotError
 from app.business.services.scans import scans as scan_service
 from app.business.transactions import UnitOfWork, new_unit_of_work
+from app.business.workflows import fix_generation
 from app.business.workflows import scan as scan_workflow
 from app.business.workflows.scan import run_scan
 from app.core.config import get_settings
@@ -221,6 +222,39 @@ def test_validation_workspace_is_removed(
         assert v.failure_reason.endswith("The local repository archive is missing.")
     else:
         assert v.status == "COMPLETED", (v.status, v.failure_reason)
+    assert leftover(dirs) == []
+    assert records(db) == before
+
+
+# ------------------------------------------------------------------ cleanup after fix generation
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["completed", "indexing-fails"])
+def test_fix_generation_workspace_is_removed(
+    user_client, dirs, fake, inline, fix_inline, monkeypatch, db, fails
+):
+    """FR10.8 covers fix workflows too: fix generation prepares its own snapshot and deletes it
+    when it ends, whether it completes or an error stops it after the snapshot was made."""
+    if not fails:
+        _ready_fix(user_client, fake)
+        assert leftover(dirs) == []
+        return
+    add_key(user_client)
+    fake["GEMINI"].replies = [GOOD_RUN]
+    project_id, _ = upload_project(user_client, {"app/a.py": TWO})
+    scan(user_client, project_id)
+    before = records(db)
+    items = user_client.get(f"/api/projects/{project_id}/findings").json()["items"]
+
+    def broken_index(*_args, **_kwargs):
+        raise RuntimeError("index failed")
+
+    monkeypatch.setattr(fix_generation, "build_index", broken_index)
+    with pytest.raises(RuntimeError, match="index failed"):
+        user_client.post(
+            f"/api/projects/{project_id}/fixes", json={"finding_ids": [items[0]["id"]]}
+        )
+    assert dirs["workspaces"].exists()  # a workspace was made, then removed
     assert leftover(dirs) == []
     assert records(db) == before
 
