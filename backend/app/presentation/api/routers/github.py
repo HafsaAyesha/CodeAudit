@@ -1,5 +1,6 @@
 """GitHub App authorization and repository listing (MK3.2, FR3.7 to FR3.15)."""
 
+import logging
 import secrets
 from urllib.parse import urlencode
 
@@ -18,6 +19,8 @@ from app.presentation.dependencies.database import get_uow
 router = APIRouter(prefix="/github", tags=["github"])
 
 STATE_COOKIE = "codeaudit_gh_state"
+CALLBACK_FAILED = "GitHub authorization could not be completed. Try again."
+logger = logging.getLogger(__name__)
 
 
 @router.get("/connection", response_model=ConnectionOut)
@@ -39,6 +42,7 @@ def start_connect(user: User = Depends(current_user)):
         raise BusinessError(
             ErrorKind.UNAVAILABLE, "github_not_configured", "GitHub integration is not configured."
         )
+    github_connections.check_app_key()
     state = secrets.token_urlsafe(24)
     response = JSONResponse({"url": github_connections.install_url(state)})
     _set_state_cookie(response, f"{user.id}:{state}")
@@ -107,7 +111,14 @@ def callback(
             _set_state_cookie(response, f"{user.id}:{state}:{installation_id}")
             return response
         return _back_to_settings(error="GitHub authorization was not completed.")
-    result = github_connections.link_installation(uow, user, code, installation_id)
+    try:
+        result = github_connections.link_installation(uow, user, code, installation_id)
+    except Exception:
+        # Never a bare 500 page: the user gets a message and can try again. The traceback
+        # (no tokens: they are never part of an exception message here) goes to the log.
+        logger.exception("GitHub callback failed for user %s", user.id)
+        uow.rollback()
+        return _back_to_settings(error=CALLBACK_FAILED)
     if result.install_needed:
         return RedirectResponse(github_connections.install_url(state), status_code=303)
     if result.error:

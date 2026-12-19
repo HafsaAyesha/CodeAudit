@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { errorDetail } from '../../../business/services/errors'
 import type { GitHubConnection, GitHubRepo } from '../../../business/entities/repositories'
-import { githubService } from '../../../business/services/repositories'
+import { announceGitHubConnected, githubService, onGitHubConnectedElsewhere } from '../../../business/services/repositories'
 import { Alert } from '../../components/Alert'
 import { ConfirmButton } from '../../components/ConfirmButton'
 import { formatDate, initials, timeAgo } from '../../components/format'
@@ -43,8 +43,11 @@ export default function GitHubTab() {
   const [notice, setNotice] = useState<string | null>(params.get('connected') ? 'GitHub connected.' : null)
   const [loadingRepos, setLoadingRepos] = useState(false)
   const [redirecting, setRedirecting] = useState(false)
+  const [waiting, setWaiting] = useState(false)
 
   useEffect(() => {
+    // GitHub finished in this tab: tell the CodeAudit tab that opened it to reload.
+    if (params.has('connected')) announceGitHubConnected()
     if (params.has('error') || params.has('connected')) setParams({}, { replace: true })
   }, [params, setParams])
 
@@ -67,21 +70,69 @@ export default function GitHubTab() {
     }
   }, [])
 
+  const loadConnection = useCallback(
+    () =>
+      githubService
+        .connection()
+        .then((c) => {
+          setConn(c)
+          if (c.connected && c.status === 'CONNECTED') loadRepos()
+          return c
+        })
+        .catch((err) => {
+          setError(errorDetail(err).message)
+          return null
+        }),
+    [loadRepos],
+  )
+
   useEffect(() => {
-    githubService
-      .connection()
-      .then((c) => {
-        setConn(c)
-        if (c.connected && c.status === 'CONNECTED') loadRepos()
+    loadConnection()
+  }, [loadConnection])
+
+  // While authorization runs in the other tab: reload when it reports success, or when the
+  // user comes back to this tab.
+  useEffect(() => {
+    if (!waiting) return
+    const check = () => {
+      if (document.visibilityState === 'hidden') return
+      loadConnection().then((c) => {
+        if (c?.connected && c.status === 'CONNECTED') {
+          setWaiting(false)
+          setError(null)
+          setNotice('GitHub connected.')
+        }
       })
-      .catch((err) => setError(errorDetail(err).message))
-  }, [loadRepos])
+    }
+    const stopListening = onGitHubConnectedElsewhere(check)
+    window.addEventListener('focus', check)
+    document.addEventListener('visibilitychange', check)
+    return () => {
+      stopListening()
+      window.removeEventListener('focus', check)
+      document.removeEventListener('visibilitychange', check)
+    }
+  }, [waiting, loadConnection])
 
   async function authorize() {
+    if (redirecting) return
     setRedirecting(true)
+    setError(null)
+    // Opened during the click so popup blockers allow it; the address comes after.
+    const tab = window.open('', '_blank')
     try {
-      window.location.assign(await githubService.connect())
+      const url = await githubService.connect()
+      if (tab && !tab.closed) {
+        tab.opener = null
+        tab.location.href = url
+        setWaiting(true)
+        setNotice('Finish authorizing in the new GitHub tab. This page updates when you come back.')
+        setRedirecting(false)
+      } else {
+        window.location.assign(url) // new tab blocked: continue in this one
+      }
     } catch (err) {
+      tab?.close()
       setError(errorDetail(err).message)
       setRedirecting(false)
     }
@@ -111,7 +162,7 @@ export default function GitHubTab() {
   return (
     <div className="stack wide">
       {error && <Alert kind="error">{error}</Alert>}
-      {notice && !error && <Alert kind="success">{notice}</Alert>}
+      {notice && !error && <Alert kind={waiting ? 'info' : 'success'}>{notice}</Alert>}
       <div className="card">
         <div className="row" style={{ marginBottom: 12 }}>
           <h3 style={{ margin: 0 }}>GitHub connection</h3>

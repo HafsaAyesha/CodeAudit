@@ -130,7 +130,10 @@ class Settings(BaseSettings):
 
     @property
     def github_private_key_pem(self) -> str:
-        return self.github_app_private_key.replace("\\n", "\n")
+        """The App's PEM key. Hosting dashboards often keep the quotes or the escaped
+        newlines a key was pasted with, so both are undone here."""
+        key = self.github_app_private_key.strip().strip("'\"").strip()
+        return key.replace("\\n", "\n").replace("\r\n", "\n")
 
     @property
     def cors_origin_list(self) -> list[str]:

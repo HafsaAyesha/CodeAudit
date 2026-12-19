@@ -62,6 +62,13 @@ class GitHubNotConfigured(GitHubError):
     pass
 
 
+KEY_INVALID = (
+    "GitHub integration isn't set up correctly on this server (the GitHub App private key "
+    "can't be read). Ask the administrator to check GITHUB_APP_PRIVATE_KEY."
+)
+logger = logging.getLogger(__name__)
+
+
 class RepositoryNotAccessible(GitHubError):
     """The repository isn't granted to the installation (or no longer is). The installation
     itself still works, so the connection stays valid."""
@@ -436,7 +443,14 @@ def app_jwt() -> str:
         raise GitHubNotConfigured("The CodeAudit GitHub App is not configured on this server.")
     now = int(time.time())
     payload = {"iat": now - 60, "exp": now + 9 * 60, "iss": settings.github_app_id}
-    return jwt.encode(payload, settings.github_private_key_pem, algorithm="RS256")
+    try:
+        return jwt.encode(payload, settings.github_private_key_pem, algorithm="RS256")
+    except (jwt.PyJWTError, ValueError, TypeError) as exc:
+        # The key itself is never logged, only why it couldn't be used.
+        logger.error(
+            "GITHUB_APP_PRIVATE_KEY could not be used to sign the App JWT: %s", type(exc).__name__
+        )
+        raise GitHubNotConfigured(KEY_INVALID) from None
 
 
 def install_url(state: str) -> str:
