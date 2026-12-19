@@ -65,7 +65,7 @@ export default function VerifyEmailPage() {
       }
     >
       <h1 className="auth-title">Verify your email</h1>
-      <p className="muted" style={{ marginBottom: 20 }}>
+      <p className="auth-sub">
         Enter the 6-digit code we sent to {state?.email ? <b>{state.email}</b> : 'your email'}. It expires in 15
         minutes.
       </p>

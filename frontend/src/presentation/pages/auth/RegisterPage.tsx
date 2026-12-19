@@ -33,6 +33,7 @@ export default function RegisterPage() {
       }
     >
       <h1 className="auth-title">Create your CodeAudit account</h1>
+      <p className="auth-sub">It takes a minute. You'll confirm your email with a 6-digit code.</p>
       {error && <Alert kind="error">{error}</Alert>}
       <form onSubmit={onSubmit} noValidate>
         <Field label="Full Name" value={form.full_name} onChange={set('full_name')} maxLength={100} error={fields.full_name} autoComplete="name" required />
