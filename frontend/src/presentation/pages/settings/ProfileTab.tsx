@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import type { FindingStatus, Severity, Theme } from '../../../business/entities/auth'
 import { meService } from '../../../business/services/auth'
 import { useAuth } from '../../../business/state/auth'
@@ -107,6 +107,19 @@ function SettingsCard() {
   const [saved, setSaved] = useState(false)
   const { busy, error, run } = useSubmit()
 
+  // A theme option shows at once; Save keeps it. Leaving without saving goes back to the
+  // saved theme.
+  const savedTheme = useRef(user!.theme)
+  useEffect(() => {
+    savedTheme.current = user!.theme
+  }, [user])
+  useEffect(() => () => setTheme(savedTheme.current), [setTheme])
+  function pickTheme(t: Theme) {
+    setLocalTheme(t)
+    setTheme(t)
+    setSaved(false)
+  }
+
   function toggle<T extends string>(list: T[], value: T): T[] {
     return list.includes(value) ? list.filter((v) => v !== value) : [...list, value]
   }
@@ -128,7 +141,7 @@ function SettingsCard() {
     if (!step) return
     e.preventDefault()
     const next = THEMES[(THEMES.indexOf(theme) + step + THEMES.length) % THEMES.length]
-    setLocalTheme(next)
+    pickTheme(next)
     const buttons = e.currentTarget.querySelectorAll('button')
     buttons[THEMES.indexOf(next)].focus()
   }
@@ -141,7 +154,7 @@ function SettingsCard() {
       <div className="l" id="theme-label">Theme</div>
       <div className="seg" role="radiogroup" aria-labelledby="theme-label" onKeyDown={onThemeKey}>
         {THEMES.map((t) => (
-          <button key={t} type="button" role="radio" aria-checked={theme === t} tabIndex={theme === t ? 0 : -1} className={theme === t ? 'on' : ''} onClick={() => setLocalTheme(t)}>
+          <button key={t} type="button" role="radio" aria-checked={theme === t} tabIndex={theme === t ? 0 : -1} className={theme === t ? 'on' : ''} onClick={() => pickTheme(t)}>
             {title(t)}
           </button>
         ))}

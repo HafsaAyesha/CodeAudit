@@ -427,6 +427,17 @@ describe('Module 1 acceptance, Phase 10', () => {
     expect(document.documentElement.dataset.theme).toBe('dark')
   })
 
+  it('shows a picked theme at once and goes back to the saved one when left unsaved', async () => {
+    vi.mocked(meApi.get).mockResolvedValue(sara)
+    renderAt('/settings')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('radio', { name: 'Dark' }))
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(meApi.updateSettings).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('link', { name: /Projects/ }))
+    await waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'))
+  })
+
   it('keeps the account when the deletion password is wrong (E3.10)', async () => {
     vi.mocked(meApi.get).mockResolvedValue(sara)
     vi.mocked(meApi.runningJobs).mockResolvedValue({ running: false })
