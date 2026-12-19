@@ -57,10 +57,15 @@ export default function LoginPage() {
       footer={
         <>
           New to CodeAudit? <Link to="/register">Create an account</Link>
+          <br />
+          <span className="small">
+            Have a verification code? <Link to="/verify-email">Verify your email</Link>
+          </span>
         </>
       }
     >
       <h1 className="auth-title">Log in to CodeAudit</h1>
+      <p className="auth-sub">Welcome back. Log in to see your projects and scan results.</p>
       {state?.notice && !error && !lockedUntil && <Alert kind="info">{state.notice}</Alert>}
       {error && <Alert kind="error">{error}</Alert>}
       {lockedUntil && (

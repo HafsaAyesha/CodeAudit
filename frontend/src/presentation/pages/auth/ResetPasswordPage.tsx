@@ -45,6 +45,7 @@ export default function ResetPasswordPage() {
   return (
     <AuthLayout>
       <h1 className="auth-title">Set a new password</h1>
+      <p className="auth-sub">Choose a new password for your CodeAudit account.</p>
       {status === 'checking' && <p className="muted">Checking your link…</p>}
       {status === 'expired' && (
         <>
