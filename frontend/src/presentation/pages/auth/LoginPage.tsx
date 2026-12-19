@@ -65,7 +65,6 @@ export default function LoginPage() {
       }
     >
       <h1 className="auth-title">Log in to CodeAudit</h1>
-      <p className="auth-sub">Welcome back. Log in to see your projects and scan results.</p>
       {state?.notice && !error && !lockedUntil && <Alert kind="info">{state.notice}</Alert>}
       {error && <Alert kind="error">{error}</Alert>}
       {lockedUntil && (
