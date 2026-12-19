@@ -5,6 +5,7 @@ import { useAuth } from '../../../business/state/auth'
 import { Alert } from '../../components/Alert'
 import { ConfirmButton } from '../../components/ConfirmButton'
 import { Field } from '../../components/Field'
+import { PasswordChecklist } from '../../components/PasswordChecklist'
 import { useSubmit } from '../../../business/hooks/useForm'
 import { initials } from '../../components/format'
 import { useTheme } from '../../../business/state/theme'
@@ -90,9 +91,7 @@ function PasswordCard() {
         <Field label="New Password" type="password" placeholder="Enter a new password" value={form.new_password} onChange={(e) => setForm({ ...form, new_password: e.target.value })} error={fields.new_password} autoComplete="new-password" />
         <Field label="Confirm New Password" type="password" placeholder="Repeat the new password" value={form.confirm_password} onChange={(e) => setForm({ ...form, confirm_password: e.target.value })} error={fields.confirm_password} autoComplete="new-password" />
       </div>
-      <div className="help" style={{ margin: '-8px 0 14px' }}>
-        At least 8 characters, with letters and numbers; must differ from your current password
-      </div>
+      <PasswordChecklist password={form.new_password} current={form.current_password} />
       <button className="btn p" type="submit" disabled={busy}>
         Change Password
       </button>
