@@ -123,24 +123,24 @@ Backend (PyTest cases; files in brackets). New tests are only in `unit/authentic
 | Category | M1 | M5 | M6 | M8 | Total |
 | --- | --- | --- | --- | --- | --- |
 | unit | 33 new [1] | 112 [4] | 118 [5] | 707 [11] | 970 |
-| functional | 44 [3] | - | 101 [3] | 71 [2] | 216 |
+| functional | 44 [3] | - | 106 [3] | 71 [2] | 221 |
 | business_rules | 24 [1] | 7 [1] | 113 [5] | 120 [6] | 264 |
 | integration | 21 [2] | 57 [2] | 30 [3] | 30 [2] | 138 |
-| In scope | 122 | 176 | 362 | 928 | 1,588 (1,555 existing, 33 new) |
+| In scope | 122 | 176 | 367 | 928 | 1,593 (1,560 existing, 33 new) |
 
-Plus `outside_scope` 276 and `architecture` 54: 1,918 in all (1,885 before, all kept).
+Plus `outside_scope` 276 and `architecture` 54: 1,923 in all (1,890 before, all kept).
 
 Frontend (Vitest tests; new in brackets):
 
 | Category | M1 | M6 | M8 | Total |
 | --- | --- | --- | --- | --- |
 | unit | 7 (7 new) | 2 | 3 (3 new) | 12 |
-| functional | 14 | 28 | 6 | 48 |
+| functional | 15 | 31 | 6 | 52 |
 | business_rules | 9 | 5 (5 new) | - | 14 |
 | integration | 6 | 4 (4 new) | 3 (3 new) | 13 |
-| In scope | 36 | 39 | 12 | 87 (65 existing, 22 new) |
+| In scope | 37 | 42 | 12 | 91 (69 existing, 22 new) |
 
-Plus `outside_scope` 49 and `architecture` 4: 140 in all (118 before, all kept).
+Plus `outside_scope` 49 and `architecture` 4: 144 in all (122 before, all kept).
 
 Playwright: 7 specs (the six E2E tests and the smoke test), unchanged except that each spec's
 `./support/` imports became `../support/` and E2E-04 has the `@outside-30-scope` tag.
@@ -316,7 +316,7 @@ Frontend (`frontend/` prefix left out):
 
 | Old | New | Change |
 | --- | --- | --- |
-| `src/app/routes/AppRoutes.test.tsx` | `tests/integration/authentication/auth-routing.test.tsx` (6), `tests/functional/authentication/auth-pages.test.tsx` (7), `tests/functional/authentication/profile-account.test.tsx` (7), `tests/business_rules/authentication/auth-form-rules.test.tsx` (7) | Split |
+| `src/app/routes/AppRoutes.test.tsx` | `tests/integration/authentication/auth-routing.test.tsx` (6), `tests/functional/authentication/auth-pages.test.tsx` (8), `tests/functional/authentication/profile-account.test.tsx` (7), `tests/business_rules/authentication/auth-form-rules.test.tsx` (7) | Split |
 | `src/business/rules/password.test.ts` | `tests/business_rules/authentication/password-rules.test.ts` | Moved |
 | `src/persistence/api/endpoints/repositories.test.ts` | `tests/unit/repository_integration/upload-endpoint.test.ts` | Moved |
 | `src/presentation/pages/settings/GitHubTab.test.tsx` | `tests/functional/repository_integration/github-tab.test.tsx` | Moved |

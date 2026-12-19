@@ -171,17 +171,64 @@ describe('GitHub tab (MK3.2)', () => {
     expect(screen.getByRole('button', { name: 'Authorize GitHub App' })).toBeInTheDocument()
   })
 
-  it('sends the browser to the GitHub URL from the server (E3.12)', async () => {
+  it('continues in this tab when the browser blocks the new tab (E3.12)', async () => {
     vi.mocked(githubApi.connection).mockResolvedValue(notConnected)
     vi.mocked(githubApi.connect).mockResolvedValue('https://github.com/apps/codeaudit/installations/new?state=s')
     const assign = vi.fn()
     vi.stubGlobal('location', { ...window.location, assign })
+    vi.spyOn(window, 'open').mockReturnValue(null)
     renderAt()
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Authorize GitHub App' }))
     expect(assign).toHaveBeenCalledWith('https://github.com/apps/codeaudit/installations/new?state=s')
     expect(screen.getByRole('button', { name: 'Authorize GitHub App' })).toBeDisabled()
     vi.unstubAllGlobals()
+  })
+
+  it('opens GitHub in a new tab and shows the connection when that tab finishes', async () => {
+    vi.mocked(githubApi.connection).mockResolvedValue(notConnected)
+    vi.mocked(githubApi.connect).mockResolvedValue('https://github.com/apps/codeaudit/installations/new?state=s')
+    vi.mocked(githubApi.repositories).mockResolvedValue({ repositories: two, last_refreshed_at: '2026-11-01T10:00:00Z' })
+    const tab = { closed: false, opener: {}, location: { href: '' }, close: vi.fn() }
+    const open = vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window)
+    renderAt()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Authorize GitHub App' }))
+    expect(open).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(tab.location.href).toBe('https://github.com/apps/codeaudit/installations/new?state=s'))
+    expect(tab.opener).toBeNull()
+    expect(await screen.findByText(/Finish authorizing in the new GitHub tab/)).toBeInTheDocument()
+
+    vi.mocked(githubApi.connection).mockResolvedValue(connected)
+    window.dispatchEvent(new StorageEvent('storage', { key: 'codeaudit.github-connected', newValue: '1' }))
+    expect(await screen.findByText('GitHub connected.')).toBeInTheDocument()
+    expect(await screen.findByText('payments-service')).toBeInTheDocument()
+    open.mockRestore()
+  })
+
+  it('closes the blank tab and shows the error when the server refuses to start (E3.12)', async () => {
+    vi.mocked(githubApi.connection).mockResolvedValue(notConnected)
+    vi.mocked(githubApi.connect).mockRejectedValue(
+      apiError(503, { code: 'github_not_configured', message: 'GitHub integration is not configured.' }),
+    )
+    const tab = { closed: false, opener: {}, location: { href: '' }, close: vi.fn() }
+    const open = vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window)
+    renderAt()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Authorize GitHub App' }))
+    expect(await screen.findByText('GitHub integration is not configured.')).toBeInTheDocument()
+    expect(tab.close).toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Authorize GitHub App' })).toBeEnabled()
+    open.mockRestore()
+  })
+
+  it('tells the tab that opened it when GitHub finishes here', async () => {
+    vi.mocked(githubApi.connection).mockResolvedValue(connected)
+    vi.mocked(githubApi.repositories).mockResolvedValue({ repositories: two, last_refreshed_at: '2026-11-01T10:00:00Z' })
+    localStorage.removeItem('codeaudit.github-connected')
+    renderAt('/settings/github?connected=1')
+    expect(await screen.findByText('GitHub connected.')).toBeInTheDocument()
+    expect(localStorage.getItem('codeaudit.github-connected')).not.toBeNull()
   })
 
   it('shows "In project" instead of Create Project for a repository already in a project (MK3.2)', async () => {

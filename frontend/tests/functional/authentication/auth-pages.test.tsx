@@ -106,13 +106,42 @@ describe('authentication, Phase 3 additions', () => {
     await user.type(screen.getByLabelText('Confirm Password'), 'Secret123')
     await user.click(screen.getByRole('button', { name: 'Create Account' }))
     expect(await screen.findByRole('heading', { name: 'Verify your email' })).toBeInTheDocument()
-    expect(screen.getByText(/Account created\./)).toBeInTheDocument()
+    // One instruction, with the registered address and the expiry; no second banner (E1.5).
+    expect(screen.getByText(/Enter the 6-digit code we sent to/)).toHaveTextContent(
+      'Enter the 6-digit code we sent to sara@example.com. It expires in 15 minutes.',
+    )
+    expect(screen.queryByText(/Account created/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Resend code in/ })).toBeDisabled()
     await user.type(screen.getByLabelText('Verification Code'), '12a3456')
     await user.click(screen.getByRole('button', { name: 'Verify Email' }))
     expect(authApi.verifyEmail).toHaveBeenCalledWith({ email: 'sara@example.com', code: '123456' })
     expect(await screen.findByRole('heading', { name: 'Log in to CodeAudit' })).toBeInTheDocument()
     expect(screen.getByText('Email verified. Please log in.')).toBeInTheDocument()
+  })
+
+  it('shows a wrong or expired code next to the field, and resends after the wait', async () => {
+    signedOut()
+    vi.mocked(authApi.verifyEmail)
+      .mockRejectedValueOnce(
+        apiError(400, { code: 'code_wrong', message: 'That code is wrong. 4 tries left.', fields: { code: 'That code is wrong. 4 tries left.' } }),
+      )
+      .mockRejectedValueOnce(
+        apiError(410, { code: 'code_expired', message: 'This code has expired.', fields: { code: 'This code has expired.' } }),
+      )
+    vi.mocked(authApi.resendVerification).mockResolvedValue({ message: 'We sent a new code.' })
+    renderAt('/verify-email')
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Email'), 'sara@example.com')
+    await user.type(screen.getByLabelText('Verification Code'), '111111')
+    await user.click(screen.getByRole('button', { name: 'Verify Email' }))
+    expect(await screen.findByText('That code is wrong. 4 tries left.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Verify Email' }))
+    expect(await screen.findByText('This code has expired.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Resend code' }))
+    expect(authApi.resendVerification).toHaveBeenCalledWith('sara@example.com')
+    expect(await screen.findByText('We sent a new code.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Resend code in/ })).toBeDisabled()
   })
 
   it('sends an unverified login to the code screen', async () => {

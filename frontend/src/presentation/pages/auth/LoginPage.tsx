@@ -57,6 +57,10 @@ export default function LoginPage() {
       footer={
         <>
           New to CodeAudit? <Link to="/register">Create an account</Link>
+          <br />
+          <span className="small">
+            Have a verification code? <Link to="/verify-email">Verify your email</Link>
+          </span>
         </>
       }
     >

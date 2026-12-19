@@ -809,3 +809,77 @@ def test_secondary_limit_on_an_installation_call_keeps_the_connection_connected(
     db.expire_all()
     assert db.scalar(select(GitHubConnection)).status == "CONNECTED"
     assert user_client.get("/api/github/connection").json()["status"] == "CONNECTED"
+
+
+# ------------------------------------------ Callback 500 fix (invalid App key, unexpected errors)
+
+
+def test_quoted_or_escaped_private_key_still_signs(user_client, gh, monkeypatch):
+    """Keys pasted into a hosting dashboard with their quotes or escaped newlines still work."""
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(
+        get_settings(), "github_app_private_key", '"' + PEM.replace("\n", "\\n") + '"\n'
+    )
+    response = connect(user_client)
+    assert response.headers["location"].endswith("/settings/github?connected=1")
+
+
+def test_connect_with_an_unreadable_private_key_is_refused_before_github(
+    user_client, gh, monkeypatch, caplog
+):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "github_app_private_key", "not a key")
+    response = user_client.post("/api/github/connect")
+    assert response.status_code == 503
+    assert "GITHUB_APP_PRIVATE_KEY" in response.json()["detail"]["message"]
+    assert "not a key" not in caplog.text
+
+
+def test_callback_with_an_unreadable_private_key_redirects_with_a_message(
+    user_client, gh, db, monkeypatch
+):
+    """The cause of the production 500: signing the App JWT raised InvalidKeyError."""
+    from app.core.config import get_settings
+
+    url = user_client.post("/api/github/connect").json()["url"]
+    state = parse_qs(urlparse(url).query)["state"][0]
+    monkeypatch.setattr(get_settings(), "github_app_private_key", "not a key")
+    response = user_client.get(
+        "/api/github/callback",
+        params={"state": state, "code": "abc", "installation_id": 42, "setup_action": "update"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert "GITHUB_APP_PRIVATE_KEY" in _query(response)["error"][0]
+    assert db.scalar(select(GitHubConnection)) is None
+
+
+def test_unexpected_callback_failure_is_a_message_not_a_500(
+    user_client, gh, db, monkeypatch, caplog
+):
+    from app.business.services.repositories import github_connections as service
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(service.github_connections, "save", boom)
+    response = connect(user_client)
+    assert response.status_code == 303
+    assert _query(response)["error"] == ["GitHub authorization could not be completed. Try again."]
+    assert "GitHub callback failed" in caplog.text
+    assert user_client.get("/api/github/connection").json()["connected"] is False
+
+
+def test_update_after_changing_repository_access_links_the_installation(user_client, gh, db):
+    """GitHub sends setup_action=update when an existing install's repositories change."""
+    url = user_client.post("/api/github/connect").json()["url"]
+    state = parse_qs(urlparse(url).query)["state"][0]
+    response = user_client.get(
+        "/api/github/callback",
+        params={"state": state, "code": "abc", "installation_id": 42, "setup_action": "update"},
+        follow_redirects=False,
+    )
+    assert response.headers["location"].endswith("/settings/github?connected=1")
+    assert len(user_client.get("/api/github/repositories").json()["repositories"]) == 2
