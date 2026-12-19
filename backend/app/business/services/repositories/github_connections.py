@@ -19,6 +19,14 @@ install_url = github.install_url  # FR3.1: start the App install with a CSRF sta
 authorize_url = github.authorize_url  # FR3.2: user authorization when no installation came back
 
 
+def check_app_key() -> None:
+    """Fails before the user is sent to GitHub if this server can't act as the App."""
+    try:
+        github.app_jwt()
+    except github.GitHubNotConfigured as exc:
+        raise BusinessError(ErrorKind.UNAVAILABLE, "github_not_configured", str(exc)) from None
+
+
 def manage_url(conn: GitHubConnection) -> str:
     """FR3.10: the installation settings page on GitHub."""
     installation = github.Installation(conn.installation_id, conn.account_login, conn.account_type)
@@ -102,8 +110,8 @@ def link_installation(
         elif installation_id not in available:
             return LinkResult(error="That GitHub installation is not available to you.")
         installation = github.get_installation(installation_id)
-    except github.GitHubNotConfigured:
-        return LinkResult(error="GitHub integration is not configured.")
+    except github.GitHubNotConfigured as exc:
+        return LinkResult(error=str(exc))
     except GitHubError as exc:
         return LinkResult(error=str(exc))
 
