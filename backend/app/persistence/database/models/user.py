@@ -35,6 +35,13 @@ class User(TimestampMixin, Base):
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     theme: Mapped[str] = mapped_column(String(10), nullable=False, server_default="LIGHT")
     default_findings_filters: Mapped[dict | None] = mapped_column(JSONB)
+    # Email verification at sign-up: null until the emailed code is entered. Only the code's
+    # hash is kept, with its expiry, wrong tries and when it was sent (for the resend wait).
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    email_code_hash: Mapped[str | None] = mapped_column(Text)
+    email_code_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    email_code_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    email_code_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     sessions: Mapped[list["UserSession"]] = relationship(
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True

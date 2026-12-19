@@ -49,7 +49,7 @@ backend/tests/
 │   ├── repository_integration/      GitHub client errors, retries and PR listing, change set, workspace
 │   └── static_analysis/             STATIC on the sample repo, AST rules, flow, control flow, engine, tool runner
 ├── functional/
-│   ├── authentication/              auth flows, profile
+│   ├── authentication/              auth flows, email verification, profile
 │   ├── repository_integration/      GitHub connection, local repositories, uploads
 │   └── static_analysis/             tool output handling, unanalysed files
 ├── business_rules/
@@ -96,7 +96,7 @@ Counts are PyTest collected cases (parametrised cases counted separately) and Vi
 
 | Module | Area | Backend | Frontend | E2E |
 | --- | --- | --- | --- | --- |
-| M1 | Registration, login, logout, password reset | functional `test_auth_flows.py`; integration `test_module1_integration.py` (workflows A, B) | functional `auth-pages`; integration `auth-routing` | E2E-01 |
+| M1 | Registration, email verification, login, logout, password reset | functional `test_auth_flows.py`, `test_email_verification.py`; integration `test_module1_integration.py` (workflows A, B) | functional `auth-pages`; integration `auth-routing` | E2E-01 |
 | M1 | Invalid credentials and validation | business rules `test_auth_rules.py`; unit `test_credentials.py` (password and name rules, request bodies) | business rules `auth-form-rules`, `password-rules` | E2E-01 (wrong password) |
 | M1 | Access control and sessions | business rules `test_auth_rules.py` (every route refuses anonymous calls, 60-minute idle expiry, cookie flags); integration cross-user checks | unit `require-auth` (RequireAuth, GuestOnly); integration `auth-routing` (redirects, session end) | E2E-01, smoke |
 | M1 | Profile and account | functional `test_profile.py` | functional `profile-account` | - |
@@ -123,24 +123,24 @@ Backend (PyTest cases; files in brackets). New tests are only in `unit/authentic
 | Category | M1 | M5 | M6 | M8 | Total |
 | --- | --- | --- | --- | --- | --- |
 | unit | 33 new [1] | 112 [4] | 118 [5] | 707 [11] | 970 |
-| functional | 37 [2] | - | 101 [3] | 71 [2] | 209 |
+| functional | 44 [3] | - | 101 [3] | 71 [2] | 216 |
 | business_rules | 24 [1] | 7 [1] | 113 [5] | 120 [6] | 264 |
 | integration | 21 [2] | 57 [2] | 30 [3] | 30 [2] | 138 |
-| In scope | 115 | 176 | 362 | 928 | 1,581 (1,548 existing, 33 new) |
+| In scope | 122 | 176 | 362 | 928 | 1,588 (1,555 existing, 33 new) |
 
-Plus `outside_scope` 276 and `architecture` 54: 1,911 in all (1,878 before, all kept).
+Plus `outside_scope` 276 and `architecture` 54: 1,918 in all (1,885 before, all kept).
 
 Frontend (Vitest tests; new in brackets):
 
 | Category | M1 | M6 | M8 | Total |
 | --- | --- | --- | --- | --- |
 | unit | 7 (7 new) | 2 | 3 (3 new) | 12 |
-| functional | 13 | 28 | 6 | 47 |
+| functional | 14 | 28 | 6 | 48 |
 | business_rules | 9 | 5 (5 new) | - | 14 |
 | integration | 6 | 4 (4 new) | 3 (3 new) | 13 |
-| In scope | 35 | 39 | 12 | 86 (64 existing, 22 new) |
+| In scope | 36 | 39 | 12 | 87 (65 existing, 22 new) |
 
-Plus `outside_scope` 49 and `architecture` 4: 139 in all (117 before, all kept).
+Plus `outside_scope` 49 and `architecture` 4: 140 in all (118 before, all kept).
 
 Playwright: 7 specs (the six E2E tests and the smoke test), unchanged except that each spec's
 `./support/` imports became `../support/` and E2E-04 has the `@outside-30-scope` tag.
@@ -251,6 +251,7 @@ Backend (`backend/` prefix left out):
 | `tests/integration/test_auth.py` | tests/functional/authentication/test_auth_flows.py (10) and tests/business_rules/authentication/test_auth_rules.py (24) | Split |
 | `tests/integration/test_cross_account.py` | `tests/outside_scope/integration/test_cross_account.py` | Moved |
 | `tests/integration/test_diff_scans.py` | `tests/outside_scope/integration/test_diff_scans.py` | Moved |
+| `tests/integration/test_email_verification.py` | `tests/functional/authentication/test_email_verification.py` | Moved (added on main by PR 91) |
 | `tests/integration/test_findings.py` | `tests/outside_scope/integration/test_findings.py` | Moved |
 | `tests/integration/test_github.py` | `tests/functional/repository_integration/test_github.py` | Moved |
 | `tests/integration/test_health.py` | `tests/outside_scope/integration/test_health.py` | Moved |
@@ -315,7 +316,7 @@ Frontend (`frontend/` prefix left out):
 
 | Old | New | Change |
 | --- | --- | --- |
-| `src/app/routes/AppRoutes.test.tsx` | `tests/integration/authentication/auth-routing.test.tsx` (6), `tests/functional/authentication/auth-pages.test.tsx` (6), `tests/functional/authentication/profile-account.test.tsx` (7), `tests/business_rules/authentication/auth-form-rules.test.tsx` (7) | Split |
+| `src/app/routes/AppRoutes.test.tsx` | `tests/integration/authentication/auth-routing.test.tsx` (6), `tests/functional/authentication/auth-pages.test.tsx` (7), `tests/functional/authentication/profile-account.test.tsx` (7), `tests/business_rules/authentication/auth-form-rules.test.tsx` (7) | Split |
 | `src/business/rules/password.test.ts` | `tests/business_rules/authentication/password-rules.test.ts` | Moved |
 | `src/persistence/api/endpoints/repositories.test.ts` | `tests/unit/repository_integration/upload-endpoint.test.ts` | Moved |
 | `src/presentation/pages/settings/GitHubTab.test.tsx` | `tests/functional/repository_integration/github-tab.test.tsx` | Moved |

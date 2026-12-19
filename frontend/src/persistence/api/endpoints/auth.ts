@@ -6,6 +6,10 @@ export const authApi = {
     api.post<User>('/auth/register', body).then((r) => r.data),
   login: (body: { email: string; password: string }) => api.post<User>('/auth/login', body).then((r) => r.data),
   logout: () => api.post('/auth/logout'),
+  verifyEmail: (body: { email: string; code: string }) =>
+    api.post<{ message: string }>('/auth/verify-email', body).then((r) => r.data),
+  resendVerification: (email: string) =>
+    api.post<{ message: string }>('/auth/resend-verification', { email }).then((r) => r.data),
   forgotPassword: (email: string) =>
     api.post<{ message: string }>('/auth/forgot-password', { email }).then((r) => r.data),
   checkResetToken: (token: string) => api.get(`/auth/reset-password/${encodeURIComponent(token)}`),

@@ -18,6 +18,8 @@ vi.mock('../../../src/persistence/api/endpoints/auth', () => ({
     login: vi.fn(),
     register: vi.fn(),
     logout: vi.fn(),
+    verifyEmail: vi.fn(),
+    resendVerification: vi.fn(),
     forgotPassword: vi.fn(),
     checkResetToken: vi.fn(),
     resetPassword: vi.fn(),

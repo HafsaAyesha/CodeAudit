@@ -41,7 +41,8 @@ export default function LoginPage() {
       navigate(state?.from && state.from !== '/login' ? state.from : '/projects', { replace: true })
     } catch (err) {
       const detail = errorDetail(err)
-      if (detail.code === 'locked' && typeof detail.locked_until === 'string') setLockedUntil(detail.locked_until)
+      if (detail.code === 'email_not_verified') navigate('/verify-email', { state: { email, notice: detail.message } })
+      else if (detail.code === 'locked' && typeof detail.locked_until === 'string') setLockedUntil(detail.locked_until)
       else if (detail.fields?.email || detail.fields?.password) {
         setEmailError(detail.fields.email)
         setPasswordError(detail.fields.password)

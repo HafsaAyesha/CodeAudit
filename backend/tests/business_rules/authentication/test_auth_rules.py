@@ -109,7 +109,8 @@ def test_forgot_password_gives_same_answer_for_unknown_email(client, outbox):
     unknown = client.post("/api/auth/forgot-password", json={"email": "nobody@example.com"})
     assert known.status_code == unknown.status_code == 202
     assert known.json() == unknown.json()
-    assert len(outbox) == 1 and outbox[0]["to"] == "sara@example.com"
+    resets = [m for m in outbox if "reset" in m["subject"].lower()]
+    assert len(resets) == 1 and resets[0]["to"] == "sara@example.com"
 
 
 def test_reset_link_is_single_use(client, outbox):
@@ -149,6 +150,8 @@ PUBLIC_ROUTES = {
     ("POST", "/api/auth/register"),
     ("POST", "/api/auth/login"),
     ("POST", "/api/auth/forgot-password"),
+    ("POST", "/api/auth/verify-email"),
+    ("POST", "/api/auth/resend-verification"),
     ("GET", "/api/auth/reset-password/{token}"),
     ("POST", "/api/auth/reset-password"),
     ("GET", "/api/github/callback"),  # checks the session itself and redirects to Log In

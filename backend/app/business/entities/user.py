@@ -17,6 +17,11 @@ class User:
     locked_until: datetime | None = None
     theme: str | None = None
     default_findings_filters: dict | None = None
+    email_verified_at: datetime | None = None
+    email_code_hash: str | None = None
+    email_code_expires_at: datetime | None = None
+    email_code_attempts: int | None = None
+    email_code_sent_at: datetime | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
 

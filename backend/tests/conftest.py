@@ -68,6 +68,21 @@ def outbox(monkeypatch):
 
 
 def register(client: TestClient, email: str = "sara@example.com", password: str = PASSWORD):
+    """Register and mark the email verified, as if the emailed code had been entered.
+    Tests of the verification step itself use ``register_unverified``."""
+    response = register_unverified(client, email, password)
+    if response.status_code == 201:
+        with get_engine().begin() as conn:
+            conn.execute(
+                text("UPDATE users SET email_verified_at = now() WHERE email = :e"),
+                {"e": email.lower()},
+            )
+    return response
+
+
+def register_unverified(
+    client: TestClient, email: str = "sara@example.com", password: str = PASSWORD
+):
     return client.post(
         "/api/auth/register",
         json={

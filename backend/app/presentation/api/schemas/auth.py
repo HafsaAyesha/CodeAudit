@@ -69,6 +69,15 @@ class ForgotPasswordIn(BaseModel):
     email: EmailStr
 
 
+class VerifyEmailIn(BaseModel):
+    email: EmailStr
+    code: str = Field(min_length=1, max_length=12)
+
+
+class ResendVerificationIn(BaseModel):
+    email: EmailStr
+
+
 class ResetPasswordIn(BaseModel):
     token: str = Field(max_length=200)
     password: str
