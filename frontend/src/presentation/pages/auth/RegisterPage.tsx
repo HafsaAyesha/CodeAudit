@@ -21,7 +21,7 @@ export default function RegisterPage() {
       return
     }
     const created = await run(() => authService.register(form))
-    if (created) navigate('/login', { state: { notice: 'Account created.' } })
+    if (created) navigate('/verify-email', { state: { email: form.email, notice: 'Account created. We sent a 6-digit code to your email.' } })
   }
 
   return (

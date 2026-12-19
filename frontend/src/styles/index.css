@@ -439,3 +439,7 @@ div.in { display: flex; align-items: center; }
 .pw-checks svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .pw-checks circle { fill: currentColor; stroke: none; opacity: 0.6; }
 .pw-checks li.met { color: var(--success-fg); }
+
+/* Email verification code */
+.auth-card input[autocomplete='one-time-code'] { font-family: var(--font-mono); font-size: 22px; letter-spacing: 0.5em; text-align: center; height: 52px; }
+.link:disabled { color: var(--subtle); cursor: default; }

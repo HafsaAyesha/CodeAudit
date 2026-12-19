@@ -1,4 +1,4 @@
-"""Registration, login, logout and password recovery (MK1, MK2.1 to MK2.3).
+"""Registration, email verification, login, logout and password recovery (MK1, MK2.1 to MK2.3).
 
 HTTP only: each route validates its body, calls business.services.authentication.auth and
 shapes the response.
@@ -13,8 +13,10 @@ from app.presentation.api.schemas.auth import (
     ForgotPasswordIn,
     LoginIn,
     RegisterIn,
+    ResendVerificationIn,
     ResetPasswordIn,
     UserOut,
+    VerifyEmailIn,
 )
 from app.presentation.dependencies.auth import AuthContext, get_auth
 from app.presentation.dependencies.cookies import clear_session_cookie, set_session_cookie
@@ -25,8 +27,22 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 @router.post("/register", status_code=201, response_model=UserOut)
 def register(body: RegisterIn, uow: UnitOfWork = Depends(get_uow)) -> User:
-    """FR1.1 to FR1.5. The user then logs in (E1.5 redirects to Log In)."""
+    """FR1.1 to FR1.5. A verification code is emailed; the user enters it, then logs in."""
     return auth_service.register(uow, body.full_name, body.email, body.password)
+
+
+@router.post("/verify-email")
+def verify_email(body: VerifyEmailIn, uow: UnitOfWork = Depends(get_uow)) -> dict[str, str]:
+    """Check the emailed 6-digit code and mark the account verified."""
+    return {"message": auth_service.verify_email(uow, body.email, body.code)}
+
+
+@router.post("/resend-verification", status_code=202)
+def resend_verification(
+    body: ResendVerificationIn, uow: UnitOfWork = Depends(get_uow)
+) -> dict[str, str]:
+    """Email a new verification code (at most once a minute)."""
+    return {"message": auth_service.resend_verification(uow, body.email)}
 
 
 @router.post("/login", response_model=UserOut)

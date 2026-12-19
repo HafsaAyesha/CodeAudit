@@ -57,6 +57,11 @@ class Settings(BaseSettings):
     login_max_failures: int = 5
     login_lockout_minutes: int = 15
     reset_token_minutes: int = 30
+    # Email verification at sign-up: a 6-digit code, its lifetime, wrong tries allowed per code
+    # and the wait before another code can be sent.
+    email_code_minutes: int = 15
+    email_code_max_attempts: int = 5
+    email_code_resend_seconds: int = 60
 
     # LLM providers for AI fixes (FR3.22): CodeAudit sets one model per provider.
     gemini_model: str = "gemini-3.8-flash"
