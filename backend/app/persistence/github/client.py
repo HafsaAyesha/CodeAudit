@@ -20,7 +20,7 @@ from urllib.parse import quote
 import httpx
 import jwt
 
-from app.core.config import get_settings
+from app.core.config import describe_pem, get_settings
 
 API_VERSION = "2026-03-10"  # SI-1.1
 PERMISSIONS = [
@@ -448,9 +448,12 @@ def app_jwt() -> str:
     except (jwt.PyJWTError, ValueError, TypeError) as exc:
         # The key itself is never logged, only why it couldn't be used.
         logger.error(
-            "GITHUB_APP_PRIVATE_KEY could not be used to sign the App JWT: %s", type(exc).__name__
+            "GITHUB_APP_PRIVATE_KEY could not be used to sign the App JWT: %s (%s)",
+            type(exc).__name__,
+            describe_pem(settings.github_app_private_key),
         )
-        raise GitHubNotConfigured(KEY_INVALID) from None
+        shape = describe_pem(settings.github_app_private_key)
+        raise GitHubNotConfigured(f"{KEY_INVALID} Stored value: {shape}.") from None
 
 
 def install_url(state: str) -> str:
