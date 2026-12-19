@@ -93,6 +93,8 @@ tr:last-child td { border-bottom: none; }
 
 /* Layout helpers */
 .row { display: flex; align-items: center; gap: 12px; }
+/* Keeps the hidden attribute stronger than class display rules (UI scoped to M1, M5, M6 and M8). */
+[hidden] { display: none !important; }
 .row.wrap { flex-wrap: wrap; }
 .stack { display: flex; flex-direction: column; gap: 16px; max-width: 720px; }
 .center { text-align: center; }

@@ -123,8 +123,26 @@ describe('projects', () => {
 })
 
 describe('project settings', () => {
+  it('hides the Architecture and Quality Thresholds tabs and opens on Analysis Rules', async () => {
+    renderSettings()
+    expect(await screen.findByRole('tab', { name: 'Analysis Rules', selected: true })).toBeVisible()
+    expect(screen.getByRole('tab', { name: 'Exclusions and PR Comments' })).toBeVisible()
+    expect(screen.queryByRole('tab', { name: 'Architecture' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Quality Thresholds' })).not.toBeInTheDocument()
+    expect(screen.getByText('Architecture', { selector: '[role=tab]' })).not.toBeVisible()
+    expect(screen.getByText('Quality Thresholds', { selector: '[role=tab]' })).not.toBeVisible()
+  })
+
+  it('shows only the Static Analysis card on Analysis Rules', async () => {
+    renderSettings()
+    expect(await screen.findByRole('switch', { name: 'Static Analysis enabled' })).toBeVisible()
+    expect(screen.getByLabelText('SE Standards enabled')).not.toBeVisible()
+  })
+
   it('says layer checks are off when no layer is mapped (E5.1)', async () => {
     renderSettings()
+    const user = userEvent.setup()
+    await user.click(await screen.findByText('Architecture', { selector: '[role=tab]' }))
     expect(await screen.findByText(/layer checks are off/)).toBeInTheDocument()
   })
 
@@ -139,7 +157,7 @@ describe('project settings', () => {
   it('rejects a zero threshold and disables Save (E5.7)', async () => {
     renderSettings()
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('tab', { name: 'Quality Thresholds' }))
+    await user.click(await screen.findByText('Quality Thresholds', { selector: '[role=tab]' }))
     const input = screen.getByLabelText('Max nesting depth')
     await user.clear(input)
     await user.type(input, '0')
@@ -153,7 +171,7 @@ describe('project settings', () => {
     await user.click(await screen.findByRole('tab', { name: 'Exclusions and PR Comments' }))
     await user.type(screen.getByLabelText('Path or glob pattern'), 'migrations/')
     await user.click(screen.getByRole('button', { name: 'Add' }))
-    await user.click(screen.getByRole('tab', { name: 'Architecture' }))
+    await user.click(screen.getByRole('tab', { name: 'Analysis Rules' }))
     expect(screen.getByText(/unsaved changes/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Keep editing' }))
     expect(screen.getByText('migrations/')).toBeInTheDocument()
@@ -171,6 +189,7 @@ describe('project settings', () => {
     vi.mocked(projectsApi.saveArchitecture).mockResolvedValue({ message: 'Saved. Applies from the next scan.', settings })
     renderSettings()
     const user = userEvent.setup()
+    await user.click(await screen.findByText('Architecture', { selector: '[role=tab]' }))
     await user.type(await screen.findByLabelText('New layer name'), 'Presentation')
     await user.click(screen.getByRole('button', { name: '+ Add Layer' }))
     await user.click(screen.getByRole('button', { name: 'Save' }))

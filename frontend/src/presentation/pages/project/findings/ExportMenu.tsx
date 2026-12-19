@@ -56,7 +56,8 @@ export default function ExportMenu({ projectId, scanNumber, filters, architectur
           {CONTENTS.map((c) => {
             const disabled = c.value === 'architecture' && !architectureRan
             return (
-              <label key={c.value} className={`row choice${disabled ? ' dimmed' : ''}`}>
+              // The architecture-conformance report (M11) is hidden while the UI is scoped to M1, M5, M6 and M8.
+              <label key={c.value} className={`row choice${disabled ? ' dimmed' : ''}`} hidden={c.value === 'architecture'}>
                 <input
                   type="radio"
                   name="export-content"

@@ -92,7 +92,8 @@ export default function RulesTab({ settings, catalogue, setDirty, onSaved }: Tab
         const enabledCount = g.rules.filter((r) => ruleEnabled(r.id)).length
         if (q && g.shown.length === 0) return null
         return (
-          <div key={g.id} className="card">
+          // Only the Static Analysis Engine (M8) card is shown while the UI is scoped to M1, M5, M6 and M8.
+          <div key={g.id} className="card" hidden={g.id !== 'STATIC'}>
             <div className="row" style={{ marginBottom: 12 }}>
               <span className={`badge a-${g.id.toLowerCase()}`}>{SHORT[g.id]}</span>
               <h3 style={{ margin: 0 }}>{g.name}</h3>

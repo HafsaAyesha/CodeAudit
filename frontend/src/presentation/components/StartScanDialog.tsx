@@ -204,6 +204,8 @@ export default function StartScanDialog({ project, onClose, onStarted }: Props) 
                   <label
                     key={a.id}
                     className={`row mod-opt${a.available ? '' : ' off'}`}
+                    // Only the Static Analysis Engine (M8) option is shown while the UI is scoped to M1, M5, M6 and M8.
+                    hidden={a.id !== 'STATIC'}
                     title={a.unavailable_reason ?? undefined}
                   >
                     <input
@@ -225,7 +227,9 @@ export default function StartScanDialog({ project, onClose, onStarted }: Props) 
               </p>
               {none && <p className="err-t">Select at least one analysis module.</p>}
               {selected.includes('ARCHITECTURE') && !options.has_layers && (
-                <Alert kind="info">Only module dependency cycles will be checked.</Alert>
+                <div hidden>
+                  <Alert kind="info">Only module dependency cycles will be checked.</Alert>
+                </div>
               )}
               {type === 'DIFF_AWARE' && mode === 'PULL_REQUEST' && options.pr_comments_enabled && (
                 <Alert kind="info">PR comments will be posted for this Pull Request.</Alert>
