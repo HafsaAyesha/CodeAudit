@@ -24,7 +24,7 @@ export default function ForgotPasswordPage() {
   return (
     <AuthLayout>
       <h1 className="auth-title">Reset your password</h1>
-      <p className="auth-sub">
+      <p className="muted" style={{ marginBottom: 20 }}>
         Enter the email address of your CodeAudit account. If it's registered, we'll send a reset link that works once
         and expires in 30 minutes.
       </p>
