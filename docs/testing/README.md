@@ -123,12 +123,12 @@ Backend (PyTest cases; files in brackets). New tests are only in `unit/authentic
 | Category | M1 | M5 | M6 | M8 | Total |
 | --- | --- | --- | --- | --- | --- |
 | unit | 33 new [1] | 112 [4] | 118 [5] | 707 [11] | 970 |
-| functional | 44 [3] | - | 106 [3] | 71 [2] | 221 |
+| functional | 44 [3] | - | 112 [3] | 71 [2] | 227 |
 | business_rules | 24 [1] | 7 [1] | 113 [5] | 120 [6] | 264 |
 | integration | 21 [2] | 57 [2] | 30 [3] | 30 [2] | 138 |
-| In scope | 122 | 176 | 367 | 928 | 1,593 (1,560 existing, 33 new) |
+| In scope | 122 | 176 | 373 | 928 | 1,599 (1,566 existing, 33 new) |
 
-Plus `outside_scope` 276 and `architecture` 54: 1,923 in all (1,890 before, all kept).
+Plus `outside_scope` 276 and `architecture` 54: 1,929 in all (1,896 before, all kept).
 
 Frontend (Vitest tests; new in brackets):
 
