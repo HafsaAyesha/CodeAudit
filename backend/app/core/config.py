@@ -1,9 +1,47 @@
 """Application settings, loaded from environment variables (prefix-free) or a .env file."""
 
+import base64
+import binascii
+import re
 from functools import lru_cache
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_PEM = re.compile(r"-----BEGIN ([A-Z0-9 ]+)-----(.*?)-----END \1-----", re.S)
+
+
+def normalize_pem(raw: str) -> str:
+    """A PEM key as hosting dashboards hand it over, made loadable again.
+
+    Undoes what pasting into an environment variable commonly does to a key: surrounding
+    quotes, escaped newlines (\\n), Windows line ends, newlines turned into spaces or lost,
+    and the whole file base64-encoded. Anything unrecognised is returned as it was."""
+    key = raw.strip().strip("'\"").strip().replace("\\n", "\n").replace("\r", "")
+    if "-----BEGIN" not in key:
+        try:
+            decoded = base64.b64decode("".join(key.split()), validate=True).decode()
+        except (binascii.Error, ValueError):
+            return key
+        if "-----BEGIN" not in decoded:
+            return key
+        key = decoded.strip()
+    match = _PEM.search(key)
+    if not match:
+        return key
+    label, body = match.group(1), "".join(match.group(2).split())
+    lines = [body[i : i + 64] for i in range(0, len(body), 64)]
+    return "\n".join([f"-----BEGIN {label}-----", *lines, f"-----END {label}-----"]) + "\n"
+
+
+def describe_pem(raw: str) -> str:
+    """The shape of a configured key, for logs: never any of its content."""
+    key = normalize_pem(raw)
+    match = _PEM.search(key)
+    if not match:
+        return f"no PEM BEGIN/END block found (length {len(raw.strip())})"
+    body = "".join(match.group(2).split())
+    return f"{match.group(1)} block, {len(body)} base64 characters"
 
 
 class Settings(BaseSettings):
@@ -132,8 +170,7 @@ class Settings(BaseSettings):
     def github_private_key_pem(self) -> str:
         """The App's PEM key. Hosting dashboards often keep the quotes or the escaped
         newlines a key was pasted with, so both are undone here."""
-        key = self.github_app_private_key.strip().strip("'\"").strip()
-        return key.replace("\\n", "\n").replace("\r\n", "\n")
+        return normalize_pem(self.github_app_private_key)
 
     @property
     def cors_origin_list(self) -> list[str]:

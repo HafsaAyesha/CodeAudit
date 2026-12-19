@@ -84,6 +84,7 @@ State 3.25 (GitHub Connection) transition -> test:
         removes it", from either state)
 """
 
+import base64
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -883,3 +884,40 @@ def test_update_after_changing_repository_access_links_the_installation(user_cli
     )
     assert response.headers["location"].endswith("/settings/github?connected=1")
     assert len(user_client.get("/api/github/repositories").json()["repositories"]) == 2
+
+
+@pytest.mark.parametrize(
+    "mangle",
+    [
+        lambda pem: pem.replace("\n", " "),  # newlines turned into spaces
+        lambda pem: pem.replace("\n", ""),  # newlines lost
+        lambda pem: pem.replace("\n", "\r\n"),  # Windows line ends
+        lambda pem: base64.b64encode(pem.encode()).decode(),  # whole file base64-encoded
+        lambda pem: "  '" + pem + "'  ",  # single quotes and padding
+    ],
+    ids=["spaces", "one-line", "crlf", "base64", "quoted"],
+)
+def test_private_key_pasted_in_common_mangled_forms_still_signs(
+    user_client, gh, monkeypatch, mangle
+):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "github_app_private_key", mangle(PEM))
+    response = connect(user_client)
+    assert response.headers["location"].endswith("/settings/github?connected=1")
+
+
+def test_unreadable_key_log_describes_its_shape_without_content(
+    user_client, gh, monkeypatch, caplog
+):
+    from app.core.config import get_settings
+
+    secret = "SECRETKEYMATERIAL" * 5
+    monkeypatch.setattr(
+        get_settings(),
+        "github_app_private_key",
+        f"-----BEGIN RSA PRIVATE KEY-----\n{secret}\n-----END RSA PRIVATE KEY-----",
+    )
+    assert user_client.post("/api/github/connect").status_code == 503
+    assert "RSA PRIVATE KEY block, 85 base64 characters" in caplog.text
+    assert "SECRETKEY" not in caplog.text
