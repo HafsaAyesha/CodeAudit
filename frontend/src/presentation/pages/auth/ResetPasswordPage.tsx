@@ -4,6 +4,7 @@ import { authService } from '../../../business/services/auth'
 import { errorDetail } from '../../../business/services/errors'
 import { Alert } from '../../components/Alert'
 import { Field } from '../../components/Field'
+import { PasswordChecklist } from '../../components/PasswordChecklist'
 import { useSubmit } from '../../../business/hooks/useForm'
 import { AuthLayout } from '../../layouts/AuthLayout'
 
@@ -57,7 +58,8 @@ export default function ResetPasswordPage() {
         <>
           {error && <Alert kind="error">{error}</Alert>}
           <form onSubmit={onSubmit} noValidate>
-            <Field label="New Password" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} error={fields.password} help="At least 8 characters, with letters and numbers" autoComplete="new-password" required />
+            <Field label="New Password" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} error={fields.password} autoComplete="new-password" required />
+            <PasswordChecklist password={form.password} />
             <Field label="Confirm New Password" type="password" value={form.confirm_password} onChange={(e) => setForm({ ...form, confirm_password: e.target.value })} error={fields.confirm_password} autoComplete="new-password" required />
             <button className="btn p full" type="submit" disabled={busy}>
               {busy ? 'Saving…' : 'Set New Password'}

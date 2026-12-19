@@ -109,6 +109,20 @@ describe('authentication', () => {
     expect(authApi.register).not.toHaveBeenCalled()
   })
 
+  it('marks each password rule as it is met while typing (FR1.3)', async () => {
+    vi.mocked(meApi.get).mockRejectedValue(apiError(401, { code: 'not_authenticated', message: '' }))
+    renderAt('/register')
+    const user = userEvent.setup()
+    const list = await screen.findByRole('list', { name: 'Password requirements' })
+    const metCount = () => list.querySelectorAll('li.met').length
+    expect(metCount()).toBe(0)
+    await user.type(screen.getByLabelText('Password'), 'abc')
+    expect(screen.getByText('Contains a letter').closest('li')).toHaveClass('met')
+    expect(screen.getByText('Contains a number').closest('li')).not.toHaveClass('met')
+    await user.type(screen.getByLabelText('Password'), '12345')
+    expect(metCount()).toBe(3)
+  })
+
   it('shows an expired reset link (E2.11)', async () => {
     vi.mocked(meApi.get).mockRejectedValue(apiError(401, { code: 'not_authenticated', message: '' }))
     vi.mocked(authApi.checkResetToken).mockRejectedValue(apiError(410, { code: 'reset_link_expired', message: '' }))

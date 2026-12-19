@@ -3,10 +3,9 @@ import { Link, useNavigate } from 'react-router'
 import { authService } from '../../../business/services/auth'
 import { Alert } from '../../components/Alert'
 import { Field } from '../../components/Field'
+import { PasswordChecklist } from '../../components/PasswordChecklist'
 import { useSubmit } from '../../../business/hooks/useForm'
 import { AuthLayout } from '../../layouts/AuthLayout'
-
-const PASSWORD_HELP = 'At least 8 characters, with letters and numbers'
 
 export default function RegisterPage() {
   const navigate = useNavigate()
@@ -38,7 +37,8 @@ export default function RegisterPage() {
       <form onSubmit={onSubmit} noValidate>
         <Field label="Full Name" value={form.full_name} onChange={set('full_name')} maxLength={100} error={fields.full_name} autoComplete="name" required />
         <Field label="Email" type="email" value={form.email} onChange={set('email')} error={fields.email} autoComplete="email" required />
-        <Field label="Password" type="password" value={form.password} onChange={set('password')} error={fields.password} help={PASSWORD_HELP} autoComplete="new-password" required />
+        <Field label="Password" type="password" value={form.password} onChange={set('password')} error={fields.password} autoComplete="new-password" required />
+        <PasswordChecklist password={form.password} />
         <Field label="Confirm Password" type="password" value={form.confirm_password} onChange={set('confirm_password')} error={fields.confirm_password} autoComplete="new-password" required />
         <button className="btn p full" type="submit" disabled={busy}>
           {busy ? 'Creating account…' : 'Create Account'}
