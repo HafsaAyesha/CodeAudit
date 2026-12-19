@@ -228,7 +228,7 @@ The finished index is read-only for the analysers:
   (`types.MappingProxyType`).
 - The dependency graph is frozen with `networkx.freeze`.
 - Syntax tree nodes can't be frozen cheaply, so analysers must not change them.
-  `tests/unit/test_repository_index.py` runs M8, M9 (fake predictor), M11 and M12 and checks
+  `tests/unit/repository_parser/test_repository_index.py` runs M8, M9 (fake predictor), M11 and M12 and checks
   that every tree is unchanged.
 
 Only `index.py` builds index records, plus `saved_index.decode`, which rebuilds the frozen

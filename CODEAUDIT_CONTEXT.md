@@ -132,7 +132,7 @@ LAYERED_ARCHITECTURE.md sections 3 and 7. Where each responsibility lives:
 | Directory | `persistence/filesystem/`, `storage/`, `static_tools/`, `ml/`, `security/` | Workspaces, ZIP, dataset files; archive storage; tool execution; model loading and training; hashing and encryption | Persistence |
 | Directory | `workers/` | `celery_app.py`, `tasks/scans.py`, `tasks/fixes.py`, `tasks/system.py` | Worker entry point |
 | Directory | `../pipeline/` | M10 command-line scripts, `labels.json` | Offline entry point |
-| Directory | `../tests/unit`, `integration`, `architecture`, `e2e` | Test suites | Tests |
+| Directory | `../tests/{unit,functional,business_rules,integration}/{module}`, `outside_scope`, `architecture`, `support` | Test suites ([docs/testing/README.md](docs/testing/README.md)) | Tests |
 
 **Frontend (`frontend/src`).** `presentation/pages/auth/*` and `presentation/pages/settings/*`
 (Module 1 screens MK1 to MK3.4), `presentation/pages/projects/*`, `presentation/pages/project/*`
@@ -392,9 +392,18 @@ module, with test files). Summary:
 
 ## M. Testing and verification
 
-- **Commands:** `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` (needs a role that can create databases, for `tests/integration/test_schema.py`);
+- **Commands:** `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` (needs a role that can create databases, for `tests/integration/authentication/test_schema.py`);
   `cd frontend && npm run lint && npm run build && npm test`.
-- **Last results:** M6 Phase 8 (18 Dec 2026, `claude/project-thread-2vz8kq`): full backend run on Python 3.12.13 (local PostgreSQL 16): 1,878 tests, 1,876 passed, 2 skipped (3 new in `tests/integration/test_m6_end_to_end.py`; no existing test changed; no app code changed); ruff, format and the architecture tests clean.
+- **Layout (19 Dec 2026):** tests are grouped as `tests/{unit,functional,business_rules,integration}/{module}/` for the
+  30% integration modules (M1, M5, M6, M8) on both sides, Playwright specs under `frontend/tests/e2e/{module}/`, and
+  every other module's tests under `outside_scope/`. Categories, per-category commands, coverage and the old-to-new
+  path map: [docs/testing/README.md](docs/testing/README.md).
+- **Last results:** test reorganisation (19 Dec 2026, `claude/project-thread-szhfhp`), run in a cloud container on
+  Python 3.13.18 and PostgreSQL 16: backend 1,911 collected, 1,910 passed, 1 skipped (1,878 before plus 33 new in
+  `tests/unit/authentication`); before the move the same container ran 1,877 passed, 1 skipped. Frontend 139 passed
+  (117 before plus 22 new); lint, build and both architecture suites clean; `playwright test --list` finds the 7
+  specs (the E2E stack itself was not run). No app code changed.
+  Earlier: M6 Phase 8 (18 Dec 2026, `claude/project-thread-2vz8kq`): full backend run on Python 3.12.13 (local PostgreSQL 16): 1,878 tests, 1,876 passed, 2 skipped (3 new in `tests/integration/test_m6_end_to_end.py`; no existing test changed; no app code changed); ruff, format and the architecture tests clean.
   passed. Phase 7 run: backend 321 passed, frontend 90 passed. Phase 6 run: backend 305 passed, frontend 90 passed. Phase 5 run: backend 301 passed, frontend 83 passed. Phase 4 run on `m1-phase4-profile`: backend 288 passed, frontend 74
   passed. Phase 3 local run: backend 269 passed, frontend 70 passed. CI on commit `0c5485d` (merged as `59853d2`): backend, frontend and Vercel
   preview checks passed. Earlier full local run: backend 244 passed, frontend 64 passed.
