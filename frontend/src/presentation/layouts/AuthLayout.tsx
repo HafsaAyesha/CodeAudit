@@ -59,23 +59,21 @@ export function AuthLayout({ children, footer }: { children: ReactNode; footer?:
       <aside className="auth-aside">
         <div className="auth-brand">
           <div className="logo-text">
-            <img src="/logo.png" alt="" width={36} height={36} />
+            <img src="/logo-light.png" alt="" width={36} height={36} />
             <span>
               Code<b>Audit</b>
             </span>
           </div>
         </div>
-        <div className="auth-pitch">
-          <p className="auth-headline">Audit Python repositories for bugs, security risks and architecture drift.</p>
-          <p className="auth-tagline">Static analysis and validated fixes for Python</p>
+        <div className="auth-story">
+          <div className="auth-pitch">
+            <p className="auth-tagline">Static analysis and validated fixes for Python</p>
+            <p className="auth-headline">
+              Audit Python repositories for <span>bugs, security risks and architecture drift.</span>
+            </p>
+          </div>
+          <ScanIllustration />
         </div>
-        <ScanIllustration />
-        <ul className="auth-analysers" aria-label="Analysers">
-          <li>Static Analysis</li>
-          <li>ML Classifier</li>
-          <li>Architecture Conformance</li>
-          <li>SE Standards</li>
-        </ul>
       </aside>
       <main className="auth-main">
         <div className="auth-col">
