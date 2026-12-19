@@ -6,6 +6,7 @@ import ForgotPasswordPage from '../../presentation/pages/auth/ForgotPasswordPage
 import LoginPage from '../../presentation/pages/auth/LoginPage'
 import RegisterPage from '../../presentation/pages/auth/RegisterPage'
 import ResetPasswordPage from '../../presentation/pages/auth/ResetPasswordPage'
+import VerifyEmailPage from '../../presentation/pages/auth/VerifyEmailPage'
 import NotFoundPage from '../../presentation/pages/NotFoundPage'
 import DashboardPage from '../../presentation/pages/project/DashboardPage'
 import FindingsPage from '../../presentation/pages/project/findings/FindingsPage'
@@ -30,6 +31,7 @@ export default function App() {
         <Route path="/register" element={<RegisterPage />} />
       </Route>
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/verify-email" element={<VerifyEmailPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route element={<RequireAuth />}>
         <Route element={<AppLayout />}>

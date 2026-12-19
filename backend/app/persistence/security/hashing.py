@@ -38,5 +38,10 @@ def new_token() -> str:
     return secrets.token_urlsafe(32)
 
 
+def new_code(digits: int = 6) -> str:
+    """A random numeric code, such as the 6-digit email verification code."""
+    return f"{secrets.randbelow(10**digits):0{digits}d}"
+
+
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()

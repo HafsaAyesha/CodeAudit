@@ -1,8 +1,9 @@
-"""Registration, login and password recovery (FR1, FR2; MK1, MK2.1 to MK2.3).
+"""Registration, email verification, login and password recovery (FR1, FR2; MK1, MK2.1 to MK2.3).
 
 Business rules only: the routes turn the results into HTTP responses and cookies.
 """
 
+import hmac
 from datetime import timedelta
 
 from app.business.entities import PasswordResetToken, User, UserSession
@@ -17,6 +18,7 @@ from app.persistence.security.hashing import (
     hash_password,
     hash_token,
     needs_rehash,
+    new_code,
     new_token,
     verify_password,
 )
@@ -24,6 +26,12 @@ from app.persistence.security.hashing import (
 INVALID_CREDENTIALS = "Invalid email or password."
 EMAIL_TAKEN = "Email already registered. Please log in."
 LOCKED = "Too many failed attempts. Try again later or reset your password."
+NOT_VERIFIED = "Please verify your email first. Enter the code we sent you."
+CODE_WRONG = "That code is not correct."
+CODE_EXPIRED = "This code has expired. Request a new one."
+CODE_SENT = "If this account still needs verifying, we've sent a new code."
+VERIFIED = "Email verified. Please log in."
+RESEND_WAIT = "Please wait a minute before requesting another code."
 RESET_SENT = (
     "If an account exists for this email, we've sent a reset link. It expires in 30 minutes."
 )
@@ -43,10 +51,103 @@ def register(uow: UnitOfWork, full_name: str, email: str, password: str) -> User
         user = users.add(
             uow, User(full_name=full_name, email=email, password_hash=hash_password(password))
         )
+        code = _issue_code(user)
+        users.save(uow, user)
         uow.commit()
     except DuplicateRecord as exc:  # concurrent registration with the same email
         raise _email_taken() from exc
+    _send_code(user, code)
     return user
+
+
+def _issue_code(user: User) -> str:
+    """A fresh 6-digit code; only its hash is stored. Replaces any earlier code."""
+    settings = get_settings()
+    code = new_code()
+    now = sessions.now()
+    user.email_code_hash = hash_token(code)
+    user.email_code_expires_at = now + timedelta(minutes=settings.email_code_minutes)
+    user.email_code_attempts = 0
+    user.email_code_sent_at = now
+    return code
+
+
+def _send_code(user: User, code: str) -> None:
+    # Sent before responding, as for reset links (serverless hosts may freeze later work).
+    minutes = get_settings().email_code_minutes
+    send_email(
+        user.email,
+        "Your CodeAudit verification code",
+        f"Hi {user.full_name},\n\n"
+        f"Your CodeAudit verification code is {code}\n\n"
+        f"Enter it on the Verify your email screen to finish creating your account. "
+        f"It expires in {minutes} minutes.\n\n"
+        "If you didn't create a CodeAudit account, you can ignore this email.",
+    )
+
+
+def verify_email(uow: UnitOfWork, email: str, code: str) -> str:
+    """Mark the account verified when the emailed code matches, is unexpired and has tries left.
+
+    Each wrong code uses one of the allowed tries; after the last one the code stops working
+    and a new one must be requested. An unknown email gets the same answer as a wrong code.
+    """
+    settings = get_settings()
+    user = users.by_email(uow, email.lower(), for_update=True)
+    if user is None:
+        raise BusinessError(
+            ErrorKind.INVALID, "code_wrong", CODE_WRONG, fields={"code": CODE_WRONG}
+        )
+    if user.email_verified_at is not None:
+        return VERIFIED
+    now = sessions.now()
+    if (
+        user.email_code_hash is None
+        or user.email_code_expires_at is None
+        or user.email_code_expires_at <= now
+    ):
+        raise BusinessError(
+            ErrorKind.GONE, "code_expired", CODE_EXPIRED, fields={"code": CODE_EXPIRED}
+        )
+    if not hmac.compare_digest(user.email_code_hash, hash_token(code.strip())):
+        user.email_code_attempts = (user.email_code_attempts or 0) + 1
+        left = settings.email_code_max_attempts - user.email_code_attempts
+        if left <= 0:
+            user.email_code_hash = None
+            user.email_code_expires_at = None
+        users.save(uow, user)
+        uow.commit()
+        if left <= 0:
+            raise BusinessError(
+                ErrorKind.GONE, "code_expired", CODE_EXPIRED, fields={"code": CODE_EXPIRED}
+            )
+        message = f"{CODE_WRONG} {left} {'try' if left == 1 else 'tries'} left."
+        raise BusinessError(ErrorKind.INVALID, "code_wrong", message, fields={"code": message})
+    user.email_verified_at = now
+    user.email_code_hash = None
+    user.email_code_expires_at = None
+    user.email_code_attempts = 0
+    users.save(uow, user)
+    uow.commit()
+    return VERIFIED
+
+
+def resend_verification(uow: UnitOfWork, email: str) -> str:
+    """Send a new code to an unverified account, at most once a minute."""
+    settings = get_settings()
+    user = users.by_email(uow, email.lower(), for_update=True)
+    if user is None or user.email_verified_at is not None:
+        return CODE_SENT
+    now = sessions.now()
+    if user.email_code_sent_at and (now - user.email_code_sent_at) < timedelta(
+        seconds=settings.email_code_resend_seconds
+    ):
+        raise BusinessError(ErrorKind.INVALID, "resend_too_soon", RESEND_WAIT)
+    code = _issue_code(user)
+    users.save(uow, user)
+    uow.commit()
+    _send_code(user, code)
+    return CODE_SENT
 
 
 def _locked(user: User) -> BusinessError:
@@ -82,6 +183,14 @@ def login(uow: UnitOfWork, email: str, password: str) -> tuple[User, str]:
         users.save(uow, user)
         uow.commit()
         raise BusinessError(ErrorKind.UNAUTHENTICATED, "invalid_credentials", INVALID_CREDENTIALS)
+
+    if user.email_verified_at is None:
+        # Right password, but the emailed code hasn't been entered yet. Not a failed attempt.
+        if user.failed_login_count:
+            user.failed_login_count = 0
+            users.save(uow, user)
+            uow.commit()
+        raise BusinessError(ErrorKind.UNAUTHENTICATED, "email_not_verified", NOT_VERIFIED)
 
     user.failed_login_count = 0
     user.locked_until = None

@@ -15,6 +15,8 @@ vi.mock('../../persistence/api/endpoints/auth', () => ({
     login: vi.fn(),
     register: vi.fn(),
     logout: vi.fn(),
+    verifyEmail: vi.fn(),
+    resendVerification: vi.fn(),
     forgotPassword: vi.fn(),
     checkResetToken: vi.fn(),
     resetPassword: vi.fn(),
@@ -172,9 +174,10 @@ describe('authentication, Phase 3 additions', () => {
   const signedOut = () =>
     vi.mocked(meApi.get).mockRejectedValue(apiError(401, { code: 'not_authenticated', message: '' }))
 
-  it('registers and shows "Account created." on Log In (E1.5)', async () => {
+  it('registers, then asks for the emailed code before Log In', async () => {
     signedOut()
     vi.mocked(authApi.register).mockResolvedValue(sara)
+    vi.mocked(authApi.verifyEmail).mockResolvedValue({ message: 'Email verified. Please log in.' })
     renderAt('/register')
     const user = userEvent.setup()
     await user.type(await screen.findByLabelText('Full Name'), 'Sara Ahmed')
@@ -182,8 +185,28 @@ describe('authentication, Phase 3 additions', () => {
     await user.type(screen.getByLabelText('Password'), 'Secret123')
     await user.type(screen.getByLabelText('Confirm Password'), 'Secret123')
     await user.click(screen.getByRole('button', { name: 'Create Account' }))
+    expect(await screen.findByRole('heading', { name: 'Verify your email' })).toBeInTheDocument()
+    expect(screen.getByText(/Account created\./)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Resend code in/ })).toBeDisabled()
+    await user.type(screen.getByLabelText('Verification Code'), '12a3456')
+    await user.click(screen.getByRole('button', { name: 'Verify Email' }))
+    expect(authApi.verifyEmail).toHaveBeenCalledWith({ email: 'sara@example.com', code: '123456' })
     expect(await screen.findByRole('heading', { name: 'Log in to CodeAudit' })).toBeInTheDocument()
-    expect(screen.getByText('Account created.')).toBeInTheDocument()
+    expect(screen.getByText('Email verified. Please log in.')).toBeInTheDocument()
+  })
+
+  it('sends an unverified login to the code screen', async () => {
+    signedOut()
+    vi.mocked(authApi.login).mockRejectedValue(
+      apiError(401, { code: 'email_not_verified', message: 'Please verify your email first. Enter the code we sent you.' }),
+    )
+    renderAt('/login')
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Email'), 'sara@example.com')
+    await user.type(screen.getByLabelText('Password'), 'Secret123')
+    await user.click(screen.getByRole('button', { name: 'Log In' }))
+    expect(await screen.findByRole('heading', { name: 'Verify your email' })).toBeInTheDocument()
+    expect(screen.getByText('Please verify your email first. Enter the code we sent you.')).toBeInTheDocument()
   })
 
   it('shows server field errors next to the fields and keeps the other values (E1.2, E1.3)', async () => {
