@@ -234,9 +234,7 @@ def test_callback_links_installation_after_verifying_user_access(user_client, gh
     )
     assert conn.repository_count == 2
     body = user_client.get("/api/github/connection").json()
-    assert body["manage_url"] == (
-        "https://github.com/organizations/acme-labs/settings/installations/42"
-    )
+    assert body["manage_url"] == "https://github.com/apps/codeaudit-app/installations/select_target"
 
 
 def test_callback_refuses_installation_the_user_cannot_access(user_client, gh, db):
@@ -664,12 +662,13 @@ def test_state_is_single_use(user_client, gh, db):
 @pytest.mark.parametrize(
     ("account_type", "expected"),
     [
-        ("User", "https://github.com/settings/installations/42"),
-        ("Organization", "https://github.com/organizations/acme-labs/settings/installations/42"),
+        ("User", "https://github.com/apps/codeaudit-app/installations/select_target"),
+        ("Organization", "https://github.com/apps/codeaudit-app/installations/select_target"),
     ],
 )
 def test_settings_link_for_user_and_organization(user_client, gh, account_type, expected):
-    """FR3.10 (a): the link to manage repository access on GitHub, in both account forms."""
+    """FR3.10 (a): the link to manage repository access on GitHub. GitHub's picker for the
+    App, since /settings/installations/<id> is a 404 for anyone but the installation's owner."""
     gh.account = {"login": "acme-labs", "type": account_type}
     connect(user_client)
     assert user_client.get("/api/github/connection").json()["manage_url"] == expected
@@ -716,7 +715,7 @@ def test_organization_installation_lists_repositories_and_settings_link(user_cli
     connect(user_client)
     body = user_client.get("/api/github/connection").json()
     assert body["account_type"] == "ORGANIZATION" and body["account_login"] == "acme-labs"
-    assert body["manage_url"].startswith("https://github.com/organizations/acme-labs/")
+    assert body["manage_url"].endswith("/installations/select_target")
     repos = user_client.get("/api/github/repositories").json()["repositories"]
     assert len(repos) == 2
 
