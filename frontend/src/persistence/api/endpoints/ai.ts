@@ -1,12 +1,12 @@
-import type { Delivery, DeliverySummary, FixListing, FixSuggestion, ProviderName, ProvidersOverview, Validation, ValidationState } from '../../../business/entities/ai'
+import type { Delivery, DeliverySummary, FixListing, FixSuggestion, ProviderCredentials, ProviderName, ProvidersOverview, Validation, ValidationState } from '../../../business/entities/ai'
 import { api } from '../clients/http'
 
 export const providersApi = {
   async list(): Promise<ProvidersOverview> {
     return (await api.get<ProvidersOverview>('/me/llm-providers')).data
   },
-  async save(provider: ProviderName, apiKey: string): Promise<ProvidersOverview> {
-    return (await api.put<ProvidersOverview>(`/me/llm-providers/${provider}`, { api_key: apiKey })).data
+  async save(provider: ProviderName, credentials: ProviderCredentials): Promise<ProvidersOverview> {
+    return (await api.put<ProvidersOverview>(`/me/llm-providers/${provider}`, credentials)).data
   },
   async remove(provider: ProviderName): Promise<ProvidersOverview> {
     return (await api.delete<ProvidersOverview>(`/me/llm-providers/${provider}`)).data

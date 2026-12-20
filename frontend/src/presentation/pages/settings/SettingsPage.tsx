@@ -1,4 +1,4 @@
-import { NavLink, Outlet } from 'react-router'
+import { NavLink, Outlet, useLocation } from 'react-router'
 
 const tabs = [
   { to: '/settings/profile', label: 'Profile' },
@@ -9,13 +9,24 @@ const tabs = [
 
 /** MK3: Profile and Settings, with one tab per area. */
 export default function SettingsPage() {
+  const { pathname } = useLocation()
+  const current = tabs.find((t) => pathname.startsWith(t.to))
   return (
     <>
-      <div className="top">
-        <b>Profile and Settings</b>
+      <div className="top crumbs">
+        <span>Settings</span>
+        {current && (
+          <>
+            <span aria-hidden="true">/</span>
+            <b>{current.label}</b>
+          </>
+        )}
       </div>
       <div className="content">
-        <h1>Profile and Settings</h1>
+        <header className="page-head">
+          <h1>Profile and Settings</h1>
+          <p>Manage your account, connected repositories and the AI providers used for fixes.</p>
+        </header>
         <div className="tabs" role="tablist">
           {tabs.map((t) => (
             <NavLink key={t.to} to={t.to} role="tab" className={({ isActive }) => `tab${isActive ? ' active' : ''}`}>

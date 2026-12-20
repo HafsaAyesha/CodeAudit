@@ -12,7 +12,7 @@ from app.business.entities import ProviderKey, User
 from app.business.enums import PROVIDERS
 from app.business.exceptions import BusinessError, ErrorKind
 from app.business.transactions import UnitOfWork
-from app.persistence.llm import all_providers, get_provider
+from app.persistence.llm import all_providers, get_provider, local
 from app.persistence.llm.base import (
     AUTH_ERROR,
     MODEL_UNAVAILABLE,
@@ -85,6 +85,29 @@ def _check_provider(provider: str) -> str:
     return provider
 
 
+LOCAL = "LOCAL"
+MODEL_RE = re.compile(r"^[\w.:/@+\-]{1,200}$")
+
+
+def local_config(key: ProviderKey) -> local.LocalConfig | None:
+    """The saved address and model of a Local LLM row, or None if it can't be read."""
+    try:
+        return local.unpack(crypto.decrypt(key.encrypted_key))
+    except (crypto.KeyDecryptionError, ValueError, KeyError):
+        return None
+
+
+def model_for(uow: UnitOfWork, user_id: int, provider: str) -> str:
+    """The model a fix request will use: CodeAudit's for hosted providers, the user's own
+    for Local LLM."""
+    if provider == LOCAL:
+        key = keys_repo.verified(uow, user_id, provider)
+        config = local_config(key) if key else None
+        if config:
+            return config.model
+    return get_provider(provider).model
+
+
 def keys_of(uow: UnitOfWork, user: User) -> dict[str, ProviderKey]:
     return keys_repo.for_user(uow, user.id)
 
@@ -97,11 +120,14 @@ def overview(uow: UnitOfWork, user: User) -> dict:
         key = keys.get(p.name)
         if key and key.is_default:
             default = p.name
+        config = local_config(key) if key and p.name == LOCAL else None
         out.append(
             {
                 "provider": p.name,
                 "label": p.label,
-                "model": p.model,
+                "model": config.model if config else p.model,
+                "base_url": config.base_url if config else None,
+                "user_configured": p.name == LOCAL,
                 "status": key.status if key else "NOT_CONFIGURED",
                 "key_last_four": key.key_last_four if key else None,
                 "is_default": bool(key and key.is_default),
@@ -112,28 +138,67 @@ def overview(uow: UnitOfWork, user: User) -> dict:
     return {"providers": out, "default_provider": default, "notice": NOTICE}
 
 
-def save_key(uow: UnitOfWork, user: User, provider: str, api_key: str) -> None:
+def _invalid(field: str, message: str) -> BusinessError:
+    return BusinessError(ErrorKind.INVALID, "validation_error", message, fields={field: message})
+
+
+def _local_credential(base_url: str | None, model: str | None, api_key: str) -> str:
+    """Local LLM: the address and model are required, the key is optional."""
+    try:
+        url = local.check_address(base_url or "")
+    except local.UnsafeAddress as exc:
+        raise _invalid("base_url", str(exc)) from None
+    model = (model or "").strip()
+    if not MODEL_RE.match(model):
+        raise _invalid("model", "Enter the model name, for example llama3.1:8b.")
+    if api_key and not KEY_RE.match(api_key):
+        raise _invalid("api_key", "Enter a valid API key, or leave it empty.")
+    return local.pack(local.LocalConfig(url, model, api_key))
+
+
+def _local_failed(exc: ProviderError) -> BusinessError:
+    """Local LLM check failures, shown next to the field they concern."""
+    if exc.kind == AUTH_ERROR:
+        return _invalid("api_key", "The server rejected this key.")
+    if exc.kind == MODEL_UNAVAILABLE:
+        return _invalid("model", exc.message)
+    if exc.kind == TIMEOUT:
+        return _invalid("base_url", "The server did not respond in time.")
+    return _invalid("base_url", exc.message or "Couldn't reach that address.")
+
+
+def save_key(
+    uow: UnitOfWork,
+    user: User,
+    provider: str,
+    api_key: str,
+    base_url: str | None = None,
+    model: str | None = None,
+) -> None:
     provider = _check_provider(provider)
     api_key = api_key.strip()
-    if not KEY_RE.match(api_key):
-        raise BusinessError(
-            ErrorKind.INVALID,
-            "validation_error",
-            "Enter a valid API key.",
-            fields={"api_key": "Enter a valid API key."},
-        )
     impl = get_provider(provider)
-    try:
-        impl.verify_key(api_key)
-    except ProviderError as exc:
-        raise _verify_failed(impl.label, exc) from None
+    if provider == LOCAL:
+        secret = _local_credential(base_url, model, api_key)
+        try:
+            impl.verify_key(secret)
+        except ProviderError as exc:
+            raise _local_failed(exc) from None
+    else:
+        if not KEY_RE.match(api_key):
+            raise _invalid("api_key", "Enter a valid API key.")
+        secret = api_key
+        try:
+            impl.verify_key(api_key)
+        except ProviderError as exc:
+            raise _verify_failed(impl.label, exc) from None
     _lock_user(uow, user)
     keys = keys_of(uow, user)
     key = keys.get(provider)
     is_new = key is None
     if key is None:
         key = ProviderKey(user_id=user.id, provider=provider, is_default=False)
-    key.encrypted_key = crypto.encrypt(api_key)
+    key.encrypted_key = crypto.encrypt(secret)
     key.key_last_four = api_key[-4:]
     key.status = "VERIFIED"
     key.status_reason = None

@@ -67,6 +67,29 @@ beforeEach(() => {
   vi.resetAllMocks()
 })
 
+// The app sidebar and the Profile and Settings page heading (layout around Module 1's pages).
+describe('sidebar', () => {
+  it('collapses to icons and remembers it', async () => {
+    vi.mocked(meApi.get).mockResolvedValue(sara)
+    localStorage.removeItem('codeaudit.sidebar-collapsed')
+    renderAt('/settings/profile')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Collapse sidebar' }))
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('link', { name: 'Projects' })).toHaveAttribute('title', 'Projects')
+    expect(localStorage.getItem('codeaudit.sidebar-collapsed')).toBe('1')
+    await user.click(screen.getByRole('button', { name: 'Expand sidebar' }))
+    expect(localStorage.getItem('codeaudit.sidebar-collapsed')).toBe('0')
+  })
+
+  it('shows one page heading and the current tab in the breadcrumb', async () => {
+    vi.mocked(meApi.get).mockResolvedValue(sara)
+    renderAt('/settings/profile')
+    expect(await screen.findAllByRole('heading', { name: 'Profile and Settings' })).toHaveLength(1)
+    expect(screen.queryByText(/continue after you log out/)).not.toBeInTheDocument()
+  })
+})
+
 describe('profile and account, Phase 4', () => {
   it('changes the password and clears the form (FR3.3)', async () => {
     vi.mocked(meApi.get).mockResolvedValue(sara)
@@ -157,6 +180,14 @@ describe('Module 1 acceptance, Phase 10', () => {
     expect(meApi.updateSettings).not.toHaveBeenCalled()
     await user.click(screen.getByRole('link', { name: /Projects/ }))
     await waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'))
+  })
+
+  it('offers only Light and Dark themes, and no log-out note (UI-1)', async () => {
+    vi.mocked(meApi.get).mockResolvedValue(sara)
+    renderAt('/settings')
+    expect(await screen.findByRole('radio', { name: 'Light' })).toBeInTheDocument()
+    expect(screen.getAllByRole('radio').map((r) => r.textContent)).toEqual(['Light', 'Dark'])
+    expect(screen.queryByText(/continue after you log out/)).not.toBeInTheDocument()
   })
 
   it('moves keyboard focus into and out of a confirmation (accessibility)', async () => {

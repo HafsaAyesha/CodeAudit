@@ -1,18 +1,25 @@
 import type { Severity } from './auth'
 
-export type ProviderName = 'GEMINI' | 'OPENAI' | 'ANTHROPIC'
+export type ProviderName = 'GEMINI' | 'OPENAI' | 'ANTHROPIC' | 'LOCAL'
 export type KeyStatus = 'NOT_CONFIGURED' | 'VERIFIED' | 'INVALID'
 
 export type Provider = {
   provider: ProviderName
   label: string
   model: string
+  /** Local LLM only: the user's server address (null until saved). */
+  base_url: string | null
+  /** True for Local LLM, where the user enters the address and model. */
+  user_configured: boolean
   status: KeyStatus
   key_last_four: string | null
   is_default: boolean
   verified_at: string | null
   status_reason: string | null
 }
+
+/** What a provider card saves: the key, plus the address and model for Local LLM. */
+export type ProviderCredentials = { api_key: string; base_url?: string; model?: string }
 
 export type ProvidersOverview = {
   providers: Provider[]

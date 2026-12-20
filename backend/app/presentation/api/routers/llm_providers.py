@@ -38,7 +38,7 @@ def save_key(
     uow: UnitOfWork = Depends(get_uow),
 ):
     """FR3.23, E3.28 to E3.30."""
-    provider_keys.save_key(uow, user, provider, body.api_key)
+    provider_keys.save_key(uow, user, provider, body.api_key, body.base_url, body.model)
     return provider_keys.overview(uow, user)
 
 

@@ -102,7 +102,7 @@ const noKeys: ProvidersOverview = {
   notice: 'notice',
   providers: (['GEMINI', 'OPENAI', 'ANTHROPIC'] as const).map((p) => ({
     provider: p, label: p === 'GEMINI' ? 'Gemini' : p === 'OPENAI' ? 'OpenAI' : 'Anthropic', model: `${p.toLowerCase()}-model`,
-    status: 'NOT_CONFIGURED' as const, key_last_four: null, is_default: false, verified_at: null, status_reason: null,
+    status: 'NOT_CONFIGURED' as const, key_last_four: null, is_default: false, verified_at: null, status_reason: null, base_url: null, user_configured: false,
   })),
 }
 const withKeys: ProvidersOverview = {

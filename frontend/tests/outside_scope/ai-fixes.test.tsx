@@ -153,9 +153,10 @@ describe('AI Providers (MK3.4)', () => {
     default_provider: 'GEMINI',
     notice: 'When you request a fix, the finding evidence is sent.',
     providers: [
-      { provider: 'GEMINI', label: 'Gemini', model: 'gemini-3.8-flash', status: 'VERIFIED', key_last_four: '3fQa', is_default: true, verified_at: '', status_reason: null },
-      { provider: 'OPENAI', label: 'OpenAI', model: 'gpt-6.2-sol', status: 'NOT_CONFIGURED', key_last_four: null, is_default: false, verified_at: null, status_reason: null },
-      { provider: 'ANTHROPIC', label: 'Anthropic', model: 'claude-opus-5-5', status: 'INVALID', key_last_four: 'x9Lm', is_default: false, verified_at: '', status_reason: 'Replace this key to use it again.' },
+      { provider: 'GEMINI', label: 'Gemini', model: 'gemini-3.8-flash', status: 'VERIFIED', key_last_four: '3fQa', is_default: true, verified_at: '', status_reason: null, base_url: null, user_configured: false },
+      { provider: 'OPENAI', label: 'OpenAI', model: 'gpt-6.2-sol', status: 'NOT_CONFIGURED', key_last_four: null, is_default: false, verified_at: null, status_reason: null, base_url: null, user_configured: false },
+      { provider: 'ANTHROPIC', label: 'Anthropic', model: 'claude-opus-5-5', status: 'INVALID', key_last_four: 'x9Lm', is_default: false, verified_at: '', status_reason: 'Replace this key to use it again.', base_url: null, user_configured: false },
+      { provider: 'LOCAL', label: 'Local LLM', model: 'Chosen by you', status: 'NOT_CONFIGURED', key_last_four: null, is_default: false, verified_at: null, status_reason: null, base_url: null, user_configured: true },
     ],
   }
 
@@ -191,9 +192,49 @@ describe('AI Providers (MK3.4)', () => {
     const openai = await screen.findByRole('form', { name: 'OpenAI' })
     await userEvent.type(within(openai).getByLabelText('API key'), 'sk-test-9999')
     await userEvent.click(within(openai).getByRole('button', { name: 'Save Key' }))
-    expect(providersApi.save).toHaveBeenCalledWith('OPENAI', 'sk-test-9999')
+    expect(providersApi.save).toHaveBeenCalledWith('OPENAI', { api_key: 'sk-test-9999' })
     expect(await within(openai).findByText('••••••••••••9999')).toBeInTheDocument()
     expect(within(openai).getByText('Key verified and saved.')).toBeInTheDocument()
+  })
+
+  it('saves a Local LLM server address and model, with an optional key', async () => {
+    vi.mocked(providersApi.list).mockResolvedValue(base)
+    vi.mocked(providersApi.save).mockResolvedValue({
+      ...base,
+      providers: base.providers.map((p) =>
+        p.provider === 'LOCAL'
+          ? { ...p, status: 'VERIFIED', model: 'llama3.1:8b', base_url: 'http://localhost:11434/v1', key_last_four: '' }
+          : p,
+      ),
+    })
+    renderTab()
+    const card = await screen.findByRole('form', { name: 'Local LLM' })
+    const save = within(card).getByRole('button', { name: 'Check and Save' })
+    expect(save).toBeDisabled()
+    await userEvent.type(within(card).getByLabelText('Server address'), 'http://localhost:11434/v1')
+    await userEvent.type(within(card).getByLabelText('Model'), 'llama3.1:8b')
+    await userEvent.click(save)
+    expect(providersApi.save).toHaveBeenCalledWith('LOCAL', { api_key: '', base_url: 'http://localhost:11434/v1', model: 'llama3.1:8b' })
+    expect(await within(card).findByText('llama3.1:8b')).toBeInTheDocument()
+    expect(within(card).getByText('http://localhost:11434/v1')).toBeInTheDocument()
+    expect(within(card).getByText('No key')).toBeInTheDocument()
+    expect(within(card).getByText('Server checked and saved.')).toBeInTheDocument()
+  })
+
+  it('shows a Local LLM error next to the field it concerns', async () => {
+    vi.mocked(providersApi.list).mockResolvedValue(base)
+    const { AxiosError } = await import('axios')
+    const message = "The server doesn't have the model mistral."
+    vi.mocked(providersApi.save).mockRejectedValueOnce(
+      Object.assign(new AxiosError('x'), { response: { status: 422, data: { detail: { code: 'validation_error', message, fields: { model: message } } } } }),
+    )
+    renderTab()
+    const card = await screen.findByRole('form', { name: 'Local LLM' })
+    await userEvent.type(within(card).getByLabelText('Server address'), 'http://localhost:11434/v1')
+    await userEvent.type(within(card).getByLabelText('Model'), 'mistral')
+    await userEvent.click(within(card).getByRole('button', { name: 'Check and Save' }))
+    expect(await within(card).findByText(message)).toBeInTheDocument()
+    expect(within(card).getByLabelText('Model')).toHaveClass('err')
   })
 
   it('shows a rejected key and a Retry when the provider is unreachable (E3.29, E3.30)', async () => {

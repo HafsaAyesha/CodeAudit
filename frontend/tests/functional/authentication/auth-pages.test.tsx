@@ -1,6 +1,6 @@
 // Module 1 functional tests: Register, Log In, Log Out and password recovery pages.
 // Split from src/app/routes/AppRoutes.test.tsx; test names are unchanged.
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AxiosError, AxiosHeaders } from 'axios'
 import { MemoryRouter } from 'react-router'
@@ -185,8 +185,13 @@ describe('authentication, Phase 3 additions', () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Log Out' }))
     expect(authApi.logout).not.toHaveBeenCalled()
-    expect(screen.getByText('Log out?')).toBeInTheDocument()
+    // The question opens in a pop-up dialog with Cancel and Log Out.
+    const dialog = screen.getByRole('alertdialog', { name: 'Log out of CodeAudit?' })
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus()
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Log Out' }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Log Out' }))
     expect(await screen.findByRole('heading', { name: 'Log in to CodeAudit' })).toBeInTheDocument()
     expect(authApi.logout).toHaveBeenCalledTimes(1)
   })

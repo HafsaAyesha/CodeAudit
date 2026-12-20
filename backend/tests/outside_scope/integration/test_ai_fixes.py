@@ -80,7 +80,7 @@ class FakeProvider(LLMProvider):
 
 @pytest.fixture
 def fake(monkeypatch):
-    fakes = {n: FakeProvider(n, n.title()) for n in ("GEMINI", "OPENAI", "ANTHROPIC")}
+    fakes = {n: FakeProvider(n, n.title()) for n in ("GEMINI", "OPENAI", "ANTHROPIC", "LOCAL")}
     monkeypatch.setattr(llm, "_PROVIDERS", fakes)
     return fakes
 
@@ -121,7 +121,7 @@ def scanned_project(client) -> tuple[int, int, list[dict]]:
 
 def test_providers_listed_with_model_and_notice(user_client, fake):
     body = user_client.get("/api/me/llm-providers").json()
-    assert [p["provider"] for p in body["providers"]] == ["GEMINI", "OPENAI", "ANTHROPIC"]
+    assert [p["provider"] for p in body["providers"]] == ["GEMINI", "OPENAI", "ANTHROPIC", "LOCAL"]
     assert all(p["status"] == "NOT_CONFIGURED" for p in body["providers"])
     assert body["providers"][0]["model"] == "gemini-test-model"
     assert "billed to your own provider account" in body["notice"]

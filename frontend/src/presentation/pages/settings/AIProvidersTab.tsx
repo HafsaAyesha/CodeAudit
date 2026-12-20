@@ -19,6 +19,12 @@ const ICONS: Record<ProviderName, ReactNode> = {
       <path d="M11 12l9-9M17 6l3 3" />
     </>
   ),
+  LOCAL: (
+    <>
+      <rect x="3" y="4" width="18" height="12" rx="2" />
+      <path d="M8 20h8M12 16v4" />
+    </>
+  ),
 }
 
 const STATUS: Record<Provider['status'], [string, string]> = {
@@ -31,24 +37,38 @@ function ProviderCard({ p, onChange }: { p: Provider; onChange: (o: ProvidersOve
   const [replacing, setReplacing] = useState(false)
   const editing = replacing || p.status === 'NOT_CONFIGURED'
   const [key, setKey] = useState('')
+  // Local LLM: the user's own server address and model; the key is optional.
+  const local = p.user_configured
+  const [baseUrl, setBaseUrl] = useState(p.base_url ?? '')
+  const [model, setModel] = useState(local && p.status !== 'NOT_CONFIGURED' ? p.model : '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<{ message: string; retry: boolean } | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [saved, setSaved] = useState(false)
+  const ready = local ? Boolean(baseUrl.trim() && model.trim()) : Boolean(key.trim())
 
   async function save(e?: FormEvent) {
     e?.preventDefault()
-    if (!key.trim()) return
+    if (!ready) return
     setBusy(true)
     setError(null)
+    setFieldErrors({})
     setSaved(false)
     try {
-      onChange(await providersService.save(p.provider, key.trim()))
+      const credentials = local
+        ? { api_key: key.trim(), base_url: baseUrl.trim(), model: model.trim() }
+        : { api_key: key.trim() }
+      onChange(await providersService.save(p.provider, credentials))
       setKey('')
       setReplacing(false)
       setSaved(true)
     } catch (err) {
       const d = errorDetail(err)
-      setError({ message: d.fields?.api_key ?? d.message, retry: RETRY_CODES.includes(d.code) })
+      if (local && d.fields && (d.fields.base_url || d.fields.model)) {
+        setFieldErrors(d.fields)
+      } else {
+        setError({ message: d.fields?.api_key ?? d.message, retry: RETRY_CODES.includes(d.code) })
+      }
     } finally {
       setBusy(false)
     }
@@ -78,13 +98,53 @@ function ProviderCard({ p, onChange }: { p: Provider; onChange: (o: ProvidersOve
         <span style={{ flex: 1 }} />
         <span className={`badge nb ${cls}`}>{label}</span>
       </div>
-      <div>
-        <div className="small muted">Model</div>
-        <div className="mono">{p.model}</div>
-      </div>
+      {local && editing ? (
+        <>
+          <p className="help" style={{ margin: 0 }}>
+            Any OpenAI-compatible server, such as Ollama or LM Studio. On the live site, use a public https address;
+            localhost works only when CodeAudit runs on your computer.
+          </p>
+          <div>
+            <label className="l" htmlFor="local-url">
+              Server address
+            </label>
+            <input
+              id="local-url"
+              className={`in mono${fieldErrors.base_url ? ' err' : ''}`}
+              placeholder="http://localhost:11434/v1"
+              value={baseUrl}
+              onChange={(e) => setBaseUrl(e.target.value)}
+            />
+            {fieldErrors.base_url && <div className="err-t">{fieldErrors.base_url}</div>}
+          </div>
+          <div>
+            <label className="l" htmlFor="local-model">
+              Model
+            </label>
+            <input
+              id="local-model"
+              className={`in mono${fieldErrors.model ? ' err' : ''}`}
+              placeholder="llama3.1:8b"
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+            />
+            {fieldErrors.model && <div className="err-t">{fieldErrors.model}</div>}
+          </div>
+        </>
+      ) : (
+        <div>
+          <div className="small muted">Model</div>
+          <div className="mono">{local && p.status === 'NOT_CONFIGURED' ? 'Chosen by you' : p.model}</div>
+          {local && p.base_url && (
+            <div className="small muted mono" style={{ marginTop: 4, wordBreak: 'break-all' }}>
+              {p.base_url}
+            </div>
+          )}
+        </div>
+      )}
       <div>
         <label className="l" htmlFor={`key-${p.provider}`}>
-          API key
+          {local ? 'API key (optional)' : 'API key'}
         </label>
         {editing ? (
           <input
@@ -92,26 +152,26 @@ function ProviderCard({ p, onChange }: { p: Provider; onChange: (o: ProvidersOve
             className={`in mono${error ? ' err' : ''}`}
             type="password"
             autoComplete="off"
-            placeholder="Paste your API key"
+            placeholder={local ? 'Only if your server needs one' : 'Paste your API key'}
             value={key}
             onChange={(e) => setKey(e.target.value)}
           />
         ) : (
           <div className={`in mono${p.status === 'INVALID' ? ' err' : ''}`} id={`key-${p.provider}`}>
-            ••••••••••••{p.key_last_four}
+            {local && !p.key_last_four ? 'No key' : `••••••••••••${p.key_last_four}`}
           </div>
         )}
         {p.status === 'INVALID' && !editing && (
           <div className="err-t">The provider rejected this key. {p.status_reason ?? 'Replace this key to use it again.'}</div>
         )}
         {error && <div className="err-t">{error.message}</div>}
-        {saved && <div className="help">Key verified and saved.</div>}
+        {saved && <div className="help">{local ? 'Server checked and saved.' : 'Key verified and saved.'}</div>}
       </div>
       <div className="row" style={{ marginTop: 'auto', paddingTop: 8 }}>
         {editing ? (
           <>
-            <button className="btn p" type="submit" disabled={busy || !key.trim()}>
-              {busy ? 'Checking…' : error?.retry ? 'Retry' : 'Save Key'}
+            <button className="btn p" type="submit" disabled={busy || !ready}>
+              {busy ? 'Checking…' : error?.retry ? 'Retry' : local ? 'Check and Save' : 'Save Key'}
             </button>
             {p.status !== 'NOT_CONFIGURED' && (
               <button className="btn" type="button" disabled={busy} onClick={() => setReplacing(false)}>
@@ -122,12 +182,12 @@ function ProviderCard({ p, onChange }: { p: Provider; onChange: (o: ProvidersOve
         ) : (
           <>
             <button className="btn" type="button" onClick={() => setReplacing(true)}>
-              Replace Key
+              {local ? 'Change' : 'Replace Key'}
             </button>
             <ConfirmButton
-              label="Remove Key"
+              label={local ? 'Remove' : 'Remove Key'}
               confirmLabel="Remove"
-              question={`Remove the ${p.label} API key?`}
+              question={local ? 'Remove the Local LLM settings?' : `Remove the ${p.label} API key?`}
               disabled={busy}
               onConfirm={remove}
             />
@@ -138,7 +198,8 @@ function ProviderCard({ p, onChange }: { p: Provider; onChange: (o: ProvidersOve
   )
 }
 
-/** MK3.4: the three supported providers, their keys and the default (FR3.22 to FR3.26). */
+/** MK3.4: the supported providers, their keys and the default (FR3.22 to FR3.26), plus the
+ * user's own Local LLM server (added at the product owner's request). */
 export default function AIProvidersTab() {
   const [data, setData] = useState<ProvidersOverview | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -173,9 +234,10 @@ export default function AIProvidersTab() {
   return (
     <>
       <p className="muted" style={{ marginBottom: 16 }}>
-        AI fixes use your own API key with one of these providers. CodeAudit chooses the model for each provider.
+        AI fixes use your own API key with one of these providers. CodeAudit chooses the model for Gemini, OpenAI
+        and Anthropic; for a Local LLM you choose the server and model.
       </p>
-      <div className="grid3" style={{ marginBottom: 20 }}>
+      <div className="grid3 providers" style={{ marginBottom: 20 }}>
         {data.providers.map((p) => (
           <ProviderCard key={p.provider} p={p} onChange={setData} />
         ))}
