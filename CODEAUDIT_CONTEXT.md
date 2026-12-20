@@ -405,6 +405,7 @@ module, with test files). Summary:
   specs (the E2E stack itself was not run). No app code changed.
   After merging main up to PR 95: backend 1,922 passed, 1 skipped; frontend 144 passed.
   After merging PR 96 (GitHub App key): 1,929 collected; the M6 suites and test_config.py, 385 tests, passed.
+  After merging PR 97 (theme preview): frontend 145 passed.
   Earlier: M6 Phase 8 (18 Dec 2026, `claude/project-thread-2vz8kq`): full backend run on Python 3.12.13 (local PostgreSQL 16): 1,878 tests, 1,876 passed, 2 skipped (3 new in `tests/integration/test_m6_end_to_end.py`; no existing test changed; no app code changed); ruff, format and the architecture tests clean.
   passed. Phase 7 run: backend 321 passed, frontend 90 passed. Phase 6 run: backend 305 passed, frontend 90 passed. Phase 5 run: backend 301 passed, frontend 83 passed. Phase 4 run on `m1-phase4-profile`: backend 288 passed, frontend 74
   passed. Phase 3 local run: backend 269 passed, frontend 70 passed. CI on commit `0c5485d` (merged as `59853d2`): backend, frontend and Vercel

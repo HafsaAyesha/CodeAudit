@@ -1,6 +1,6 @@
 // Module 1 functional tests: profile, password change, settings and account deletion.
 // Split from src/app/routes/AppRoutes.test.tsx; test names are unchanged.
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AxiosError, AxiosHeaders } from 'axios'
 import { MemoryRouter } from 'react-router'
@@ -146,6 +146,17 @@ describe('Module 1 acceptance, Phase 10', () => {
     expect(await screen.findByText('Settings saved.')).toBeInTheDocument()
     expect(meApi.updateSettings).toHaveBeenCalledWith({ theme: 'DARK', default_findings_filters: { severity: ['HIGH'], status: [] } })
     expect(document.documentElement.dataset.theme).toBe('dark')
+  })
+
+  it('shows a picked theme at once and goes back to the saved one when left unsaved', async () => {
+    vi.mocked(meApi.get).mockResolvedValue(sara)
+    renderAt('/settings')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('radio', { name: 'Dark' }))
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(meApi.updateSettings).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('link', { name: /Projects/ }))
+    await waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'))
   })
 
   it('moves keyboard focus into and out of a confirmation (accessibility)', async () => {

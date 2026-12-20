@@ -135,12 +135,12 @@ Frontend (Vitest tests; new in brackets):
 | Category | M1 | M6 | M8 | Total |
 | --- | --- | --- | --- | --- |
 | unit | 7 (7 new) | 2 | 3 (3 new) | 12 |
-| functional | 15 | 31 | 6 | 52 |
+| functional | 16 | 31 | 6 | 53 |
 | business_rules | 9 | 5 (5 new) | - | 14 |
 | integration | 6 | 4 (4 new) | 3 (3 new) | 13 |
-| In scope | 37 | 42 | 12 | 91 (69 existing, 22 new) |
+| In scope | 38 | 42 | 12 | 92 (70 existing, 22 new) |
 
-Plus `outside_scope` 49 and `architecture` 4: 144 in all (122 before, all kept).
+Plus `outside_scope` 49 and `architecture` 4: 145 in all (123 before, all kept).
 
 Playwright: 7 specs (the six E2E tests and the smoke test), unchanged except that each spec's
 `./support/` imports became `../support/` and E2E-04 has the `@outside-30-scope` tag.
@@ -316,7 +316,7 @@ Frontend (`frontend/` prefix left out):
 
 | Old | New | Change |
 | --- | --- | --- |
-| `src/app/routes/AppRoutes.test.tsx` | `tests/integration/authentication/auth-routing.test.tsx` (6), `tests/functional/authentication/auth-pages.test.tsx` (8), `tests/functional/authentication/profile-account.test.tsx` (7), `tests/business_rules/authentication/auth-form-rules.test.tsx` (7) | Split |
+| `src/app/routes/AppRoutes.test.tsx` | `tests/integration/authentication/auth-routing.test.tsx` (6), `tests/functional/authentication/auth-pages.test.tsx` (8), `tests/functional/authentication/profile-account.test.tsx` (8), `tests/business_rules/authentication/auth-form-rules.test.tsx` (7) | Split |
 | `src/business/rules/password.test.ts` | `tests/business_rules/authentication/password-rules.test.ts` | Moved |
 | `src/persistence/api/endpoints/repositories.test.ts` | `tests/unit/repository_integration/upload-endpoint.test.ts` | Moved |
 | `src/presentation/pages/settings/GitHubTab.test.tsx` | `tests/functional/repository_integration/github-tab.test.tsx` | Moved |
