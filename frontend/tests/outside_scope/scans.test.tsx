@@ -186,25 +186,69 @@ describe('Diff-aware scans (MK6.2)', () => {
   it('says when there are no open Pull Requests (E6.6)', async () => {
     vi.mocked(scansApi.pullRequests).mockResolvedValue([])
     const dialog = await openDiff()
-    expect(await within(dialog).findByText('No open Pull Requests')).toBeInTheDocument()
+    expect(await within(dialog).findByText(/No open Pull Requests into/)).toHaveTextContent('No open Pull Requests into main')
     expect(within(dialog).getByRole('button', { name: 'Start Scan' })).toBeDisabled()
   })
 
-  it('compares revisions; base and head must differ (E6.7)', async () => {
+  it('reloads the Pull Requests on Refresh', async () => {
+    vi.mocked(scansApi.pullRequests).mockResolvedValueOnce([]).mockResolvedValueOnce([
+      { number: 7, title: 'CSV export', author: 'sara', head_ref: 'feature/csv', base_ref: 'main', updated_at: null },
+    ])
+    const dialog = await openDiff()
+    await within(dialog).findByText(/No open Pull Requests into/)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Refresh' }))
+    expect(await within(dialog).findByRole('combobox', { name: 'Pull Request' })).toHaveTextContent('#7 CSV export')
+    expect(within(dialog).getByRole('button', { name: 'Start Scan' })).toBeEnabled()
+  })
+
+  it('lists the branches as Base and Head and starts a Revisions scan (FR6.12)', async () => {
     vi.mocked(scansApi.pullRequests).mockResolvedValue([])
     vi.mocked(scansApi.start).mockResolvedValue(makeScan({ status: 'QUEUED' }))
     const dialog = await openDiff()
     await userEvent.click(within(dialog).getByRole('radio', { name: 'Revisions' }))
-    const head = within(dialog).getByLabelText('Head')
-    await userEvent.type(head, 'main')
-    expect(within(dialog).getByText('Base and head must be different.')).toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: 'Start Scan' })).toBeDisabled()
-    await userEvent.clear(head)
-    await userEvent.type(head, 'feature/refunds')
+    const base = await within(dialog).findByRole('combobox', { name: 'Base' })
+    const head = within(dialog).getByRole('combobox', { name: 'Head' })
+    expect(base).toHaveValue('main')
+    expect(head).toHaveValue('feature/refunds')
+    expect(within(base).getAllByRole('option').map((o) => o.textContent)).toEqual(['main', 'feature/refunds', 'Commit SHA…'])
     await userEvent.click(within(dialog).getByRole('button', { name: 'Start Scan' }))
     expect(scansApi.start).toHaveBeenCalledWith(7, {
       scan_type: 'DIFF_AWARE', analysers: ['STATIC'], diff_mode: 'REVISIONS', base: 'main', head: 'feature/refunds',
     })
+  })
+
+  it('base and head must differ (E6.7)', async () => {
+    vi.mocked(scansApi.pullRequests).mockResolvedValue([])
+    const dialog = await openDiff()
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Revisions' }))
+    await userEvent.selectOptions(await within(dialog).findByRole('combobox', { name: 'Head' }), 'main')
+    expect(within(dialog).getByText('Base and head must be different.')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Start Scan' })).toBeDisabled()
+  })
+
+  it('accepts a commit SHA instead of a branch', async () => {
+    vi.mocked(scansApi.pullRequests).mockResolvedValue([])
+    vi.mocked(scansApi.start).mockResolvedValue(makeScan({ status: 'QUEUED' }))
+    const dialog = await openDiff()
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Revisions' }))
+    await userEvent.selectOptions(await within(dialog).findByRole('combobox', { name: 'Head' }), 'Commit SHA…')
+    expect(within(dialog).getByRole('button', { name: 'Start Scan' })).toBeDisabled()
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Head commit' }), 'b81d672')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Start Scan' }))
+    expect(scansApi.start).toHaveBeenCalledWith(7, {
+      scan_type: 'DIFF_AWARE', analysers: ['STATIC'], diff_mode: 'REVISIONS', base: 'main', head: 'b81d672',
+    })
+  })
+
+  it('says why branches could not be loaded and falls back to typing them', async () => {
+    vi.mocked(scansApi.pullRequests).mockResolvedValue([])
+    vi.mocked(githubApi.branches).mockRejectedValue(new Error('down'))
+    const dialog = await openDiff()
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Revisions' }))
+    expect(await within(dialog).findByText(/Branches could not be loaded/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('textbox', { name: 'Base' })).toHaveValue('main')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Head' }), 'feature/refunds')
+    expect(within(dialog).getByRole('button', { name: 'Start Scan' })).toBeEnabled()
   })
 })
 
