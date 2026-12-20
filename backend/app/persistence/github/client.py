@@ -471,13 +471,15 @@ def authorize_url(state: str) -> str:
 
 
 def installation_settings_url(installation: Installation | None, installation_id: int) -> str:
+    """FR3.10: where to change which repositories the App can reach.
+
+    GitHub's own picker for the App, not /settings/installations/<id>: that page answers
+    404 unless the signed-in GitHub user owns the installation (an organization page needs
+    an owner too), while the picker works for any signed-in user and leads, through
+    "Configure", to the right installation page.
+    """
     settings = get_settings()
-    if installation and installation.account_type == "ORGANIZATION":
-        return (
-            f"{settings.github_web_url}/organizations/{installation.account_login}"
-            f"/settings/installations/{installation_id}"
-        )
-    return f"{settings.github_web_url}/settings/installations/{installation_id}"
+    return f"{settings.github_web_url}/apps/{settings.github_app_slug}/installations/select_target"
 
 
 def exchange_user_code(code: str) -> str:
