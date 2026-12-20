@@ -114,7 +114,7 @@ def test_a_non_zero_exit_raises_a_tool_error_that_quotes_nothing(repo, tool):
     real = subprocess.run
 
     def exits_badly(cmd, *args, **kwargs):
-        if cmd[3] != tool:
+        if cmd[cmd.index("-m") + 1] != tool:
             return real(cmd, *args, **kwargs)
         return subprocess.CompletedProcess(
             cmd, 99, stdout=f"line 1: {SECRET}", stderr=f"ValueError: {SECRET}"
@@ -164,7 +164,7 @@ def test_a_mypy_crash_with_exit_1_and_no_output_fails_the_run(repo):
     real = subprocess.run
 
     def crashes(cmd, *args, **kwargs):
-        if cmd[3] != "mypy":
+        if cmd[cmd.index("-m") + 1] != "mypy":
             return real(cmd, *args, **kwargs)
         stderr = f"Traceback (most recent call last):\nImportError: near {SECRET}\n"
         return subprocess.CompletedProcess(cmd, 1, stdout="", stderr=stderr)
@@ -191,7 +191,7 @@ def test_a_mypy_crash_never_marks_its_findings_fixed(user_client, inline_real, d
     real = subprocess.run
 
     def crashes(cmd, *args, **kwargs):
-        if cmd[3] != "mypy":
+        if cmd[cmd.index("-m") + 1] != "mypy":
             return real(cmd, *args, **kwargs)
         return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="ImportError: x\n")
 

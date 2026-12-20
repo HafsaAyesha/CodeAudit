@@ -20,6 +20,23 @@ class ToolError(RuntimeError):
     pass
 
 
+def _import_path(cwd: Path) -> str:
+    """This interpreter's import path, for the tool process.
+
+    Hosts such as Vercel put installed packages on sys.path at start-up rather than in the
+    interpreter's own site-packages, so a child started with `python -I` would not find the
+    tools. Passing the path on keeps the tools findable; the snapshot folder is never on it."""
+    root = cwd.resolve()
+    keep = []
+    for entry in sys.path:
+        if not entry or not os.path.isabs(entry) or not os.path.exists(entry):
+            continue
+        if Path(entry).resolve().is_relative_to(root):
+            continue
+        keep.append(entry)
+    return os.pathsep.join(dict.fromkeys(keep))
+
+
 def _env(home: str) -> dict[str, str]:
     return {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
@@ -50,7 +67,12 @@ def run_module(
     timeout: int = TOOL_TIMEOUT_SECONDS,
     output_required_on: tuple[int, ...] = (),
 ) -> str:
-    """Run `python -I -m module args` in cwd and return stdout.
+    """Run `python -s -P -m module args` in cwd and return stdout.
+
+    -s and -P (with the minimal environment) isolate the tool as -I would: no user site
+    packages, and the working directory (the snapshot) is not put on sys.path, so files in
+    the analysed repository cannot shadow the tools or their imports. Unlike -I they let
+    PYTHONPATH carry this interpreter's own import path (see _import_path).
 
     Raises ToolError if the tool is not installed, times out or exits with a code outside
     ok_codes, or exits with a code in output_required_on but prints nothing on stdout (a
@@ -65,9 +87,9 @@ def run_module(
     with tempfile.TemporaryDirectory(prefix="codeaudit-tool-") as home:
         try:
             proc = subprocess.run(
-                [sys.executable, "-I", "-m", module, *args],
+                [sys.executable, "-s", "-P", "-m", module, *args],
                 cwd=cwd,
-                env=_env(home),
+                env={**_env(home), "PYTHONPATH": _import_path(cwd)},
                 capture_output=True,
                 text=True,
                 timeout=timeout,
