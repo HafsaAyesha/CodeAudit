@@ -15,9 +15,16 @@ from pathlib import Path
 
 TOOL_TIMEOUT_SECONDS = 15 * 60
 
+# Tools started through a module of ours instead of their own entry point. detect-secrets
+# scans several files through a multiprocessing Pool, which fails where there is no /dev/shm
+# (Vercel); its stand-in scans the files one after another (detect_secrets_serial.py).
+ENTRY_POINTS = {"detect_secrets": "app.persistence.static_tools.detect_secrets_serial"}
+
 
 class ToolError(RuntimeError):
-    pass
+    def __init__(self, message: str, returncode: int | None = None):
+        super().__init__(message)
+        self.returncode = returncode  # the tool's exit code, when it ran and exited
 
 
 def _import_path(cwd: Path) -> str:
@@ -87,7 +94,7 @@ def run_module(
     with tempfile.TemporaryDirectory(prefix="codeaudit-tool-") as home:
         try:
             proc = subprocess.run(
-                [sys.executable, "-s", "-P", "-m", module, *args],
+                [sys.executable, "-s", "-P", "-m", ENTRY_POINTS.get(module, module), *args],
                 cwd=cwd,
                 env={**_env(home), "PYTHONPATH": _import_path(cwd)},
                 capture_output=True,
@@ -100,11 +107,14 @@ def run_module(
     if proc.returncode not in ok_codes:
         crashes = _ERROR_TYPE.findall(proc.stderr or "")
         kind = f" ({crashes[-1]})" if crashes else ""
-        raise ToolError(f"{module} exited with code {proc.returncode}{kind}")
+        raise ToolError(f"{module} exited with code {proc.returncode}{kind}", proc.returncode)
     if proc.returncode in output_required_on and not proc.stdout.strip():
         crashes = _ERROR_TYPE.findall(proc.stderr or "")
         kind = f" ({crashes[-1]})" if crashes else ""
-        raise ToolError(f"{module} exited with code {proc.returncode}{kind} and printed nothing")
+        raise ToolError(
+            f"{module} exited with code {proc.returncode}{kind} and printed nothing",
+            proc.returncode,
+        )
     return proc.stdout
 
 

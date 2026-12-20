@@ -129,7 +129,7 @@ class StaticAnalyser(Analyser):
         # (or is not Python) is never reported as covered.
         covered = [p for p in ctx.target_files if p.endswith(".py") and p in ctx.index.trees]
         targets = set(covered)
-        # Files a tool reported it could not analyse (see _bandit and _pylint).
+        # Files a tool reported it could not analyse (see _bandit, _pylint and _mypy_output).
         unanalysed: set[str] = set()
         for path in covered:
             tree = ctx.index.trees[path]
@@ -163,7 +163,7 @@ class StaticAnalyser(Analyser):
                 (
                     "mypy",
                     ctx.rule_enabled("CA-BUG-005"),
-                    lambda: _mypy(ctx.root, files, config_dir, timeout),
+                    lambda: _mypy(ctx.root, files, config_dir, timeout, unanalysed),
                 ),
             ]
             for name, enabled, tool in tools:
@@ -489,29 +489,64 @@ def _mypy_groups(root: Path, files: list[str]) -> list[list[str]]:
     return groups
 
 
-def _mypy(root: Path, files: list[str], config_dir: Path, timeout: Callable[[], int]):
+def _run_mypy(root: Path, group: list[str], config: Path, timeout: Callable[[], int]) -> str:
+    return run_module(
+        "mypy",
+        [
+            "--config-file",
+            str(config),
+            "-O",
+            "json",
+            "--ignore-missing-imports",
+            "--follow-imports=silent",
+            "--explicit-package-bases",
+            "--check-untyped-defs",
+            "--no-incremental",
+            "--cache-dir=/dev/null",
+            *group,
+        ],
+        root,
+        timeout=timeout(),
+        # mypy exits 1 only after printing its errors; 1 with no output is a crash.
+        output_required_on=(1,),
+    )
+
+
+# mypy exits 2 on a blocking error that stops the whole run: a folder with __init__.py whose
+# name is not a valid package name, or a file found under two module names.
+MYPY_BLOCKING = 2
+
+
+def _mypy_output(
+    root: Path, group: list[str], config: Path, timeout: Callable[[], int], unanalysed: set[str]
+) -> str:
+    """mypy's output for the group. On a blocking error the group is split in halves until the
+    files that cause it are alone; those files are left unanalysed by mypy, the rest are not."""
+    try:
+        return _run_mypy(root, group, config, timeout)
+    except ToolError as exc:
+        if exc.returncode != MYPY_BLOCKING:
+            raise
+        if len(group) == 1:
+            unanalysed.add(group[0])
+            return ""
+    half = len(group) // 2
+    return "\n".join(
+        _mypy_output(root, part, config, timeout, unanalysed)
+        for part in (group[:half], group[half:])
+    )
+
+
+def _mypy(
+    root: Path,
+    files: list[str],
+    config_dir: Path,
+    timeout: Callable[[], int],
+    unanalysed: set[str],
+):
     config = write_config(config_dir, "mypy.ini", "[mypy]\n")
     for group in _mypy_groups(root, files):
-        out = run_module(
-            "mypy",
-            [
-                "--config-file",
-                str(config),
-                "-O",
-                "json",
-                "--ignore-missing-imports",
-                "--follow-imports=silent",
-                "--explicit-package-bases",
-                "--check-untyped-defs",
-                "--no-incremental",
-                "--cache-dir=/dev/null",
-                *group,
-            ],
-            root,
-            timeout=timeout(),
-            # mypy exits 1 only after printing its errors; 1 with no output is a crash.
-            output_required_on=(1,),
-        )
+        out = _mypy_output(root, group, config, timeout, unanalysed)
         for line in out.splitlines():
             if not line.startswith("{"):
                 continue
