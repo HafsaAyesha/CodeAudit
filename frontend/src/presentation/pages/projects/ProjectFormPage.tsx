@@ -52,7 +52,12 @@ export default function ProjectFormPage() {
   const githubReady = conn?.connected && conn.status === 'CONNECTED'
 
   useEffect(() => {
-    if (githubReady && !editing) githubService.repositories().then((d) => setRepos(d.repositories)).catch(() => {})
+    if (githubReady && !editing) {
+      githubService
+        .repositories()
+        .then((d) => setRepos(d.repositories))
+        .catch((err) => setError(errorDetail(err).message))
+    }
   }, [githubReady, editing])
 
   // E4.5: load branches and preselect the default one.
@@ -178,6 +183,10 @@ export default function ProjectFormPage() {
                       </option>
                     ))}
                   </select>
+                  <div className="help">
+                    Don't see a repository?{' '}
+                    <Link to="/settings/github">Manage repository access in GitHub settings</Link>
+                  </div>
                 </div>
               )}
               <div className="field">
