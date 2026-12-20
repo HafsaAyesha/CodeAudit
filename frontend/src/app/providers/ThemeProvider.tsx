@@ -14,6 +14,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     document.documentElement.dataset.theme = resolve(theme)
     saveTheme(theme)
+    if (theme !== 'SYSTEM' || !window.matchMedia) return
+    // System follows the operating system when it switches between light and dark.
+    const query = window.matchMedia('(prefers-color-scheme: dark)')
+    const follow = () => (document.documentElement.dataset.theme = resolve('SYSTEM'))
+    query.addEventListener?.('change', follow)
+    return () => query.removeEventListener?.('change', follow)
   }, [theme])
   return <ThemeContext.Provider value={{ theme, setTheme }}>{children}</ThemeContext.Provider>
 }
