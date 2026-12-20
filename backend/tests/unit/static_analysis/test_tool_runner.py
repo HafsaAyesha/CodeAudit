@@ -1,6 +1,7 @@
 """Persistence: the static tool runner (isolation, failures, versions) and the worker facts
 that the PER-5 benchmark records."""
 
+import os
 import socket
 import subprocess
 import sys
@@ -71,7 +72,7 @@ def test_tools_run_isolated_with_a_minimal_environment(tmp_path, monkeypatch):
 
     monkeypatch.setattr(runner.subprocess, "run", fake_run)
     assert run_module("bandit", ["-f", "json", "a.py"], tmp_path) == "out"
-    assert seen["argv"] == [sys.executable, "-I", "-m", "bandit", "-f", "json", "a.py"]
+    assert seen["argv"] == [sys.executable, "-s", "-P", "-m", "bandit", "-f", "json", "a.py"]
     assert seen["cwd"] == tmp_path
     assert seen["capture_output"] and seen["timeout"] == runner.TOOL_TIMEOUT_SECONDS
     env = seen["env"]
@@ -83,7 +84,13 @@ def test_tools_run_isolated_with_a_minimal_environment(tmp_path, monkeypatch):
         "PYTHONNOUSERSITE",
         "MYPY_CACHE_DIR",
         "PYLINTHOME",
+        "PYTHONPATH",
     }
+    # The import path is this interpreter's own, so the tools are found where hosts (Vercel)
+    # add packages at start-up; the analysed repository is never on it.
+    paths = env["PYTHONPATH"].split(os.pathsep)
+    assert paths and all(os.path.isabs(p) for p in paths)
+    assert not any(Path(p).resolve().is_relative_to(tmp_path.resolve()) for p in paths)
     assert not set(APP_SECRETS.values()) & set(env.values())
     assert not Path(env["HOME"]).is_relative_to(tmp_path)  # a temporary home, not the repo
 
@@ -94,7 +101,7 @@ def test_repository_modules_cannot_shadow_the_tools_or_their_imports(tmp_path):
     write(
         tmp_path,
         {
-            # With python -I the snapshot folder is not on sys.path, so none of these load.
+            # With python -P the snapshot folder is not on sys.path, so none of these load.
             "json.py": planted,
             "bandit.py": planted,
             "pylint.py": planted,
@@ -275,3 +282,17 @@ def _only(rule_id: str) -> dict:
     from app.business.rules.catalogue import RULES
 
     return {r.id: {"enabled": False} for r in RULES if r.analyser == "STATIC" and r.id != rule_id}
+
+
+def test_tools_on_an_added_import_path_are_found(tmp_path, monkeypatch):
+    # Vercel puts installed packages on sys.path at start-up instead of in site-packages;
+    # the tool process must still find them.
+    packages = tmp_path / "packages"
+    tool = packages / "codeaudit_fake_tool"
+    tool.mkdir(parents=True)
+    (tool / "__init__.py").write_text("")
+    (tool / "__main__.py").write_text("print('ran')\n")
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    monkeypatch.syspath_prepend(str(packages))
+    assert run_module("codeaudit_fake_tool", [], snapshot).strip() == "ran"
