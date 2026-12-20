@@ -275,6 +275,7 @@ def test_every_static_rule_has_a_case():
 
 @pytest.mark.parametrize("rule", STATIC_RULES)
 def test_positive_case_gives_one_correct_finding(matrix, rule):
+    """ATC-27."""
     expected = CASES[rule]
     findings = in_file(matrix, pos(rule))
     # Exactly one finding in the file: no duplicate for the one defect, and no other rule
@@ -318,6 +319,7 @@ def test_category_follows_the_rule_family():
 
 @pytest.mark.parametrize("rule", STATIC_RULES)
 def test_negative_case_gives_no_finding(matrix, rule):
+    """ATC-28."""
     assert in_file(matrix, neg(rule)) == []
 
 

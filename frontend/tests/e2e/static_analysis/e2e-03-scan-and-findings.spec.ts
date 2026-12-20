@@ -36,8 +36,8 @@ test('E2E-03 a project is created, scanned by the real analysers and its finding
     await page.getByRole('button', { name: 'Start Scan' }).first().click()
     const dialog = page.getByRole('dialog')
     await expect(dialog.getByRole('checkbox', { name: /Static Analysis/ })).toBeChecked()
-    await expect(dialog.getByRole('checkbox', { name: /ML Classifier/ })).toBeDisabled()
-    await expect(dialog.getByText(/No trained model is installed/)).toBeVisible()
+    // Only the Static Analysis Engine (M8) is offered while the UI is scoped to M1, M5, M6 and M8.
+    await expect(dialog.getByText(/ML Classifier/)).toHaveCount(0)
     await dialog.getByRole('button', { name: 'Start Scan' }).click()
     await expect(page.getByRole('heading', { name: /Scan #1 · Full/ })).toBeVisible()
   })
@@ -51,7 +51,7 @@ test('E2E-03 a project is created, scanned by the real analysers and its finding
     await projectNav(page, 'Dashboard').click()
     await expect(page.getByText('Scan #1', { exact: true })).toBeVisible()
     await expect(page.getByRole('link', { name: '1 open critical findings' })).toBeVisible()
-    await expect(page.getByRole('link', { name: '5 open low findings' })).toBeVisible()
+    await expect(page.getByRole('link', { name: '1 open low findings' })).toBeVisible()
     await expect(page.getByText('Scan #1 is the first completed scan')).toBeVisible()
   })
 
@@ -64,7 +64,7 @@ test('E2E-03 a project is created, scanned by the real analysers and its finding
     await expect(row).toContainText('CRITICAL')
     await expect(row).toContainText('Open')
     await expect(findingRow(page, EXPECTED.bareExcept.rule, EXPECTED.bareExcept.location)).toHaveCount(1)
-    await expect(page.getByText('Showing 6 of 6 findings in Scan #1.')).toBeVisible()
+    await expect(page.getByText('Showing 2 of 2 findings in Scan #1.')).toBeVisible()
   })
 
   await test.step('the finding details show the message and the highlighted code line', async () => {

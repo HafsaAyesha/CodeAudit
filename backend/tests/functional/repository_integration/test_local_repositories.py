@@ -16,8 +16,9 @@ FR3.16 list fields (version, upload date, size, Python files, linked project):
     test_upload_registers_version_1;
     test_version_row_records_the_sds_3_5_6_sizes (SDS 3.5.6 stored sizes).
 FR3.16 "visible only to the user who uploaded them":
-    test_users_cannot_see_or_touch_each_others_repositories;
-    test_m6_cross_account.py::test_second_user_lists_no_local_repositories.
+    test_m6_cross_account.py::test_second_user_lists_no_local_repositories;
+    test_m6_cross_account.py::test_second_user_cannot_add_a_version_to_another_users_repository;
+    test_m6_cross_account.py::test_second_user_cannot_delete_another_users_repository.
 FR3.17 archive rules and names:
     SRS cases in tests/business_rules/repository_integration/test_archives.py (below) and
     through the API in
@@ -127,6 +128,7 @@ def test_version_row_records_the_sds_3_5_6_sizes(user_client, db):
 
 
 def test_upload_registers_version_1(user_client, db):
+    """ATC-39."""
     response = upload(user_client)
     assert response.status_code == 201, response.text
     body = response.json()
@@ -145,6 +147,7 @@ def test_upload_rejects_non_zip_filename(user_client):
 
 
 def test_upload_rejects_archive_without_python_and_keeps_nothing(user_client, db):
+    """ATC-40."""
     response = upload(user_client, data=zip_bytes({"README.md": b"hi"}))
     assert response.status_code == 422
     assert response.json()["detail"]["message"] == "This archive contains no Python files."
@@ -152,6 +155,7 @@ def test_upload_rejects_archive_without_python_and_keeps_nothing(user_client, db
 
 
 def test_names_are_unique_per_user(user_client, client):
+    """ATC-81."""
     assert upload(user_client).status_code == 201
     assert upload(user_client).status_code == 409
     other = client.__class__(client.app)
@@ -167,6 +171,7 @@ def test_invalid_name(user_client):
 
 
 def test_new_version_becomes_current_and_history_is_kept(user_client, db):
+    """ATC-41."""
     repo_id = upload(user_client).json()["id"]
     v2 = zip_bytes({"app/main.py": b"print('v2')\n"})
     response = user_client.post(
@@ -182,6 +187,7 @@ def test_new_version_becomes_current_and_history_is_kept(user_client, db):
 
 
 def test_rejected_new_version_leaves_current_unchanged(user_client):
+    """ATC-42."""
     repo_id = upload(user_client).json()["id"]
     response = user_client.post(
         f"/api/local-repositories/{repo_id}/versions",
@@ -192,23 +198,8 @@ def test_rejected_new_version_leaves_current_unchanged(user_client):
     assert listing[0]["latest_version"] == 1
 
 
-def test_users_cannot_see_or_touch_each_others_repositories(user_client, client):
-    repo_id = upload(user_client).json()["id"]
-    other = client.__class__(client.app)
-    register(other, email="other@example.com")
-    login(other, email="other@example.com")
-    assert other.get("/api/local-repositories").json() == []
-    assert other.delete(f"/api/local-repositories/{repo_id}").status_code == 404
-    assert (
-        other.post(
-            f"/api/local-repositories/{repo_id}/versions",
-            files={"file": ("v.zip", GOOD, "application/zip")},
-        ).status_code
-        == 404
-    )
-
-
 def test_delete_removes_repository_and_archive(user_client, db, tmp_path):
+    """ATC-43."""
     repo_id = upload(user_client).json()["id"]
     repo = db.get(LocalRepository, repo_id)
     from app.core.config import get_settings

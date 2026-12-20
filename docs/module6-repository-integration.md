@@ -338,13 +338,13 @@ unchanged afterwards. Upload cases run on local and database storage.
 
 | Route | Test |
 |---|---|
-| `GET /api/github/connection` | `test_second_user_does_not_see_another_users_connection`; `test_github.py::test_connection_belongs_to_its_user_only` |
+| `GET /api/github/connection` | `test_second_user_does_not_see_another_users_connection` |
 | `POST /api/github/connect` | `test_second_user_connect_flow_is_isolated` (state isolation, not resource access) |
 | `GET /api/github/callback` | `test_github.py::test_state_from_another_user_is_refused` |
-| `GET /api/github/repositories` | `test_second_user_cannot_list_another_users_repositories`; `test_github.py::test_connection_belongs_to_its_user_only` |
+| `GET /api/github/repositories` | `test_second_user_cannot_list_another_users_repositories` |
 | `GET /api/github/repositories/{owner}/{repo}/branches` | `test_second_user_without_connection_cannot_list_branches`; `test_second_user_own_installation_cannot_list_another_users_branches` |
-| `DELETE /api/github/connection` | `test_second_user_revoke_leaves_another_users_connection`; `test_github.py::test_connection_belongs_to_its_user_only` |
-| `GET /api/local-repositories` | `test_second_user_lists_no_local_repositories`; `test_local_repositories.py::test_users_cannot_see_or_touch_each_others_repositories` |
+| `DELETE /api/github/connection` | `test_second_user_revoke_leaves_another_users_connection` |
+| `GET /api/local-repositories` | `test_second_user_lists_no_local_repositories` |
 | `POST /api/local-repositories` (another user's `upload_id`) | `test_second_user_cannot_complete_another_users_upload`; `test_local_repositories.py::test_parts_are_private_to_their_user` |
 | `POST /api/local-repositories/{repo_id}/versions` (file) | `test_second_user_cannot_add_a_version_to_another_users_repository` |
 | `POST /api/local-repositories/{repo_id}/versions` (another user's `upload_id`) | `test_second_user_cannot_complete_another_users_upload_as_a_version` |

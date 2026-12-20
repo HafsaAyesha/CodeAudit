@@ -272,7 +272,7 @@ def test_one_mutable_default_gives_one_finding_across_m8_and_m12(user_client, in
 
 
 def test_every_rule_through_the_pipeline_and_api(user_client, inline_real, db):
-    """Phase 9: the 24-rule matrix scanned end to end. Each positive file gives one stored
+    """ATC-97: Phase 9: the 24-rule matrix scanned end to end. Each positive file gives one stored
     finding with the catalogue category and severity, its location, message and evidence, and
     the API shows the same; no negative file gives anything."""
     from app.business.rules.catalogue import RULES_BY_ID

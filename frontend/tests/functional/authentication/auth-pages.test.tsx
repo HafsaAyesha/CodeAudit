@@ -68,6 +68,7 @@ beforeEach(() => {
 })
 
 describe('authentication', () => {
+  // ATC-38
   it('shows the generic error for wrong credentials (E2.3)', async () => {
     vi.mocked(meApi.get).mockRejectedValue(apiError(401, { code: 'not_authenticated', message: '' }))
     vi.mocked(authApi.login).mockRejectedValue(

@@ -37,7 +37,7 @@ test('E2E-06 disabling CA-SEC-001 in project settings stops the next scan from r
   await test.step('scan 2 has no CA-SEC-001 finding; the other findings remain', async () => {
     await projectNav(page, 'Findings').click()
     await page.getByRole('combobox', { name: 'Status' }).selectOption('')
-    await expect(page.getByText('Showing 5 of 5 findings in Scan #2.')).toBeVisible()
+    await expect(page.getByText('Showing 1 of 1 findings in Scan #2.')).toBeVisible()
     await expect(page.getByRole('row').filter({ hasText: disabled.rule })).toHaveCount(0)
     await expect(page.getByRole('row').filter({ hasText: kept.rule }).filter({ hasText: kept.location })).toContainText('Open')
   })

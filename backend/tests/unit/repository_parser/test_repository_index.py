@@ -92,6 +92,7 @@ def test_modules_and_packages(index):
 
 
 def test_classes_methods_and_functions(index):
+    """ATC-11."""
     models = index.modules["shop.models"]
     [item] = models.classes
     assert (item.name, item.qualname, item.lineno, item.end_lineno) == ("Item", "Item", 13, 25)
@@ -309,6 +310,7 @@ def test_no_declaration_defaults_to_utf8(tmp_path: Path):
     ],
 )
 def test_bad_encoding_is_a_parse_failure(tmp_path: Path, raw: bytes, reason: str):
+    """ATC-12."""
     result = _parse(tmp_path, "enc.py", raw)
     assert isinstance(result, ParseFailure)
     assert result.message.startswith("cannot be decoded (") and reason in result.message
@@ -332,6 +334,7 @@ def test_too_deep_source_is_a_parse_failure(tmp_path: Path, source: str):
 
 
 def test_parsing_never_runs_repository_code(tmp_path: Path):
+    """ATC-13."""
     marker = tmp_path / "MARKER"
     hostile = (
         "import pathlib, sys\n"
@@ -354,6 +357,7 @@ def test_parsing_never_runs_repository_code(tmp_path: Path):
 
 
 def test_one_bad_file_does_not_stop_the_others(tmp_path: Path):
+    """ATC-14."""
     files = {
         "good.py": b"X = 1\n",
         "syntax.py": b"def broken(:\n",

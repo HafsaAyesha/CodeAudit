@@ -140,6 +140,7 @@ def test_unexpected_exit_code_raises_without_quoting_source(tmp_path):
 
 
 def test_a_tool_that_runs_too_long_is_stopped(tmp_path):
+    """ATC-30."""
     with pytest.raises(ToolError, match="timed out"):
         run_module(
             "timeit", ["-n", "1", "-r", "1", "import time; time.sleep(30)"], tmp_path, timeout=1

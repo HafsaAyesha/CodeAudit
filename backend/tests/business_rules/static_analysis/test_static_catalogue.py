@@ -48,6 +48,7 @@ DEFECTS = "def f(x, items=[]):\n    try:\n        return eval(x)\n    except:\n 
 
 
 def test_exactly_the_24_approved_static_rules_are_registered():
+    """ATC-87."""
     static_rules = [r for r in RULES if r.analyser == "STATIC"]
     assert len(static_rules) == 24
     assert {r.id for r in static_rules} == set(APPROVED)
@@ -59,6 +60,7 @@ def test_exactly_the_24_approved_static_rules_are_registered():
 
 @pytest.mark.parametrize("rule_id", sorted(APPROVED))
 def test_each_rule_has_its_approved_metadata(rule_id):
+    """ATC-88."""
     rule = RULES_BY_ID[rule_id]
     category, name, severity = APPROVED[rule_id]
     assert (rule.analyser, rule.category, rule.name, rule.severity) == (

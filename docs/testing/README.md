@@ -72,7 +72,7 @@ frontend/tests/
 │   └── static_analysis/             findings-endpoint.test.ts (new)
 ├── functional/
 │   ├── authentication/              auth-pages, profile-account
-│   ├── repository_integration/      github-tab, local-repos-tab, settings-repositories
+│   ├── repository_integration/      github-tab, local-repos-tab
 │   └── static_analysis/             findings-presentation
 ├── business_rules/
 │   ├── authentication/              password-rules, auth-form-rules
@@ -104,10 +104,10 @@ Counts are PyTest collected cases (parametrised cases counted separately) and Vi
 | M5 | Parsing, syntax errors, unsupported syntax and encodings | unit `test_repository_index.py`, `test_index_basics.py`; business rules `test_index_grammar.py` | no UI | - |
 | M5 | Index and file metadata, saved index | unit `test_repository_index.py`, `test_saved_index.py`, `test_file_store.py`; integration `test_saved_index.py` | no UI | - |
 | M5 | Parser to indexer to analysers; worker failures | integration `test_indexing_in_scans.py` (parse warnings, nothing parses, exclusions, shared read-only index, indexing stage, timeout while indexing) | no UI | E2E-03 (real worker) |
-| M6 | ZIP validation and rejection | business rules `test_archives.py`; functional `test_local_repositories.py`, `test_m6_uploads.py` | business rules `upload-prechecks`; functional `local-repos-tab`, `settings-repositories` | E2E-02 |
+| M6 | ZIP validation and rejection | business rules `test_archives.py`; functional `test_local_repositories.py`, `test_m6_uploads.py` | business rules `upload-prechecks`; functional `local-repos-tab` | E2E-02 |
 | M6 | Valid upload, upload in parts | functional `test_local_repositories.py` | unit `upload-endpoint`; integration `local-upload-flow` | E2E-02 |
 | M6 | Versions and snapshots | functional `test_m6_uploads.py`; integration `test_m6_snapshot_split.py`, `test_m6_end_to_end.py` | functional `local-repos-tab` | E2E-05 |
-| M6 | GitHub (connection, repositories, branches, retries, PR list) | unit `test_github_*.py`, `test_changes.py`; functional `test_github.py`; business rules `test_m6_credentials.py`, `test_m6_reliability.py`, `test_m6_cross_account.py` | functional `github-tab`, `settings-repositories` | none (GitHub is off in the E2E stack) |
+| M6 | GitHub (connection, repositories, branches, retries, PR list) | unit `test_github_*.py`, `test_changes.py`; functional `test_github.py`; business rules `test_m6_credentials.py`, `test_m6_reliability.py`, `test_m6_cross_account.py` | functional `github-tab` | none (GitHub is off in the E2E stack) |
 | M6 | API to worker to parser | integration `test_m6_end_to_end.py`, `test_m6_workspaces.py` | - | E2E-03 |
 | M6 | Temporary files and cleanup | unit `test_workspace.py`; integration `test_m6_workspaces.py`; business rules `test_m6_isolation.py` | - | - |
 | M8 | Analyser functions and rule detection | unit `test_static_*.py`, `test_phase12_corrections.py`, `test_static_analyser.py` | - | E2E-03 |
@@ -122,25 +122,27 @@ Backend (PyTest cases; files in brackets). New tests are only in `unit/authentic
 
 | Category | M1 | M5 | M6 | M8 | Total |
 | --- | --- | --- | --- | --- | --- |
-| unit | 33 new [1] | 112 [4] | 118 [5] | 707 [11] | 970 |
-| functional | 44 [3] | - | 112 [3] | 71 [2] | 227 |
+| unit | 33 new [1] | 111 [4] | 118 [5] | 706 [11] | 968 |
+| functional | 44 [3] | - | 110 [3] | 71 [2] | 225 |
 | business_rules | 24 [1] | 7 [1] | 113 [5] | 120 [6] | 264 |
 | integration | 21 [2] | 57 [2] | 30 [3] | 30 [2] | 138 |
-| In scope | 122 | 176 | 373 | 928 | 1,599 (1,566 existing, 33 new) |
+| In scope | 122 | 175 | 371 | 927 | 1,595 |
 
-Plus `outside_scope` 292 and `architecture` 54: 1,945 in all (1,912 before, all kept).
+Plus `outside_scope` 296 and `architecture` 54. These counts are after the Chapter 5 pruning
+(4 backend duplicates removed from 1,599; see "Duplicates removed" below).
 
 Frontend (Vitest tests; new in brackets):
 
 | Category | M1 | M6 | M8 | Total |
 | --- | --- | --- | --- | --- |
 | unit | 7 (7 new) | 2 | 3 (3 new) | 12 |
-| functional | 19 | 31 | 6 | 56 |
-| business_rules | 9 | 5 (5 new) | - | 14 |
+| functional | 19 | 26 | 6 | 51 |
+| business_rules | 9 | 6 | - | 15 |
 | integration | 6 | 4 (4 new) | 3 (3 new) | 13 |
-| In scope | 41 | 42 | 12 | 95 (73 existing, 22 new) |
+| In scope | 41 | 38 | 12 | 91 |
 
-Plus `outside_scope` 51 and `architecture` 4: 150 in all (128 before, all kept).
+Plus `outside_scope` 51 and `architecture` 4. These counts are after the Chapter 5 pruning
+(5 duplicates removed and 1 test moved, from 95).
 
 Playwright: 7 specs (the six E2E tests and the smoke test), unchanged except that each spec's
 `./support/` imports became `../support/` and E2E-04 has the `@outside-30-scope` tag.
@@ -211,16 +213,21 @@ npm run e2e:down
   matter.
 - CI (`.github/workflows/ci.yml`) and AGENTS.md: unchanged; `tests/architecture` kept its path.
 
-## Duplicates and overlaps found
+## Duplicates removed (Chapter 5 refinement)
 
-Nothing was deleted. These overlap and could be merged later:
+The reorganisation itself deleted nothing. A later conservative pruning pass removed only tests whose
+checks were already made, in full, by another test:
 
-- `frontend/tests/functional/repository_integration/settings-repositories.test.tsx` (the
-  earlier Phase 2 checks) overlaps with `github-tab.test.tsx` (E3.11 permissions and Authorize,
-  E3.17 filtering) and with `local-repos-tab.test.tsx` (upload and list, E3.22 against FR3.18).
-- `backend/tests/unit/repository_parser/test_index_basics.py::test_module_names` and
-  `test_index_resolves_imports_and_records_parse_failures` (from the old scan tests) overlap with
-  the parametrised module-name and import tests in `test_repository_index.py`.
+| Removed test | Covered by |
+|---|---|
+| `backend/tests/unit/repository_parser/test_index_basics.py::test_module_names` | parametrised `test_repository_index.py::test_module_names` |
+| `backend/tests/unit/static_analysis/test_static_engine.py::test_exception_during_acquisition` | `test_static_rel003.py::test_exception_during_acquisition` and `::test_limit_none_guarded_close_is_reported` |
+| `backend/tests/functional/repository_integration/test_github.py::test_connection_belongs_to_its_user_only` | `business_rules/repository_integration/test_m6_cross_account.py` (connection, repositories and revoke checks for a second user) |
+| `backend/tests/functional/repository_integration/test_local_repositories.py::test_users_cannot_see_or_touch_each_others_repositories` | `test_m6_cross_account.py` (list, add version and delete checks for a second user) |
+| `frontend/tests/functional/repository_integration/settings-repositories.test.tsx` (whole file, 5 tests) | `github-tab.test.tsx` and `local-repos-tab.test.tsx`; its one unique check (E3.19, a non-zip file is refused) moved to `business_rules/repository_integration/upload-prechecks.test.tsx` |
+
+Documented automated tests carry an `ATC-xx` ID in their docstring (Python) or a `// ATC-xx`
+comment above the test (TypeScript); Chapter 5 of the SDS uses the same IDs.
 
 ## Remaining coverage gaps
 
@@ -322,7 +329,7 @@ Frontend (`frontend/` prefix left out):
 | `src/persistence/api/endpoints/repositories.test.ts` | `tests/unit/repository_integration/upload-endpoint.test.ts` | Moved |
 | `src/presentation/pages/settings/GitHubTab.test.tsx` | `tests/functional/repository_integration/github-tab.test.tsx` | Moved |
 | `src/presentation/pages/settings/LocalReposTab.test.tsx` | `tests/functional/repository_integration/local-repos-tab.test.tsx` | Moved |
-| `src/presentation/pages/settings/repositories.test.tsx` | `tests/functional/repository_integration/settings-repositories.test.tsx` | Moved |
+| `src/presentation/pages/settings/repositories.test.tsx` | `tests/functional/repository_integration/settings-repositories.test.tsx` | Moved, later removed as a duplicate (see above) |
 | `src/presentation/pages/project/findings/findings.test.tsx` | `tests/functional/static_analysis/findings-presentation.test.tsx` (6), `tests/outside_scope/findings-dashboard-triage.test.tsx` (10) | Split |
 | `src/presentation/pages/project/projects.test.tsx` | `tests/outside_scope/project-configuration.test.tsx` | Moved |
 | `src/presentation/pages/project/scans/scans.test.tsx` | `tests/outside_scope/scans.test.tsx` | Moved |

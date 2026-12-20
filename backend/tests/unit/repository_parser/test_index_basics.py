@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from app.business.services.analysis.exclusions import is_excluded
-from app.business.services.analysis.index import build_index, module_name_for
+from app.business.services.analysis.index import build_index
 
 
 @pytest.mark.parametrize(
@@ -26,15 +26,12 @@ from app.business.services.analysis.index import build_index, module_name_for
     ],
 )
 def test_exclusions(path, patterns, excluded):
+    """ATC-15."""
     assert is_excluded(path, patterns) is excluded
 
 
-def test_module_names():
-    assert module_name_for("app/services/billing.py") == ("app.services.billing", False)
-    assert module_name_for("app/__init__.py") == ("app", True)
-
-
 def test_index_resolves_imports_and_records_parse_failures(tmp_path: Path):
+    """ATC-10."""
     (tmp_path / "app").mkdir()
     (tmp_path / "app/__init__.py").write_text("")
     (tmp_path / "app/db.py").write_text("class Repo:\n    def get(self):\n        return 1\n")

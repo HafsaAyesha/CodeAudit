@@ -201,6 +201,7 @@ def test_unparsable_target_is_never_covered_by_static(tmp_path):
 def test_partial_parse_failure_keeps_the_m5_status_and_analyses_the_rest(
     user_client, inline_real, db
 ):
+    """ATC-96."""
     project_id, _ = upload_project(user_client, {"app/a.py": EVAL, "app/bad.py": BROKEN})
     result = scan(user_client, project_id, ["STATIC", "SE_STANDARDS"])
     assert result["status"] == "COMPLETED_WITH_WARNINGS", result

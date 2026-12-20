@@ -185,6 +185,7 @@ def test_change_set_feeds_the_incremental_index(
     db,
     monkeypatch,
 ):
+    """ATC-98."""
     indexes = []
     real_build = scan_workflow.build_index
 

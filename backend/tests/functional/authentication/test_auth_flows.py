@@ -14,6 +14,7 @@ from tests.conftest import PASSWORD, login, register
 
 
 def test_register_creates_account_with_hashed_password(client, db):
+    """ATC-31."""
     response = register(client)
     assert response.status_code == 201
     assert response.json()["email"] == "sara@example.com"
@@ -23,6 +24,7 @@ def test_register_creates_account_with_hashed_password(client, db):
 
 
 def test_register_validates_fields(client):
+    """ATC-32."""
     response = client.post(
         "/api/auth/register",
         json={
@@ -39,6 +41,7 @@ def test_register_validates_fields(client):
 
 
 def test_login_sets_httponly_session_cookie_and_stores_only_hash(client, db):
+    """ATC-33."""
     register(client)
     response = login(client)
     assert response.status_code == 200
@@ -61,6 +64,7 @@ def test_login_rotates_session_id(client):
 
 
 def test_logout_ends_the_session(user_client):
+    """ATC-34."""
     assert user_client.post("/api/auth/logout").status_code == 204
     assert user_client.get("/api/me").status_code == 401
 
@@ -70,6 +74,7 @@ def _reset_token(outbox) -> str:
 
 
 def test_reset_password_flow_ends_sessions_and_clears_lock(user_client, outbox, db):
+    """ATC-35."""
     for _ in range(5):
         login(user_client, password="Wrong1234")
     user_client.post("/api/auth/forgot-password", json={"email": "sara@example.com"})

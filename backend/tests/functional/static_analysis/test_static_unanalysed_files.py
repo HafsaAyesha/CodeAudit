@@ -252,6 +252,7 @@ def test_a_file_the_tool_could_not_analyse_never_marks_its_findings_fixed(
 def test_unchanged_code_with_a_bandit_error_keeps_its_finding_open(
     user_client, inline_real, db, monkeypatch
 ):
+    """ATC-55."""
     project_id, _ = upload_project(user_client, {"app/a.py": SHELVE, "app/b.py": b"x = 1\n"})
     scan(user_client, project_id, ["STATIC"])
     assert [(f.rule_id, f.status) for f in findings(db)] == [("CA-SEC-005", "OPEN")]

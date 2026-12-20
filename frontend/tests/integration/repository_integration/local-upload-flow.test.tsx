@@ -86,6 +86,7 @@ describe('local repository upload through the real endpoint', () => {
     expect((form as FormData).get('file')).toBeNull()
   })
 
+  // ATC-105
   it("shows the server's rejection reason and lists nothing", async () => {
     vi.mocked(api.post).mockRejectedValue(
       apiError(422, { code: 'archive_rejected', message: 'The archive contains no Python files.' }),

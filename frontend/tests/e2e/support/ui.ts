@@ -1,4 +1,5 @@
 import { expect, type Page } from '@playwright/test'
+import { emailedCode } from './email.ts'
 
 type User = { fullName: string; email: string; password: string }
 
@@ -9,8 +10,13 @@ export async function registerViaUi(page: Page, user: User) {
   await page.getByLabel('Password', { exact: true }).fill(user.password)
   await page.getByLabel('Confirm Password').fill(user.password)
   await page.getByRole('button', { name: 'Create Account' }).click()
+  // Sign-up now ends with the emailed 6-digit code (email verification), then Log In.
+  await expect(page).toHaveURL(/\/verify-email$/)
+  await expect(page.getByRole('heading', { name: 'Verify your email' })).toBeVisible()
+  await page.getByLabel('Verification Code').fill(await emailedCode(user.email))
+  await page.getByRole('button', { name: 'Verify Email' }).click()
   await expect(page).toHaveURL(/\/login$/)
-  await expect(page.getByText('Account created.')).toBeVisible()
+  await expect(page.getByText('Email verified. Please log in.')).toBeVisible()
 }
 
 export async function loginViaUi(page: Page, user: Pick<User, 'email' | 'password'>) {

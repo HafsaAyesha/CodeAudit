@@ -49,6 +49,7 @@ describe('RequireAuth (FR2.4)', () => {
     expect(screen.queryByText('Projects page')).not.toBeInTheDocument()
   })
 
+  // ATC-09
   it('sends a signed-out visitor to Log In and remembers the page they asked for', () => {
     renderAt('/settings', state({ user: null }))
     expect(screen.getByRole('heading', { name: 'Log In page' })).toBeInTheDocument()

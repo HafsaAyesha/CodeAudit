@@ -154,6 +154,7 @@ def test_300_files_fails_clearly(compare):
 
 
 def test_more_than_300_files_fails_clearly(compare):
+    """ATC-17."""
     compare.files = [entry(f"app/m{i}.py") for i in range(301)]
     with pytest.raises(SnapshotError, match="GitHub reports at most 300"):
         changed()
@@ -166,6 +167,7 @@ def test_300_entries_fail_even_when_exclusions_leave_fewer(compare):
 
 
 def test_299_files_is_fine(compare):
+    """ATC-16."""
     compare.files = [entry(f"app/m{i}.py") for i in range(299)]
     assert len(changed()) == 299
 

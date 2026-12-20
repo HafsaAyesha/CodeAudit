@@ -60,6 +60,7 @@ def test_remove_tree_deletes_a_workspace(dirs):
 
 
 def test_remove_tree_retries_once_and_logs(dirs, monkeypatch, caplog):
+    """ATC-20."""
     path = folder(dirs["workspaces"], "scan-a")
     rmtree, calls = failing_rmtree(1)
     monkeypatch.setattr(fs.shutil, "rmtree", rmtree)
