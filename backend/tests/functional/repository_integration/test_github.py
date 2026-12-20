@@ -301,14 +301,55 @@ def test_not_configured(user_client):
 def test_returning_from_changing_repository_access_on_github_is_not_an_error(user_client, gh, db):
     """FR3.10: after "Manage repository access", GitHub redirects back with only
     setup_action=update. Nothing is linked; the settings page reloads the list."""
+    connect(user_client)
+    before = db.scalar(select(GitHubConnection)).connected_at
+    response = user_client.get(
+        "/api/github/callback",
+        params={"installation_id": 42, "setup_action": "update"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert _query(response) == {"updated": ["1"]}
+    db.expire_all()
+    assert db.scalar(select(GitHubConnection)).connected_at == before
+
+
+def test_returning_with_another_installation_links_it_only_after_oauth(user_client, gh, db):
+    """Repositories chosen on a new installation (another account, or a reinstall) from
+    GitHub's pages: the user is sent through OAuth with a fresh state, then it is linked."""
+    connect(user_client)
+    gh.user_installations = [42, 7]
+    response = user_client.get(
+        "/api/github/callback",
+        params={"installation_id": 7, "setup_action": "install"},
+        follow_redirects=False,
+    )
+    assert "/login/oauth/authorize" in response.headers["location"]
+    db.expire_all()
+    assert db.scalar(select(GitHubConnection)).installation_id == 42  # unchanged so far
+    state = parse_qs(urlparse(response.headers["location"]).query)["state"][0]
+    done = user_client.get(
+        "/api/github/callback", params={"state": state, "code": "abc"}, follow_redirects=False
+    )
+    assert "connected=1" in done.headers["location"]
+    db.expire_all()
+    assert db.scalar(select(GitHubConnection)).installation_id == 7
+
+
+def test_another_installation_the_user_cannot_access_is_not_linked(user_client, gh, db):
+    connect(user_client)
     response = user_client.get(
         "/api/github/callback",
         params={"installation_id": 7, "setup_action": "update"},
         follow_redirects=False,
     )
-    assert response.status_code == 303
-    assert _query(response) == {"updated": ["1"]}
-    assert db.scalar(select(GitHubConnection)) is None
+    state = parse_qs(urlparse(response.headers["location"]).query)["state"][0]
+    done = user_client.get(
+        "/api/github/callback", params={"state": state, "code": "abc"}, follow_redirects=False
+    )
+    assert "not+available" in done.headers["location"]
+    db.expire_all()
+    assert db.scalar(select(GitHubConnection)).installation_id == 42
 
 
 def test_callback_without_session_goes_to_login(client, gh):

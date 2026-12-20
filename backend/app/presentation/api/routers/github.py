@@ -94,11 +94,20 @@ def callback(
     # Cookie: "<user id>:<state>", plus ":<installation id>" once GitHub has named one.
     parts = request.cookies.get(STATE_COOKIE, "").split(":") + ["", "", ""]
     expected_user, expected_state, pending_installation = parts[:3]
-    if not state and setup_action == "update":
-        # The user changed which repositories the App can reach, from GitHub's own settings
-        # page (FR3.10). Nothing is linked here: the repository list is always reloaded
-        # from GitHub (FR3.12), so the settings page just shows the new access.
-        return _back_to_settings(updated="1")
+    if not state and setup_action in ("update", "install"):
+        # The user changed repository access, or installed the App, from GitHub's own pages
+        # (FR3.10) rather than from CodeAudit's button, so there is no state. The same
+        # installation: nothing to link, the list is always reloaded from GitHub (FR3.12).
+        current = github_connections.connection(uow, user)
+        if installation_id is None or (current and current.installation_id == installation_id):
+            return _back_to_settings(updated="1")
+        # Another installation (another account, or a reinstall): start the normal OAuth
+        # step with a fresh state, so it is linked only after GitHub confirms, with the
+        # user's own token, that this GitHub user can access it (E3.12).
+        fresh = secrets.token_urlsafe(24)
+        response = RedirectResponse(github_connections.authorize_url(fresh), status_code=303)
+        _set_state_cookie(response, f"{user.id}:{fresh}:{installation_id}")
+        return response
     if not state:
         return _back_to_settings(error="GitHub authorization was not completed.")
     if not secrets.compare_digest(f"{expected_user}:{expected_state}", f"{user.id}:{state}"):
