@@ -48,3 +48,18 @@ or pay for:
 
 To use a worker instead (Railway), set `JOB_RUNNER=celery` on the API and run the worker
 from [railway.md](railway.md). `SCAN_TIME_LIMIT_SECONDS` overrides the limit in either mode.
+
+### Analysis tools on Vercel
+
+Vercel adds the installed packages to `sys.path` when the function starts instead of
+installing them in the interpreter's own site-packages. The static analysis tools (Bandit,
+Pylint, mypy and the others) run as separate `python -s -P -m <tool>` processes, and
+`PYTHONPATH` passes on the API's own import path, so they find the same packages. The
+snapshot folder is never on that path (`app/persistence/static_tools/runner.py`).
+
+### Deployments blocked on the Hobby plan
+
+On the Hobby plan, Vercel blocks a production deployment when the commit's author is not
+the project owner. A pull request merged from another GitHub account shows up in
+**Deployments** as **Blocked**. Merge from the owner's account, or redeploy the latest
+`main` deployment from the Vercel dashboard.
