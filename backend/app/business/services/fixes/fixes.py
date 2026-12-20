@@ -75,9 +75,9 @@ def _choose_provider(uow: UnitOfWork, project: Project, provider: str | None) ->
     return default
 
 
-def _start(s: FixSuggestion, provider: str, *, new: bool) -> None:
+def _start(s: FixSuggestion, provider: str, model: str, *, new: bool) -> None:
     s.provider = provider
-    s.model = get_provider(provider).model
+    s.model = model
     s.status = "GENERATING"
     s.diff = s.edit = s.explanation = s.failure_reason = s.failure_kind = None
     s.approved = False
@@ -98,6 +98,7 @@ def request_fixes(
             f"Select at most {MAX_PER_REQUEST} findings per request.",
         )
     chosen = _choose_provider(uow, project, provider)
+    model = provider_keys.model_for(uow, project.user_id, chosen)
     scan = fixable_scan(uow, project)
     findings = findings_repo.in_scan(uow, project.id, scan.id, ids)
     found = {f.id: f for f in findings}
@@ -117,10 +118,10 @@ def request_fixes(
             continue
         if s is None:
             s = FixSuggestion(project_id=project.id, finding_id=fid, scan_id=scan.id, generation=1)
-            _start(s, chosen, new=True)
+            _start(s, chosen, model, new=True)
             fixes_repo.add(uow, s)
         else:
-            _start(s, chosen, new=False)
+            _start(s, chosen, model, new=False)
             fixes_repo.save(uow, s)
         out.append(s)
         jobs.append(s)
@@ -161,7 +162,7 @@ def regenerate(uow: UnitOfWork, project: Project, s: FixSuggestion) -> FixSugges
     provider = s.provider
     if provider_keys.usable_key(uow, project.user_id, provider) is None:
         provider = _choose_provider(uow, project, None)
-    _start(s, provider, new=False)
+    _start(s, provider, provider_keys.model_for(uow, project.user_id, provider), new=False)
     fixes_repo.save(uow, s)
     uow.commit()
     enqueue([(s.id, s.generation)])

@@ -36,7 +36,7 @@ class ProviderKey(Base):
     __tablename__ = "provider_keys"
     __table_args__ = (
         UniqueConstraint("user_id", "provider"),
-        CheckConstraint("provider IN ('GEMINI', 'OPENAI', 'ANTHROPIC')", name="provider"),
+        CheckConstraint("provider IN ('GEMINI', 'OPENAI', 'ANTHROPIC', 'LOCAL')", name="provider"),
         CheckConstraint("status IN ('VERIFIED', 'INVALID')", name="status"),
         # At most one default provider per user.
         Index(

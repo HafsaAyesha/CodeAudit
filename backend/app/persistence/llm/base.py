@@ -57,8 +57,8 @@ class LLMResponse:
 
 
 class LLMProvider(ABC):
-    name: str  # GEMINI | OPENAI | ANTHROPIC
-    label: str  # Gemini | OpenAI | Anthropic
+    name: str  # GEMINI | OPENAI | ANTHROPIC | LOCAL
+    label: str  # Gemini | OpenAI | Anthropic | Local LLM
 
     @property
     @abstractmethod
