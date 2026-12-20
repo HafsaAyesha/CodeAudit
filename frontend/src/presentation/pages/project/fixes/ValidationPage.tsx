@@ -46,12 +46,14 @@ function Results({ v, onApproved }: { v: Validation; onApproved: (s: ValidationS
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const done = v.status === 'COMPLETED'
+  // A fix delivered since it was picked is not approved again.
+  const pending = [...picked].filter((id) => !v.fixes.find((f) => f.fix_id === id)?.delivered)
 
   async function approve() {
     setBusy(true)
     setError(null)
     try {
-      const r = await validationsService.approve(project.id, v.id, [...picked])
+      const r = await validationsService.approve(project.id, v.id, pending)
       onApproved({ validation: r.validation, delivery_summary: r.delivery_summary, last_delivery: null })
     } catch (err) {
       setError(errorDetail(err).message)
@@ -135,8 +137,8 @@ function Results({ v, onApproved }: { v: Validation; onApproved: (s: ValidationS
       {error && <Alert kind="error">{error}</Alert>}
       {done && (
         <div className="row" style={{ marginTop: 12 }}>
-          <button type="button" className="btn p" disabled={busy || picked.size === 0} onClick={approve}>
-            Approve Selected Fixes ({picked.size})
+          <button type="button" className="btn p" disabled={busy || pending.length === 0} onClick={approve}>
+            Approve Selected Fixes ({pending.length})
           </button>
           <span className="help" style={{ margin: 0 }}>
             The delivery card appears after approval.

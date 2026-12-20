@@ -253,6 +253,11 @@ export default function StartScanDialog({ project, onClose, onStarted }: Props) 
               {type === 'DIFF_AWARE' && mode === 'PULL_REQUEST' && options.pr_comments_enabled && (
                 <Alert kind="info">PR comments will be posted for this Pull Request.</Alert>
               )}
+              {type === 'DIFF_AWARE' && mode === 'PULL_REQUEST' && !options.pr_comments_enabled && (
+                <p className="help">
+                  PR comments are off. Turn them on in Project settings, Exclusions and PR Comments.
+                </p>
+              )}
               {options.active_scan && <Alert kind="info">A scan is already running for this project.</Alert>}
             </>
           )}

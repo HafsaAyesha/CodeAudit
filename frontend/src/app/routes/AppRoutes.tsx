@@ -21,11 +21,8 @@ import LocalReposTab from '../../presentation/pages/settings/LocalReposTab'
 import ProfileTab from '../../presentation/pages/settings/ProfileTab'
 import AIProvidersTab from '../../presentation/pages/settings/AIProvidersTab'
 import SettingsPage from '../../presentation/pages/settings/SettingsPage'
-import { aiFixesEnabled } from '../../business/rules/fixes'
 
 export default function App() {
-  // M4 screens are hidden unless AI fixes are enabled; their old URLs redirect.
-  const aiFixes = aiFixesEnabled()
   return (
     <Routes>
       <Route path="/" element={<Navigate to="/projects" replace />} />
@@ -44,14 +41,8 @@ export default function App() {
           <Route path="/projects/:projectId" element={<ProjectLayout />}>
             <Route index element={<DashboardPage />} />
             <Route path="findings" element={<FindingsPage />} />
-            {aiFixes ? (
-              <>
-                <Route path="fixes" element={<FixSuggestionsPage />} />
-                <Route path="fixes/validation" element={<ValidationPage />} />
-              </>
-            ) : (
-              <Route path="fixes/*" element={<Navigate to="../findings" relative="path" replace />} />
-            )}
+            <Route path="fixes" element={<FixSuggestionsPage />} />
+            <Route path="fixes/validation" element={<ValidationPage />} />
             <Route path="scans" element={<ScansPage />} />
             <Route path="settings" element={<ProjectSettingsPage />} />
           </Route>
@@ -60,11 +51,7 @@ export default function App() {
             <Route path="profile" element={<ProfileTab />} />
             <Route path="github" element={<GitHubTab />} />
             <Route path="local-repositories" element={<LocalReposTab />} />
-            {aiFixes ? (
-              <Route path="ai-providers" element={<AIProvidersTab />} />
-            ) : (
-              <Route path="ai-providers" element={<Navigate to="/settings/profile" replace />} />
-            )}
+            <Route path="ai-providers" element={<AIProvidersTab />} />
           </Route>
         </Route>
       </Route>

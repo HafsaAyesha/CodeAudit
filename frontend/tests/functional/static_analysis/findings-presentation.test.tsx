@@ -8,7 +8,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { User } from '../../../src/business/entities/auth'
 import type { ProvidersOverview } from '../../../src/business/entities/ai'
-import { fixesApi, providersApi } from '../../../src/persistence/api/endpoints/ai'
+import { providersApi } from '../../../src/persistence/api/endpoints/ai'
 import type { Finding, FindingsPage as Page } from '../../../src/business/entities/findings'
 import { findingsApi } from '../../../src/persistence/api/endpoints/findings'
 import type { Project } from '../../../src/business/entities/projects'
@@ -169,38 +169,5 @@ describe('Findings (MK8.1)', () => {
     expect(within(drawer).getByText('Measured 14 · threshold 10')).toBeInTheDocument()
     expect(within(drawer).getByText('First reported in Scan #1 · still Open in Scan #2')).toBeInTheDocument()
     expect(within(drawer).getByText('if x:').closest('.ln')).toHaveClass('hl')
-  })
-})
-
-// M4 is outside the M1, M5, M6 and M8 release: its UI is hidden and Request AI Fix does nothing.
-describe('Request AI Fix while AI fixes are hidden', () => {
-  it('keeps the selection button disabled and never loads providers', async () => {
-    renderAt('/projects/7/findings')
-    await screen.findByText('Unsafe code execution')
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Select CA-SEC-001 at app/a.py:2' }))
-    const bar = screen.getByRole('region', { name: 'Selection' })
-    const button = within(bar).getByRole('button', { name: 'Request AI Fix' })
-    expect(button).toBeDisabled()
-    expect(button).toHaveAttribute('title', 'AI fixes are not available in this version.')
-    expect(within(bar).queryByRole('link', { name: /Add an API key/ })).not.toBeInTheDocument()
-    await userEvent.click(button)
-    expect(screen.queryByRole('dialog', { name: 'Request AI Fix' })).not.toBeInTheDocument()
-    expect(providersApi.list).not.toHaveBeenCalled()
-    expect(fixesApi.request).not.toHaveBeenCalled()
-  })
-
-  it('keeps the details button disabled', async () => {
-    vi.mocked(findingsApi.detail).mockResolvedValue({
-      ...f1, rule_description: 'Unsafe code execution', default_severity: 'CRITICAL', last_scan_number: 2,
-      evidence: { snippet: { start_line: 1, code: 'x = 1\neval(x)' } },
-    })
-    renderAt('/projects/7/findings')
-    await userEvent.click(await screen.findByText('Unsafe code execution'))
-    const drawer = await screen.findByRole('dialog', { name: 'Finding details' })
-    const button = await within(drawer).findByRole('button', { name: 'Request AI Fix' })
-    expect(button).toBeDisabled()
-    expect(within(drawer).getByText('AI fixes are not available in this version.')).toBeInTheDocument()
-    await userEvent.click(button)
-    expect(fixesApi.request).not.toHaveBeenCalled()
   })
 })

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link } from 'react-router'
-import { aiFixesEnabled } from '../../../business/rules/fixes'
 import type { FindingStatus, Severity, Theme } from '../../../business/entities/auth'
 import { meService } from '../../../business/services/auth'
 import { useAuth } from '../../../business/state/auth'
@@ -212,11 +211,9 @@ function SettingsCard() {
           </div>
         </div>
       </div>
-      {aiFixesEnabled() && (
-        <p className="help" style={{ margin: '4px 0 16px' }}>
-          API keys for AI fixes are on the <Link to="/settings/ai-providers">AI Providers</Link> tab.
-        </p>
-      )}
+      <p className="help" style={{ margin: '4px 0 16px' }}>
+        API keys for AI fixes are on the <Link to="/settings/ai-providers">AI Providers</Link> tab.
+      </p>
       <button className="btn p" type="submit" disabled={busy}>
         Save Settings
       </button>

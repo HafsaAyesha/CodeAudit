@@ -2,7 +2,6 @@ import { useState, type ReactNode } from 'react'
 import { NavLink, Outlet, useMatch } from 'react-router'
 import { useAuth } from '../../business/state/auth'
 import { loadSidebarCollapsed, saveSidebarCollapsed } from '../../business/services/preferences'
-import { aiFixesEnabled } from '../../business/rules/fixes'
 import { ConfirmButton } from '../components/ConfirmButton'
 import { initials } from '../components/format'
 
@@ -117,12 +116,10 @@ export default function AppLayout() {
                 <Icon name="findings" />
                 <span className="side-label">Findings</span>
               </NavLink>
-              {aiFixesEnabled() && (
-                <NavLink to={`/projects/${projectId}/fixes`} className={cls} title={tip('AI Fixes')}>
-                  <Icon />
-                  <span className="side-label">AI Fixes</span>
-                </NavLink>
-              )}
+              <NavLink to={`/projects/${projectId}/fixes`} className={cls} title={tip('AI Fixes')}>
+                <Icon />
+                <span className="side-label">AI Fixes</span>
+              </NavLink>
               <NavLink to={`/projects/${projectId}/scans`} className={cls} title={tip('Scans')}>
                 <Icon name="scans" />
                 <span className="side-label">Scans</span>
