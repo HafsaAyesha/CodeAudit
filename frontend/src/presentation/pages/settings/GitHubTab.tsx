@@ -6,6 +6,7 @@ import { announceGitHubConnected, githubService, onGitHubConnectedElsewhere } fr
 import { Alert } from '../../components/Alert'
 import { ConfirmButton } from '../../components/ConfirmButton'
 import { formatDate, initials, timeAgo } from '../../components/format'
+import { Loading } from '../../components/Loading'
 
 /** Requested permissions as a list; granted ones with a check, as in MK3.2. */
 function Permissions({ conn, granted = false }: { conn: GitHubConnection; granted?: boolean }) {
@@ -155,7 +156,7 @@ export default function GitHubTab() {
     [repos, query],
   )
 
-  if (!conn) return <p className="muted">Loading…</p>
+  if (!conn) return <Loading />
 
   const connected = conn.connected && conn.status === 'CONNECTED'
 

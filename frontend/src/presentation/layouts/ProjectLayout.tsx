@@ -7,6 +7,7 @@ import { Alert } from '../components/Alert'
 import { SourceBadges } from '../components/SourceBadges'
 import StartScanDialog from '../components/StartScanDialog'
 import { ProjectContext } from '../../business/hooks/project'
+import { Loading } from '../components/Loading'
 
 const PAGE_NAMES: Record<string, string> = {
   '': 'Dashboard',
@@ -46,7 +47,7 @@ export default function ProjectLayout() {
         <Link to="/projects">Back to projects</Link>
       </div>
     )
-  if (!project) return <div className="content muted">Loading…</div>
+  if (!project) return <div className="content"><Loading /></div>
 
   return (
     <ProjectContext.Provider value={{ project, setProject, refresh, openStartScan: () => setStarting(true) }}>

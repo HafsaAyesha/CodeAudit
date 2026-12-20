@@ -6,6 +6,7 @@ import { findingsService } from '../../../../business/services/findings'
 import type { Analyser } from '../../../../business/entities/projects'
 import { Alert } from '../../../components/Alert'
 import { ANALYSER_SHORT } from '../../../components/scanLabels'
+import { Loading } from '../../../components/Loading'
 
 type Props = {
   projectId: number
@@ -122,7 +123,7 @@ export default function FindingDrawer({
       <div className="drawer-back" onClick={onClose} />
       <aside className="drawer" role="dialog" aria-modal="true" aria-label="Finding details">
         {error && <div className="drawer-b"><Alert kind="error">{error}</Alert></div>}
-        {!d && !error && <div className="drawer-b muted">Loading…</div>}
+        {!d && !error && <div className="drawer-b"><Loading /></div>}
         {d && (
           <>
             <div className="drawer-h">

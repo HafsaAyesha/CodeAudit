@@ -17,6 +17,7 @@ import {
   scanTypeLabel,
 } from '../../components/scanLabels'
 import { useProject } from '../../../business/hooks/project'
+import { Loading } from '../../components/Loading'
 
 const SEVERITIES: Severity[] = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
 const ANALYSERS: Analyser[] = ['STATIC', 'ML', 'ARCHITECTURE', 'SE_STANDARDS']
@@ -35,7 +36,7 @@ export default function DashboardPage() {
   }, [project.id, project.has_active_work])
 
   if (error) return <div className="content"><Alert kind="error">{error}</Alert></div>
-  if (!data) return <div className="content muted">Loading…</div>
+  if (!data) return <div className="content"><Loading /></div>
 
   const base = `/projects/${project.id}`
   const latest = data.latest_scan

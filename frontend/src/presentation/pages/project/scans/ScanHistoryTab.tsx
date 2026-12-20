@@ -6,6 +6,7 @@ import { scansService } from '../../../../business/services/scans'
 import { Alert } from '../../../components/Alert'
 import {
   ANALYSER_SHORT,
+  isVisibleAnalyser,
   STATUS_CLASS,
   STATUS_LABEL,
   formatDateTime,
@@ -14,6 +15,7 @@ import {
   scanTypeLabel,
 } from '../../../components/scanLabels'
 import { useProject } from '../../../../business/hooks/project'
+import { Loading } from '../../../components/Loading'
 
 const TYPES: { label: string; value: HistoryFilter['scan_type'] }[] = [
   { label: 'All', value: undefined },
@@ -75,7 +77,7 @@ export default function ScanHistoryTab() {
         </select>
       </div>
       {error && <Alert kind="error">{error}</Alert>}
-      {scans === null && !error && <p className="muted">Loading…</p>}
+      {scans === null && !error && <Loading />}
       {scans && scans.length === 0 && (
         <div className="card empty" style={{ textAlign: 'center' }}>
           <p className="muted">{filter.scan_type || filter.status ? 'No scans match these filters.' : 'No scans yet.'}</p>
@@ -117,7 +119,7 @@ export default function ScanHistoryTab() {
                     </td>
                     <td className="mono">{revisionLabel(scan)}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>
-                      {scan.selected_analysers.map((a) => (
+                      {scan.selected_analysers.filter(isVisibleAnalyser).map((a) => (
                         <span key={a} className={`badge a-${a.toLowerCase()}`} style={{ marginRight: 4 }}>
                           {ANALYSER_SHORT[a]}
                         </span>

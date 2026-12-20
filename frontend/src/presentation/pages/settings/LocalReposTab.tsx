@@ -7,6 +7,7 @@ import { Alert } from '../../components/Alert'
 import { ConfirmButton } from '../../components/ConfirmButton'
 import { Field } from '../../components/Field'
 import { MAX_UPLOAD_BYTES, formatBytes, formatDate, usedBy } from '../../components/format'
+import { Loading } from '../../components/Loading'
 
 /** Client-side checks before upload (E3.19); the server re-checks everything. */
 function precheck(file: File | null): string | null {
@@ -209,7 +210,7 @@ export default function LocalReposTab() {
         </div>
         {error && <Alert kind="error">{error}</Alert>}
         {repos === null ? (
-          <p className="muted">Loading…</p>
+          <Loading />
         ) : filtered.length === 0 ? (
           <p className="muted">{repos.length ? 'No repositories found' : 'No local repositories yet.'}</p>
         ) : (

@@ -8,6 +8,11 @@ export const ANALYSER_SHORT: Record<Analyser, string> = {
   SE_STANDARDS: 'SE',
 }
 
+/** The analysers the UI offers and shows while it is scoped to M1, M5, M6 and M8. */
+export const VISIBLE_ANALYSERS: readonly Analyser[] = ['STATIC']
+
+export const isVisibleAnalyser = (a: Analyser) => VISIBLE_ANALYSERS.includes(a)
+
 export const ANALYSER_NAME: Record<Analyser, string> = {
   STATIC: 'Static Analysis',
   ML: 'ML Classifier',

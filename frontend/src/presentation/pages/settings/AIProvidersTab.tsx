@@ -4,6 +4,7 @@ import type { Provider, ProviderName, ProvidersOverview } from '../../../busines
 import { providersService } from '../../../business/services/ai'
 import { Alert } from '../../components/Alert'
 import { ConfirmButton } from '../../components/ConfirmButton'
+import { Loading } from '../../components/Loading'
 
 // E3.30: temporary failures (provider unreachable, timeout, rate limit) offer Retry. A rejected
 // key, a used-up quota or an unavailable model needs a different key, so they don't.
@@ -215,7 +216,7 @@ export default function AIProvidersTab() {
   }, [])
 
   if (error) return <Alert kind="error">{error}</Alert>
-  if (!data) return <div className="muted">Loading…</div>
+  if (!data) return <Loading />
   const verified = data.providers.filter((p) => p.status === 'VERIFIED')
   const choice = verified.some((p) => p.provider === picked) ? picked : (data.default_provider ?? '')
 

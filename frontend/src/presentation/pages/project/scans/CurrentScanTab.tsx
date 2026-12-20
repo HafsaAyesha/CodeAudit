@@ -7,6 +7,7 @@ import { scansService } from '../../../../business/services/scans'
 import { Alert } from '../../../components/Alert'
 import {
   ANALYSER_NAME,
+  isVisibleAnalyser,
   ANALYSER_SHORT,
   RUN_LABEL,
   STATUS_CLASS,
@@ -18,6 +19,7 @@ import {
   scanTypeLabel,
 } from '../../../components/scanLabels'
 import { useProject } from '../../../../business/hooks/project'
+import { Loading } from '../../../components/Loading'
 
 export const POLL_MS = 5000
 
@@ -109,7 +111,7 @@ export default function CurrentScanTab() {
     }
   }, [project.id, project.has_active_work, refresh])
 
-  if (scan === undefined) return error ? <Alert kind="error">{error}</Alert> : <p className="muted">Loading…</p>
+  if (scan === undefined) return error ? <Alert kind="error">{error}</Alert> : <Loading />
   if (scan === null)
     return (
       <div className="card empty" style={{ textAlign: 'center' }}>
@@ -217,7 +219,7 @@ export default function CurrentScanTab() {
             </tr>
           </thead>
           <tbody>
-            {scan.analyser_runs.map((run) => {
+            {scan.analyser_runs.filter((run) => isVisibleAnalyser(run.analyser)).map((run) => {
               const [label, cls] = RUN_LABEL[run.status]
               return (
                 <tr key={run.analyser}>
