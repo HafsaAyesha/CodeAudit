@@ -87,35 +87,35 @@ def test_development_and_test_keep_localhost(monkeypatch, environment):
 # ------------------------------------------------ Jobs: a Celery worker, or Vercel Queues
 
 
-def test_jobs_go_to_redis_and_scans_get_30_minutes_off_vercel(monkeypatch):
-    monkeypatch.delenv("VERCEL", raising=False)
-    monkeypatch.delenv("JOB_BROKER_URL", raising=False)
-    monkeypatch.delenv("SCAN_TIME_LIMIT_SECONDS", raising=False)
-    monkeypatch.setenv("REDIS_URL", "redis://r:6379/0")
+def test_off_vercel_a_celery_worker_runs_scans_for_30_minutes(monkeypatch):
+    for name in ("VERCEL", "JOB_RUNNER", "SCAN_TIME_LIMIT_SECONDS"):
+        monkeypatch.delenv(name, raising=False)
     s = Settings()
-    assert s.celery_broker_url == "redis://r:6379/0"
-    assert not s.jobs_on_vercel_queues
+    assert s.job_runner == "celery"
+    assert not s.scans_run_by_request
     assert s.scan_time_limit_seconds == 30 * 60
 
 
-def test_on_vercel_jobs_use_vercel_queues_within_the_function_limit(monkeypatch):
+def test_on_vercel_scans_run_by_request_within_the_function_limit(monkeypatch):
     monkeypatch.setenv("VERCEL", "1")
-    monkeypatch.delenv("JOB_BROKER_URL", raising=False)
+    monkeypatch.delenv("JOB_RUNNER", raising=False)
     monkeypatch.delenv("SCAN_TIME_LIMIT_SECONDS", raising=False)
     s = Settings()
-    assert s.celery_broker_url == "vercel://"
-    assert s.jobs_on_vercel_queues
+    assert s.scans_run_by_request
     assert s.scan_time_limit_seconds == VERCEL_JOB_LIMIT_SECONDS < 300
 
 
-def test_explicit_broker_and_limit_win(monkeypatch):
-    # e.g. a Railway worker later: REDIS_URL's broker, even if VERCEL is set on the API.
+def test_explicit_runner_and_limit_win(monkeypatch):
+    # e.g. a Railway worker later: JOB_RUNNER=celery even though VERCEL is set on the API.
     monkeypatch.setenv("VERCEL", "1")
-    monkeypatch.setenv("JOB_BROKER_URL", "redis://r:6379/1")
+    monkeypatch.setenv("JOB_RUNNER", "celery")
     monkeypatch.setenv("SCAN_TIME_LIMIT_SECONDS", "600")
     s = Settings()
-    assert s.celery_broker_url == "redis://r:6379/1"
+    assert s.job_runner == "celery"
     assert s.scan_time_limit_seconds == 600
+    monkeypatch.setenv("JOB_RUNNER", "cron")
+    with pytest.raises(ValueError):
+        Settings()
 
 
 def test_time_limit_text():

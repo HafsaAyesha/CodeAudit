@@ -58,9 +58,10 @@ class Settings(BaseSettings):
     # Neon sets this next to its pooled DATABASE_URL; empty means use DATABASE_URL.
     database_url_unpooled: str = ""
     redis_url: str = "redis://localhost:6379/0"
-    # Where Celery jobs go. Empty means: Vercel Queues ("vercel://") when running on Vercel,
-    # where jobs run in a queue-triggered function, otherwise REDIS_URL and a celery worker.
-    job_broker_url: str = ""
+    # How queued scans run. "celery": a celery worker takes them from REDIS_URL. "request": no
+    # worker; the app asks the API to run a queued scan (POST .../scans/{n}/run), for hosts
+    # without one. Empty means "request" on Vercel and "celery" elsewhere.
+    job_runner: str = ""
 
     # Comma-separated list of origins allowed to call the API directly (local dev only;
     # in production the frontend proxies /api so requests are same-origin).
@@ -126,8 +127,8 @@ class Settings(BaseSettings):
     # Serverless hosts (Vercel) have no release step: apply migrations when the API starts.
     migrate_on_startup: bool = False
 
-    # CON-2: 30 minutes. On Vercel a job runs in a function capped at 300 seconds (Hobby), so
-    # the limit there is VERCEL_JOB_LIMIT_SECONDS unless SCAN_TIME_LIMIT_SECONDS says otherwise.
+    # CON-2: 30 minutes. A scan run by a request runs in a function capped at 300 seconds on
+    # Vercel Hobby, so the limit there is VERCEL_JOB_LIMIT_SECONDS unless this is set.
     scan_time_limit_seconds: int = 0
     session_idle_minutes: int = 60
 
@@ -145,20 +146,18 @@ class Settings(BaseSettings):
         return bool(os.environ.get("VERCEL"))
 
     @property
-    def celery_broker_url(self) -> str:
-        if self.job_broker_url:
-            return self.job_broker_url
-        return "vercel://" if self.on_vercel else self.redis_url
-
-    @property
-    def jobs_on_vercel_queues(self) -> bool:
-        return self.celery_broker_url.startswith("vercel://")
+    def scans_run_by_request(self) -> bool:
+        return self.job_runner == "request"
 
     @model_validator(mode="after")
-    def _scan_time_limit(self) -> "Settings":
+    def _job_runner(self) -> "Settings":
+        if not self.job_runner:
+            self.job_runner = "request" if self.on_vercel else "celery"
+        if self.job_runner not in ("celery", "request"):
+            raise ValueError("JOB_RUNNER must be 'celery' or 'request'.")
         if self.scan_time_limit_seconds <= 0:
             self.scan_time_limit_seconds = (
-                VERCEL_JOB_LIMIT_SECONDS if self.jobs_on_vercel_queues else 30 * 60
+                VERCEL_JOB_LIMIT_SECONDS if self.scans_run_by_request else 30 * 60
             )
         return self
 

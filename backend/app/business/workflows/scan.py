@@ -130,9 +130,12 @@ def _run_scan(uow: UnitOfWork, scan_id: int, deadline: float | None) -> None:
         return
     index_path_at_start = project.index_path  # compare-and-set guard for saving the index
     config = scan.config_snapshot
+    started = _now()
+    if not scans_repo.claim(uow, scan.id, started):  # another runner started it first
+        uow.rollback()
+        return
     scan.status = "RUNNING"
-    scan.started_at = _now()
-    scans_repo.save(uow, scan)
+    scan.started_at = started
     uow.commit()
 
     def check_time() -> None:

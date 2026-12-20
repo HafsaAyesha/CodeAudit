@@ -13,9 +13,7 @@ VALIDATE_FIXES = "codeaudit.validate_fixes"
 
 settings = get_settings()
 
-# REDIS_URL with a `celery worker` process, or Vercel Queues ("vercel://") on Vercel, where
-# each job runs in a queue-triggered function (app/workers/vercel.py, docs/deployment/vercel.md).
-celery_app = Celery("codeaudit", broker=settings.celery_broker_url)
+celery_app = Celery("codeaudit", broker=settings.redis_url)
 celery_app.conf.update(
     task_acks_late=True,
     worker_prefetch_multiplier=1,
@@ -27,11 +25,6 @@ celery_app.conf.update(
     task_time_limit=settings.scan_time_limit_seconds + 60,
     broker_connection_retry_on_startup=True,
 )
-if settings.jobs_on_vercel_queues:
-    # A delivery stays leased while its function runs (at most 300 seconds), so it is not
-    # handed out a second time mid-run. With acks_late, a function that times out leaves the
-    # message to be redelivered; the workflows ignore a job that is no longer QUEUED.
-    celery_app.conf.broker_transport_options = {"lease_duration": 330}
 
 
 def dispatch(task_name: str, *args: object) -> None:

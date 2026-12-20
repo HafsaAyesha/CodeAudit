@@ -28,22 +28,23 @@ root and deploy. Vercel reads `vercel.json` and builds the frontend.
 Preview deployments use the same rule, so they call the production API. They don't migrate or
 change the database by themselves; they only make the requests a user makes.
 
-## Background jobs without a separate worker
+## Scans without a separate worker
 
-Until the backend moves to Railway, scans, fix generation and fix validation run on Vercel
-itself. Nothing extra needs to be set up or paid for:
+Until the backend moves to Railway, scans run on Vercel itself, with nothing extra to set up
+or pay for:
 
-- On Vercel (the `VERCEL` variable is set), Celery sends jobs to **Vercel Queues**
-  (`vercel://`) instead of Redis. The build turns `app.workers.vercel:app`
-  (`[[tool.vercel.subscribers]]` in `backend/pyproject.toml`) into a private, queue-triggered
-  function. Each job runs in one invocation of it. See
-  [Celery on Vercel](https://vercel.com/docs/frameworks/backend/celery).
-- A function runs for at most 300 seconds on the Hobby plan, so on Vercel the scan and
-  validation limit is 270 seconds instead of 30 minutes (CON-2). A scan that runs longer
-  fails with "Exceeded the 270-second limit."
-- Vercel Queues is in Beta on all plans. The Hobby plan includes the first 1,000,000 queue
-  operations.
+- With `JOB_RUNNER=request` (the default when the `VERCEL` variable is set) starting a scan
+  dispatches nothing. When the app shows a queued scan, it calls
+  `POST /api/projects/{id}/scans/{n}/run`, and the API runs the scan within that request.
+  A single `UPDATE ... WHERE status = 'QUEUED'` claims the scan, so it runs once however many
+  tabs ask. The scan page polls for progress as usual.
+- A Vercel function runs for at most 300 seconds on the Hobby plan, so in this mode the scan
+  limit is 270 seconds instead of 30 minutes (CON-2). A longer scan fails with "Exceeded the
+  270-second limit."
+- A scan nobody opens stays queued until the app shows it. A scan that is never run fails as
+  stale after the limit plus 10 minutes.
+- Fix generation and fix validation still need the Celery worker. They are outside the
+  current UI scope.
 
-Setting `JOB_BROKER_URL` (for example to the Redis URL) or `SCAN_TIME_LIMIT_SECONDS` overrides
-these defaults. When a Railway worker takes over, set `JOB_BROKER_URL` to its Redis URL on the
-API and remove the subscriber from `pyproject.toml`.
+To use a worker instead (Railway), set `JOB_RUNNER=celery` on the API and run the worker
+from [railway.md](railway.md). `SCAN_TIME_LIMIT_SECONDS` overrides the limit in either mode.

@@ -610,3 +610,59 @@ def test_full_scan_with_real_analysers(user_client, inline_real, db):
     # Scanning the same code again changes nothing.
     again = scan(user_client, project_id, ["STATIC", "ARCHITECTURE", "SE_STANDARDS"])
     assert again["summary"]["new"] == 0 and again["summary"]["fixed"] == 0
+
+
+# ------------------------------------------------- no worker: the app asks for the run
+
+
+@pytest.fixture
+def request_runner(monkeypatch, analysers):
+    """A server with no scan worker (JOB_RUNNER=request, as on Vercel)."""
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "job_runner", "request")
+    monkeypatch.setattr(scan_service, "_enqueue", None)
+
+
+def test_without_a_worker_a_queued_scan_runs_when_the_app_asks(user_client, request_runner, db):
+    project_id, _ = upload_project(user_client, {"app/a.py": BAD})
+    started = user_client.post(f"/api/projects/{project_id}/scans", json={"analysers": ["STATIC"]})
+    assert started.status_code == 201
+    assert started.json()["status"] == "QUEUED"  # nothing was dispatched
+
+    ran = user_client.post(f"/api/projects/{project_id}/scans/1/run")
+    assert ran.status_code == 200, ran.text
+    assert ran.json()["status"] == "COMPLETED"
+    assert ran.json()["summary"]["new"] == 1
+
+    # Asking again (a second tab, a reload) does not run it twice.
+    again = user_client.post(f"/api/projects/{project_id}/scans/1/run")
+    assert again.status_code == 200
+    assert again.json()["finished_at"] == ran.json()["finished_at"]
+    assert len(findings(db)) == 1
+
+
+def test_with_a_worker_the_app_cannot_run_scans(user_client, queued):
+    project_id, _ = upload_project(user_client, {"app/a.py": BAD})
+    user_client.post(f"/api/projects/{project_id}/scans", json={"analysers": ["STATIC"]})
+    response = user_client.post(f"/api/projects/{project_id}/scans/1/run")
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "worker_runs_scans"
+
+
+def test_only_one_runner_claims_a_queued_scan(user_client, queued, db):
+    from datetime import UTC, datetime
+
+    from app.persistence.repositories import scans as scans_repo
+
+    project_id, _ = upload_project(user_client, {"app/a.py": BAD})
+    user_client.post(f"/api/projects/{project_id}/scans", json={"analysers": ["STATIC"]})
+    scan_id = db.scalars(select(Scan.id)).one()
+    first, second = new_unit_of_work(), new_unit_of_work()
+    try:
+        assert scans_repo.claim(first, scan_id, datetime.now(UTC)) is True
+        first.commit()
+        assert scans_repo.claim(second, scan_id, datetime.now(UTC)) is False
+    finally:
+        first.close()
+        second.close()
