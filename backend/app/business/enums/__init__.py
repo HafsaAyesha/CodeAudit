@@ -1,7 +1,7 @@
 """Fixed value sets used by business rules and enforced by database CHECK constraints."""
 
 THEMES = ("LIGHT", "DARK", "SYSTEM")
-PROVIDERS = ("GEMINI", "OPENAI", "ANTHROPIC")
+PROVIDERS = ("GEMINI", "OPENAI", "ANTHROPIC", "LOCAL")
 FIX_STATUSES = ("GENERATING", "READY", "REJECTED", "FAILED")
 LLM_OUTCOMES = (
     "SUCCESS",

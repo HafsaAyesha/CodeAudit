@@ -188,7 +188,9 @@ def test_llm_outage_fails_only_what_needs_the_provider(
     calls = outage.calls
     providers = client.get("/api/me/llm-providers")
     assert providers.status_code == 200
-    assert all(p["status"] == "VERIFIED" for p in providers.json()["providers"])
+    assert all(
+        p["status"] == "VERIFIED" for p in providers.json()["providers"] if p["provider"] in KEYS
+    )
 
     assert validate(client, project_id, [ready["id"]]).status_code == 202
     assert latest(client, project_id)["validation"]["status"] == "COMPLETED"

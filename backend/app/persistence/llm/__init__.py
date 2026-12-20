@@ -3,12 +3,13 @@
 from app.persistence.llm.anthropic import AnthropicProvider
 from app.persistence.llm.base import LLMProvider, LLMResponse, ProviderError
 from app.persistence.llm.gemini import GeminiProvider
+from app.persistence.llm.local import LocalProvider
 from app.persistence.llm.openai import OpenAIProvider
 
 _PROVIDERS: dict[str, LLMProvider] = {
-    p.name: p for p in (GeminiProvider(), OpenAIProvider(), AnthropicProvider())
+    p.name: p for p in (GeminiProvider(), OpenAIProvider(), AnthropicProvider(), LocalProvider())
 }
-ORDER = ("GEMINI", "OPENAI", "ANTHROPIC")
+ORDER = ("GEMINI", "OPENAI", "ANTHROPIC", "LOCAL")
 
 
 def get_provider(name: str) -> LLMProvider:
