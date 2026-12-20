@@ -87,4 +87,7 @@ End-to-end tests against the real backend run on an isolated Docker stack with i
 `codeaudit_e2e` database: `cd frontend && npm run e2e:up && npm run test:e2e && npm run e2e:down`.
 See [docs/testing/e2e.md](docs/testing/e2e.md).
 
+Tests are grouped by category (unit, functional, business rules, integration) and module; how to run
+each group is in [docs/testing/README.md](docs/testing/README.md).
+
 CI runs both on every pull request.

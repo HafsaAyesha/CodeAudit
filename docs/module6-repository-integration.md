@@ -48,7 +48,7 @@ modified, added, removed, renamed and excluded files together.
 | ZIP Archive Rejected | FR10.2 | delete the archive and extracted files, return the reason; nothing created, previous version unchanged | `test_m6_uploads.py::test_srs_rejection_cases_return_the_reason_and_store_nothing`, `test_rejected_new_version_changes_nothing` |
 | GitHub Snapshot Requested | FR10.3 | installation token, download at the selected commit, per-job workspace | `test_m6_workspaces.py` snapshot tests; `test_m6_isolation.py`; `test_m6_end_to_end.py::test_github_project_from_scan_to_pull_request` |
 | Local Snapshot Requested | FR10.4 | copy the latest version into a per-job workspace; missing version fails the job | `test_local_snapshot_uses_the_latest_version`, `test_missing_local_archive_fails_with_a_clear_reason` |
-| Revision Comparison Requested | FR10.5 | changes between base and head, classified, excluded files dropped; revision not found fails the scan; no Python change completes without analysis | `tests/unit/test_changes.py`; `test_diff_scans.py`; `test_change_set_feeds_the_incremental_index` |
+| Revision Comparison Requested | FR10.5 | changes between base and head, classified, excluded files dropped; revision not found fails the scan; no Python change completes without analysis | `tests/unit/repository_integration/test_changes.py`; `test_diff_scans.py`; `test_change_set_feeds_the_incremental_index` |
 | GitHub API Error or Rate Limit | FR10.6 | retry once, within the job's time limit; writes only after checking GitHub | `test_github_errors.py`, `test_github_retry.py`, `test_m6_write_retries.py` |
 | GitHub Authorization Invalid | FR10.7 | mark the connection Invalid, fail the job with the reason, ask to authorize again; kept apart from rate limits and temporary failures | `test_github.py` State 3.25 tests; `test_installation_refused_while_scan_queued_fails_the_scan_and_changes_nothing`; `test_github_errors.py` classification |
 | Workflow Ended | FR10.8 | delete the workspace on every outcome; a failed cleanup is logged and retried; uploaded archives stay | `test_m6_workspaces.py`; `test_validation_cancelled_by_a_new_version_still_removes_its_workspace` |
@@ -194,11 +194,11 @@ means GitHub did nothing: wait as for reads, then retry once. A **timeout, netwo
   (for Phase 7B).
 - No business code changed for failures: M7 fails the scan with the message, deliveries leave
   fixes Approved (E9.16), and M13 turns a comment failure into a warning (FR17.9). Tests:
-  `tests/unit/test_github_retry.py` (writes section), `tests/integration/test_m6_write_retries.py`.
+  `tests/unit/repository_integration/test_github_retry.py` (writes section), `tests/outside_scope/integration/test_m6_write_retries.py`.
 
 ## Reliability with GitHub failures (REL-3 to REL-6)
 
-`tests/integration/test_m6_reliability.py` makes GitHub fail during the snapshot, the
+`tests/business_rules/repository_integration/test_m6_reliability.py` makes GitHub fail during the snapshot, the
 comparison of a revisions scan, authorization and after a failed retry. The failed scan is
 saved with its stage, reason and end time (REL-4; the frontend shows it on the next 5-second
 poll, `scans.test.tsx`); earlier scans, finding statuses and settings are unchanged and no
@@ -332,7 +332,7 @@ What is required and what is ours:
 | 409 with no GitHub connection, or a repository the caller's own installation doesn't grant; 422 for another user's upload id (ids are namespaced per user) | Existing responses, accepted because nothing is read, changed or linked |
 | Ownership checks live in the business services (`owned_project`, the per-user local repository and upload lookups), never in a router | Owner-approved architecture (strict four layers) |
 
-Route to test. Tests are in `backend/tests/integration/test_m6_cross_account.py` unless a file
+Route to test. Tests are in `backend/tests/business_rules/repository_integration/test_m6_cross_account.py` unless a file
 is named. Each one checks that the second user is refused and that the first user's data is
 unchanged afterwards. Upload cases run on local and database storage.
 
@@ -384,10 +384,10 @@ returned to the browser). SDS 3.2.1 lists HTTPS for the deployment, and SDS 3.5.
   change. GitHub isn't known to echo tokens; this is an engineering safeguard.
 - **HTTPS (SEC-2).** In production, settings refuse to load unless `FRONTEND_URL`, every
   `CORS_ORIGINS` entry, `GITHUB_API_URL` and `GITHUB_WEB_URL` start with `https://`
-  (`config.py::_https_in_production`, `tests/unit/test_config.py`). Cookies are `Secure` in
+  (`config.py::_https_in_production`, `tests/outside_scope/unit/test_config.py`). Cookies are `Secure` in
   production (`test_cookies_are_secure_in_production`). This is a configuration check; TLS
   versions (CI-1, CI-2) come from the hosts, not our code.
-- **Committed files.** `tests/unit/test_committed_credentials.py` finds no real GitHub token or
+- **Committed files.** `tests/outside_scope/unit/test_committed_credentials.py` finds no real GitHub token or
   private key in tracked files; the test key is generated at run time.
 - **Scope.** M6's GitHub paths only. The LLM provider path of SEC-2 and SEC-4, and passwords and
   LLM keys under SEC-3, belong to M1 and M4.
@@ -401,7 +401,7 @@ Table 2.21 repeats CON-3 for FR10.8 and FR9.9. SDS 3.5 lists temporary worker wo
 isolated per-job folders, and says archives are extracted only after every entry is checked
 to stay inside the target folder.
 
-| Check | Test (`backend/tests/integration/test_m6_isolation.py` unless named) | Classification |
+| Check | Test (`backend/tests/business_rules/repository_integration/test_m6_isolation.py` unless named) | Classification |
 |---|---|---|
 | A hostile local repository (setup.py, conftest.py, site/user customize, `.pth`, package, plugin, and pylint/mypy config with plugins and init hooks) runs nothing during upload, snapshot, M5 indexing and real STATIC | `test_scan_runs_no_repository_code_or_tool_configuration` | SRS requirement (CON-3) |
 | The same during M4 fix validation | `test_validation_runs_no_repository_code` | SRS requirement (CON-3) |
@@ -422,7 +422,7 @@ ARCHITECTURE, SE_STANDARDS and ML analysers, and M4's patch and Pull Request del
 SRS 2.0 Table 2.6 (FR3.7 to FR3.14), Table 2.7 (E3.16), Table 2.10 (FR4.8 to FR4.10), Table
 2.20/2.21 (FR10.7) and SI-1.4; SDS 3.4.1.3 Sequence 3.14 and 3.4.1.4 State 3.25. The
 requirement-to-test table is the module docstring of
-`backend/tests/integration/test_github.py`; every row names a real test.
+`backend/tests/functional/repository_integration/test_github.py`; every row names a real test.
 
 Re-checked on 18 Dec 2026 after Phase 7B. Three gaps were filled, all tests only:
 
@@ -443,7 +443,7 @@ No bug found.
 SRS 2.0 Table 2.6 (FR3.15 to FR3.21), Table 2.10 (FR4.11), Table 2.20 (ZIP Archive
 Received, ZIP Archive Rejected) and Table 2.21 (FR10.1, FR10.2); SDS 3.4.1.1 Activity 3.4,
 3.4.1.3 Sequence 3.15 and 3.5.6 `repository_versions`. The requirement-to-test table is the
-module docstring of `backend/tests/integration/test_local_repositories.py`.
+module docstring of `backend/tests/functional/repository_integration/test_local_repositories.py`.
 
 The limits, kept apart:
 
@@ -505,7 +505,7 @@ after Phase 7B:
   diff-aware scan and a validation use the saved SHA, and a local project uses its latest
   version.
 - **Gap filled.** FR12.3 says "at most", but no test showed that a repository exactly at the
-  limits is analysed. `tests/unit/test_targets.py::test_exactly_at_both_limits_is_accepted`
+  limits is analysed. `tests/outside_scope/unit/test_targets.py::test_exactly_at_both_limits_is_accepted`
   checks both limits and one past each; changing `>` to `>=` in `select_targets()` fails it.
 
 ## Workspace cleanup re-check (M6 Phase 4B)
@@ -520,9 +520,9 @@ job ends"). Re-checked on 18 Dec 2026 after Phase 7B.
 | A scan deletes its workspace on every outcome (completed, snapshot, targets, indexing, analysis, timeout) | SRS requirement (FR10.8) | `test_m6_workspaces.py::test_scan_workspace_is_removed_on_every_outcome` |
 | A fix validation deletes its workspace, completed or failed | SRS requirement (FR10.8) | `test_validation_workspace_is_removed` |
 | Fix generation deletes its workspace, completed or stopped by an error (added 18 Dec 2026) | SRS requirement (FR10.8) | `test_fix_generation_workspace_is_removed`; `test_m6_snapshot_split.py::test_limit_failure_still_cleans_the_workspace_for_fix_generation` |
-| A failed cleanup is logged and retried once | SRS requirement (Table 2.20) | `tests/unit/test_workspace.py` remove_tree tests; `test_failed_first_cleanup_is_retried_and_the_scan_keeps_its_status` |
+| A failed cleanup is logged and retried once | SRS requirement (Table 2.20) | `tests/unit/repository_integration/test_workspace.py` remove_tree tests; `test_failed_first_cleanup_is_retried_and_the_scan_keeps_its_status` |
 | A cleanup failure never changes the job's result | Our policy | `test_cleanup_that_keeps_failing_never_changes_the_scan_result` |
-| The start-up sweep deletes `WORKSPACE_DIR` folders older than 45 minutes | Engineering safeguard (FR12.7's 30 minutes plus a margin); not a replacement for FR10.8 | `tests/unit/test_workspace.py` sweep tests |
+| The start-up sweep deletes `WORKSPACE_DIR` folders older than 45 minutes | Engineering safeguard (FR12.7's 30 minutes plus a margin); not a replacement for FR10.8 | `tests/unit/repository_integration/test_workspace.py` sweep tests |
 
 **Gap filled.** Fix generation (M4) makes its own snapshot, but only its limit-failure path had
 a cleanup test. The new test covers a completed generation and one stopped by an indexing error;
@@ -541,7 +541,7 @@ FR17.9 (M13); Section 2.7.1 REL-3 to REL-6. Re-checked on 18 Dec 2026 after Phas
 
 | Behaviour | Classification | Tests |
 |---|---|---|
-| A write is retried at most once: a confirmed rate limit after the wait, an ambiguous failure only after GitHub shows nothing was made | SRS requirement (FR10.6) for the retry; checking first is our safeguard against duplicates | `tests/unit/test_github_retry.py` |
+| A write is retried at most once: a confirmed rate limit after the wait, an ambiguous failure only after GitHub shows nothing was made | SRS requirement (FR10.6) for the retry; checking first is our safeguard against duplicates | `tests/unit/repository_integration/test_github_retry.py` |
 | Only a branch, PR, review or comment that is provably ours is reused (`_our_branch`, `_our_pull`, `_our_review`, `_our_comment`; the hidden `codeaudit-scan:{id}` marker comes from M13) | Engineering safeguard; FR9.16 ("never pushes to an existing branch") | `test_github_retry.py`; `test_m6_write_retries.py` |
 | An existing branch is refused before any write | SRS requirement (FR9.15) | `test_pre_existing_branch_is_refused_before_any_write` |
 | A failed delivery leaves fixes Approved; a reconciled PR gives one Delivery | M4 contract with M6 | `test_delivery_failure_leaves_fixes_approved`, `test_reconciled_pr_gives_exactly_one_delivery` |
@@ -570,7 +570,7 @@ project's branch"), FR6.12 ("Base and head must differ and exist"), FR6.13; LI-7
 | Behaviour | Classification | Tests |
 |---|---|---|
 | Only open Pull Requests on the project's branch are listed; M6 checks the connection and repository access | SRS requirement (FR6.11); M6 serving M7 is the SDS module split | `test_pr_list_shows_only_open_prs_on_the_project_branch`, `test_pr_list_needs_a_github_project_and_a_valid_connection`; `test_m6_boundaries.py::test_scans_service_does_not_list_pull_requests_itself` |
-| Open Pull Requests past GitHub's first page of 100 are listed (added 18 Dec 2026) | SRS requirement (FR6.11) | `tests/unit/test_github_pull_list.py` |
+| Open Pull Requests past GitHub's first page of 100 are listed (added 18 Dec 2026) | SRS requirement (FR6.11) | `tests/unit/repository_integration/test_github_pull_list.py` |
 | Listing stops after 5 pages (500 Pull Requests) | Engineering safeguard, not an SRS limit | `test_listing_stops_after_five_pages` |
 | A closed PR or one on another base is refused at start | SRS requirement (FR6.11, FR6.13) | `test_closed_pr_or_other_base_is_refused_at_start` |
 | Base and head must exist and resolve to different commits; no scan row otherwise | SRS requirement (FR6.12) | `test_revisions_must_resolve_to_different_commits`, `test_missing_base_or_head_is_refused`, `test_missing_revision_creates_no_scan` |
@@ -594,15 +594,15 @@ FR9.19; FR18.6, FR18.7. Re-checked on 18 Dec 2026 after Phase 7B.
 
 Every test the three prompts name exists and passes, with one exception that was never added
 on purpose: 7B's `test_retry_after_timeout_creates_one_pull_request` is the same case as 5B's
-`tests/unit/test_github_retry.py::test_pr_open_timeout_where_the_pr_exists_makes_no_second_pr`
+`tests/unit/repository_integration/test_github_retry.py::test_pr_open_timeout_where_the_pr_exists_makes_no_second_pr`
 (one PR POST, the found PR's number and URL returned), as the 7B prompt allowed.
 
 | Behaviour | Classification | Tests |
 |---|---|---|
-| All four statuses and `previous_path`; exclusions follow the rename table; one compare request; 300 or more files fails the scan | SRS requirement (FR10.5); the 300-file rule is GitHub's API limit | `tests/unit/test_changes.py`; `test_too_many_changed_files_fails_the_scan` |
+| All four statuses and `previous_path`; exclusions follow the rename table; one compare request; 300 or more files fails the scan | SRS requirement (FR10.5); the 300-file rule is GitHub's API limit | `tests/unit/repository_integration/test_changes.py`; `test_too_many_changed_files_fails_the_scan` |
 | Only added, modified and renamed Python files are analysed, with the whole repository as context | SRS requirement (FR6.13) | `test_only_added_modified_and_renamed_python_files_are_analysed`, `test_diff_scan_still_has_the_whole_repository_as_context` |
 | Only Open findings on a changed line, not already posted, are commented; full and revision scans never post | SRS requirement (FR5.22, FR17.8) | the comment tests in `test_diff_scans.py` |
-| A changed file whose diff GitHub leaves out (too large, or a pure rename) is analysed, but none of its findings is commented; a `PR_COMMENTS_SKIPPED` warning says why (added 18 Dec 2026) | SRS requirement (FR17.8, FR6.13); the warning is the owner's decision | `test_changed_file_without_a_patch_is_analysed_and_skipped_with_a_warning`, `test_skipped_and_posted_findings_in_one_scan`; `tests/unit/test_changes.py::test_a_file_without_a_patch_is_marked_as_lines_unknown`, `test_skipped_warning_names_up_to_three_files` |
+| A changed file whose diff GitHub leaves out (too large, or a pure rename) is analysed, but none of its findings is commented; a `PR_COMMENTS_SKIPPED` warning says why (added 18 Dec 2026) | SRS requirement (FR17.8, FR6.13); the warning is the owner's decision | `test_changed_file_without_a_patch_is_analysed_and_skipped_with_a_warning`, `test_skipped_and_posted_findings_in_one_scan`; `tests/unit/repository_integration/test_changes.py::test_a_file_without_a_patch_is_marked_as_lines_unknown`, `test_skipped_warning_names_up_to_three_files` |
 | A failed comment is a warning and changes no status | SRS requirement (FR17.9) | `test_comment_failure_changes_no_finding_status`, `test_invalid_connection_gives_a_warning_not_a_failure` |
 | Fix delivery: branch from the scanned commit, existing branch refused before any write, PR number and link, nothing saved on failure, local patch only of approved fixes against the scanned version | SRS requirement (FR9.15 to FR9.19, FR18.6, FR18.7) | `test_validation.py` delivery tests; Vitest `fixes.test.tsx` (PR link, "git apply") |
 | Only M13 selects and saves PR comments; only M4 saves deliveries | SDS module split | `test_m6_boundaries.py::test_only_m13_selects_and_saves_pr_comments`, `test_only_m4_saves_deliveries` |

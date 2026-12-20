@@ -76,15 +76,19 @@ uniquely named users.
 
 ## Tests
 
-| File | Workflow |
+The specs are grouped by module under `tests/e2e/`; `support/`, `fixtures/` and `global-setup.ts`
+stay where they were. `npm run test:e2e` runs all of them; `npm run test:e2e:scope` leaves out
+E2E-04, and `npx playwright test tests/e2e/<module>` runs one module's specs.
+
+| File (under `tests/e2e/`) | Workflow |
 |---|---|
-| `app.spec.ts` | Smoke: the frontend reaches the real API through the Vite proxy; signed-out users are sent to login |
-| `e2e-01-authentication.spec.ts` | Register, wrong password, log in, log out, protected pages redirect to login |
-| `e2e-02-repository-upload.spec.ts` | A ZIP without Python is rejected; a valid ZIP is uploaded and listed |
-| `e2e-03-scan-and-findings.spec.ts` | Create a project, run a real full scan, dashboard, findings, finding details |
-| `e2e-04-triage-and-export.spec.ts` | Ignore, Ignored filter, Reopen, CSV export |
-| `e2e-05-version-comparison.spec.ts` | Upload version 2, rescan, fixed finding marked Fixed, others stay Open |
-| `e2e-06-rule-configuration.spec.ts` | Disable CA-SEC-001, rescan, the rule no longer reports |
+| `authentication/app.spec.ts` | Smoke: the frontend reaches the real API through the Vite proxy; signed-out users are sent to login |
+| `authentication/e2e-01-authentication.spec.ts` | Register, wrong password, log in, log out, protected pages redirect to login |
+| `repository_integration/e2e-02-repository-upload.spec.ts` | A ZIP without Python is rejected; a valid ZIP is uploaded and listed |
+| `static_analysis/e2e-03-scan-and-findings.spec.ts` | Create a project, run a real full scan, dashboard, findings, finding details |
+| `outside_scope/e2e-04-triage-and-export.spec.ts` | Ignore, Ignored filter, Reopen, CSV export. Outside the 30% four-module scope (M3/M13); tagged `@outside-30-scope` |
+| `repository_integration/e2e-05-version-comparison.spec.ts` | Upload version 2, rescan, fixed finding marked Fixed, others stay Open |
+| `static_analysis/e2e-06-rule-configuration.spec.ts` | Disable CA-SEC-001, rescan, the rule no longer reports |
 
 Reports: `npx playwright show-report` opens `playwright-report/`. Failed tests keep a screenshot,
 a trace and a video under `test-results/`.

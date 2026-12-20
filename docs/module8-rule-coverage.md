@@ -5,7 +5,7 @@ Every approved Module 8 rule has at least one positive and one negative test thr
 are controlled code written for the tests. Nothing is imported or run, no secret is real and
 nothing is sent over the network.
 
-The matrix cases are in `backend/tests/unit/test_static_rule_matrix.py` (`CASES`). Each rule's
+The matrix cases are in `backend/tests/unit/static_analysis/test_static_rule_matrix.py` (`CASES`). Each rule's
 positive file is `pkg/pos_<rule>.py` and its negative file is `pkg/neg_<rule>.py`.
 `test_matrix_document_lists_every_rule` checks that this table lists the 24 rules in
 catalogue order, with the catalogue name and severity.
@@ -19,11 +19,11 @@ catalogue order, with the catalogue name and severity.
 | Clean example gives no finding of any rule | `test_negative_case_gives_no_finding`, `test_only_the_positive_files_have_findings` |
 | Rule enablement: each rule is disabled in one run and enabled in another | `test_disabling_a_rule_removes_only_its_findings`, `test_with_every_rule_disabled_no_tool_runs_and_nothing_is_reported` |
 | Supporting tool fails (error exit or malformed output): the whole run fails, so no partial result is used | `test_a_failing_tool_fails_the_whole_run` (4 tools x 2 failure kinds) |
-| A file Bandit or Pylint could not analyse is not covered (SKIPPED), so its findings are never marked Fixed; empty or malformed output fails the run | `tests/integration/test_static_unanalysed_files.py`, `tests/integration/test_static_tool_output.py` |
+| A file Bandit or Pylint could not analyse is not covered (SKIPPED), so its findings are never marked Fixed; empty or malformed output fails the run | `tests/functional/static_analysis/test_static_unanalysed_files.py`, `tests/functional/static_analysis/test_static_tool_output.py` |
 | A broken tool is not run when every rule it supports is disabled | `test_a_failing_tool_is_not_run_when_its_rules_are_disabled` |
-| End to end: stored finding and API show the catalogue category, severity, location and message; negatives store nothing | `tests/integration/test_static_pipeline.py::test_every_rule_through_the_pipeline_and_api` |
+| End to end: stored finding and API show the catalogue category, severity, location and message; negatives store nothing | `tests/integration/static_analysis/test_static_pipeline.py::test_every_rule_through_the_pipeline_and_api` |
 | Real-tool mapping of every Pylint code (7) and mypy code (6) | `test_each_pylint_code_maps_to_its_rule`, `test_each_mypy_code_maps_to_ca_bug_005` |
-| Real-tool mapping of every Bandit code (15) | `tests/unit/test_bandit_roles.py` (9 confirm-only codes), `test_static_engine.py::test_independent_bandit_codes_*` (6 tier-2 codes) |
+| Real-tool mapping of every Bandit code (15) | `tests/business_rules/static_analysis/test_bandit_roles.py` (9 confirm-only codes), `test_static_engine.py::test_independent_bandit_codes_*` (6 tier-2 codes) |
 | Real-tool mapping of every detect-secrets family (17) | `test_static_engine.py::test_each_detect_secrets_family_is_found_and_masked` |
 | An analyser failure in the scan pipeline keeps earlier findings open | `test_static_pipeline.py::test_failed_static_run_does_not_fix_old_findings` |
 
