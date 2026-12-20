@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.business.entities import AnalyserRun, Scan, ScanAnalyserCoverage
 from app.business.enums import ACTIVE_SCAN_STATUSES
@@ -29,6 +29,17 @@ def add(uow: UnitOfWork, scan: Scan, analysers: list[str]) -> Scan:
     for a in analysers:
         base.add(uow, AnalyserRun(scan_id=scan.id, analyser=a, status="NOT_RUN"))
     return scan
+
+
+def claim(uow: UnitOfWork, scan_id: int, started_at: datetime) -> bool:
+    """QUEUED -> RUNNING in one statement, so only one runner ever starts a scan."""
+    result = orm(uow).execute(
+        update(M.Scan)
+        .where(M.Scan.id == scan_id, M.Scan.status == "QUEUED")
+        .values(status="RUNNING", started_at=started_at)
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount == 1
 
 
 def save(uow: UnitOfWork, scan: Scan) -> Scan:

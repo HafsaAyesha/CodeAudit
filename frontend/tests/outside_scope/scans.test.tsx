@@ -1,5 +1,5 @@
 // Outside the 30% scope: Module 7 Scan Orchestrator pages. Moved from src/presentation/pages/project/scans/scans.test.tsx.
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,7 +16,7 @@ vi.mock('../../src/persistence/api/endpoints/projects', () => ({ projectsApi: { 
 vi.mock('../../src/persistence/api/endpoints/repositories', () => ({ githubApi: { branches: vi.fn() } }))
 vi.mock('../../src/persistence/api/endpoints/scans', async (orig) => ({
   ...(await orig<typeof import('../../src/persistence/api/endpoints/scans')>()),
-  scansApi: { options: vi.fn(), start: vi.fn(), current: vi.fn(), history: vi.fn(), pullRequests: vi.fn() },
+  scansApi: { options: vi.fn(), start: vi.fn(), run: vi.fn(), current: vi.fn(), history: vi.fn(), pullRequests: vi.fn() },
 }))
 
 const project: Project = {
@@ -86,6 +86,7 @@ beforeEach(() => {
   vi.mocked(scansApi.options).mockResolvedValue(options)
   vi.mocked(scansApi.current).mockResolvedValue(null)
   vi.mocked(scansApi.history).mockResolvedValue([])
+  vi.mocked(scansApi.run).mockRejectedValue(new Error('409: a worker runs scans'))
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -128,6 +129,9 @@ describe('Start scan dialog (MK6.2)', () => {
     await within(dialog).findByRole('checkbox', { name: /Static Analysis/ })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Start Scan' }))
     expect(scansApi.start).toHaveBeenCalledWith(7, { scan_type: 'FULL', analysers: ['STATIC'] })
+    // The queued scan is handed to the server to run, once (a server with a worker answers 409).
+    await waitFor(() => expect(scansApi.run).toHaveBeenCalledWith(7, 1))
+    expect(scansApi.run).toHaveBeenCalledTimes(1)
     expect(await screen.findByRole('heading', { name: /Scan #1 · Full/ })).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Start Scan' })).toBeDisabled()

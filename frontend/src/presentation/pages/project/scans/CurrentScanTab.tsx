@@ -78,6 +78,7 @@ export default function CurrentScanTab() {
   const [scan, setScan] = useState<Scan | null | undefined>(undefined)
   const [error, setError] = useState<string | null>(null)
   const wasActive = useRef(false)
+  const runRequested = useRef(new Set<number>())
   const active = isActive(scan)
   const now = useNow(active)
 
@@ -110,6 +111,16 @@ export default function CurrentScanTab() {
       clearTimeout(timer)
     }
   }, [project.id, project.has_active_work, refresh])
+
+  // A server with no scan worker runs a queued scan when the app asks (once per scan). Where a
+  // worker runs scans the server answers 409, which is ignored; polling shows the progress.
+  const queuedId = scan?.status === 'QUEUED' ? scan.id : null
+  const queuedNumber = scan?.scan_number
+  useEffect(() => {
+    if (queuedId === null || queuedNumber === undefined || runRequested.current.has(queuedId)) return
+    runRequested.current.add(queuedId)
+    scansService.run(project.id, queuedNumber).catch(() => undefined)
+  }, [queuedId, queuedNumber, project.id])
 
   if (scan === undefined) return error ? <Alert kind="error">{error}</Alert> : <Loading />
   if (scan === null)

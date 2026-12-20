@@ -75,6 +75,21 @@ def get_scan(
     return scan_out(scan_service.by_number(uow, project, scan_number))
 
 
+@router.post("/scans/{scan_number}/run", response_model=ScanOut)
+def run_scan(
+    project_id: int,
+    scan_number: int,
+    user: User = Depends(current_user),
+    uow: UnitOfWork = Depends(get_uow),
+):
+    """Run a queued scan in this request, on a server with no scan worker (JOB_RUNNER=request).
+
+    Returns when the scan has ended (at most the scan time limit). 409 where a worker runs
+    scans. A scan that has already started is returned as it is."""
+    project = owned_project(uow, user, project_id)
+    return scan_out(scan_service.run_queued(uow, project, scan_number))
+
+
 @router.get("/pull-requests", response_model=list[PullRequestOut])
 def pull_requests(
     project_id: int, user: User = Depends(current_user), uow: UnitOfWork = Depends(get_uow)

@@ -1,5 +1,6 @@
 """Creating and querying scans (FR6.9 to FR6.14, FR7, FR12.1)."""
 
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -9,6 +10,7 @@ from app.business.rules.catalogue import ANALYSER_NAMES, ANALYSERS, SEVERITIES
 from app.business.rules.registry import availability, get_analyser
 from app.business.services.repositories import github_connections as github_connections_service
 from app.business.transactions import UnitOfWork
+from app.business.workflows import scan as scan_workflow
 from app.core.config import get_settings
 from app.persistence.github import client as github
 from app.persistence.redis import jobs
@@ -25,6 +27,8 @@ def enqueue(scan_id: int) -> None:
     if _enqueue is not None:
         _enqueue(scan_id)
         return
+    if get_settings().scans_run_by_request:
+        return  # no worker: the app asks for the run (run_queued)
     jobs.dispatch(jobs.RUN_SCAN, scan_id)
 
 
@@ -301,6 +305,28 @@ def start_scan(
         require_github_repository(uow, project)  # FR3.11, checked again in the worker
     scan = create_scan(uow, project, analysers, diff)
     enqueue(scan.id)
+    fresh = scans_repo.get(uow, scan.id)
+    assert fresh is not None
+    return scan_view(uow, fresh)
+
+
+def run_queued(uow: UnitOfWork, project: Project, scan_number: int) -> ScanView:
+    """Run a queued scan within this request, where there is no worker (JOB_RUNNER=request).
+
+    The app calls this once it shows a queued scan. Only one call starts the scan (the claim
+    in the workflow); later calls, and calls for a scan that has started, return it as it is.
+    """
+    if not get_settings().scans_run_by_request:
+        raise BusinessError(
+            ErrorKind.CONFLICT, "worker_runs_scans", "Scans are run by the worker on this server."
+        )
+    scan = scans_repo.by_number(uow, project.id, scan_number)
+    if scan is None:
+        raise BusinessError(ErrorKind.NOT_FOUND, "not_found", "Scan not found.")
+    if scan.status == "QUEUED":
+        deadline = time.monotonic() + get_settings().scan_time_limit_seconds
+        scan_workflow.run_scan(uow, scan.id, deadline=deadline)
+        uow.commit()
     fresh = scans_repo.get(uow, scan.id)
     assert fresh is not None
     return scan_view(uow, fresh)
