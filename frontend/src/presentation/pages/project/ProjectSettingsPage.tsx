@@ -8,6 +8,7 @@ import ArchitectureTab from './settings/ArchitectureTab'
 import ExclusionsTab from './settings/ExclusionsTab'
 import RulesTab from './settings/RulesTab'
 import ThresholdsTab from './settings/ThresholdsTab'
+import { Loading } from '../../components/Loading'
 
 const TABS = ['Architecture', 'Analysis Rules', 'Quality Thresholds', 'Exclusions and PR Comments'] as const
 type Tab = (typeof TABS)[number]
@@ -104,7 +105,7 @@ export default function ProjectSettingsPage() {
           return <ExclusionsTab key={key} {...props} />
         })()
       ) : (
-        !error && <p className="muted">Loading…</p>
+        !error && <Loading />
       )}
     </div>
   )

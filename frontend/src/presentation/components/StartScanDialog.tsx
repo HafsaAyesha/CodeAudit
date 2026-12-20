@@ -5,8 +5,9 @@ import { githubService } from '../../business/services/repositories'
 import type { PullRequest, Scan, ScanOptions, StartScan } from '../../business/entities/scans'
 import { scansService } from '../../business/services/scans'
 import { formatDate } from './format'
-import { ANALYSER_SHORT } from './scanLabels'
+import { ANALYSER_SHORT, isVisibleAnalyser } from './scanLabels'
 import { Alert } from './Alert'
+import { Loading } from './Loading'
 
 type Props = { project: Project; onClose: () => void; onStarted: (scan: Scan) => void }
 
@@ -30,8 +31,8 @@ export default function StartScanDialog({ project, onClose, onStarted }: Props) 
       .options(project.id)
       .then((o) => {
         setOptions(o)
-        // E6.5: every enabled analyser that can run here is ticked.
-        setSelected(o.analysers.filter((a) => a.enabled && a.available).map((a) => a.id))
+        // E6.5: every enabled analyser that can run here is ticked; hidden analysers are never sent.
+        setSelected(o.analysers.filter((a) => a.enabled && a.available && isVisibleAnalyser(a.id)).map((a) => a.id))
       })
       .catch((err) => setError(errorDetail(err).message))
   }, [project.id])
@@ -59,7 +60,7 @@ export default function StartScanDialog({ project, onClose, onStarted }: Props) 
         .catch(() => setBranches([]))
   }, [type, pulls, pullsError, project.id, project.github_repo_full_name])
 
-  const shown = options?.analysers.filter((a) => a.enabled) ?? []
+  const shown = options?.analysers.filter((a) => a.enabled && isVisibleAnalyser(a.id)) ?? []
   const none = options !== null && selected.length === 0
   const sameRevs = type === 'DIFF_AWARE' && mode === 'REVISIONS' && !!base.trim() && base.trim() === head.trim()
   const diffIncomplete =
@@ -100,7 +101,7 @@ export default function StartScanDialog({ project, onClose, onStarted }: Props) 
         </div>
         <div className="modal-b">
           {error && <Alert kind="error">{error}</Alert>}
-          {!options && !error && <p className="muted">Loading…</p>}
+          {!options && !error && <Loading className="inline" />}
           {options && (
             <>
               <div className="row" style={{ alignItems: 'flex-start', gap: 24 }}>
@@ -204,8 +205,6 @@ export default function StartScanDialog({ project, onClose, onStarted }: Props) 
                   <label
                     key={a.id}
                     className={`row mod-opt${a.available ? '' : ' off'}`}
-                    // Only the Static Analysis Engine (M8) option is shown while the UI is scoped to M1, M5, M6 and M8.
-                    hidden={a.id !== 'STATIC'}
                     title={a.unavailable_reason ?? undefined}
                   >
                     <input

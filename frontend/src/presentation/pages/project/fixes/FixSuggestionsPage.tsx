@@ -7,6 +7,7 @@ import { errorDetail } from '../../../../business/services/errors'
 import { Alert } from '../../../components/Alert'
 import { sideBySide, type DiffCell } from '../../../../business/rules/diff'
 import { useProject } from '../../../../business/hooks/project'
+import { Loading } from '../../../components/Loading'
 
 const POLL_MS = 3000
 const STATUS: Record<FixStatus, [string, string]> = {
@@ -249,7 +250,7 @@ export default function FixSuggestionsPage() {
         </span>
       </div>
       {error && <Alert kind="error">{error}</Alert>}
-      {!data && !error && <p className="muted">Loading…</p>}
+      {!data && !error && <Loading />}
       {data && !data.scan_is_current && data.items.length > 0 && (
         <Alert kind="info">A new version was uploaded. Scan it to request fixes for the current code.</Alert>
       )}

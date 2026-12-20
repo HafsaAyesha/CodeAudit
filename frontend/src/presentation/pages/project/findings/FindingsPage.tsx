@@ -15,6 +15,7 @@ import { ANALYSER_SHORT, formatDateTime } from '../../../components/scanLabels'
 import { useProject } from '../../../../business/hooks/project'
 import ExportMenu from './ExportMenu'
 import FindingDrawer from './FindingDrawer'
+import { Loading } from '../../../components/Loading'
 
 const SEVERITIES: Severity[] = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
 const STATUSES: FindingStatus[] = ['OPEN', 'IGNORED', 'FIXED']
@@ -178,7 +179,7 @@ export default function FindingsPage() {
         </div>
       </div>
     )
-  if (!page) return <div className="content">{error ? <Alert kind="error">{error.message}</Alert> : <p className="muted">Loading…</p>}</div>
+  if (!page) return <div className="content">{error ? <Alert kind="error">{error.message}</Alert> : <Loading />}</div>
 
   const items = page.items
   const chosen = items.filter((i) => selected.has(i.id))

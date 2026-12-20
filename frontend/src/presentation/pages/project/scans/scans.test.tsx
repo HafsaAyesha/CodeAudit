@@ -41,7 +41,7 @@ const options: ScanOptions = {
 function makeScan(over: Partial<Scan> = {}): Scan {
   return {
     id: 1, diff: null, scan_number: 1, scan_type: 'FULL', diff_mode: null, pr_number: null, base_revision: null,
-    head_revision: 'v2', source_context: 'local:3', selected_analysers: ['STATIC', 'ARCHITECTURE'],
+    head_revision: 'v2', source_context: 'local:3', selected_analysers: ['STATIC'],
     status: 'RUNNING', current_stage: 'ANALYSING', failure_reason: null, warnings: [],
     changed_file_count: null, summary: null, queued_at: '2026-10-20T10:00:00Z',
     started_at: '2026-10-20T10:00:01Z', finished_at: null,
@@ -97,18 +97,16 @@ describe('Start scan dialog (MK6.2)', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Start Scan' }))
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByRole('checkbox', { name: /Static Analysis/ })).toBeChecked()
-    // Only the Static Analysis Engine (M8) option is visible; the others stay mounted but hidden.
-    expect(within(dialog).queryByRole('checkbox', { name: /ML Classifier/ })).not.toBeInTheDocument()
-    expect(within(dialog).getByLabelText(/ML Classifier/)).toBeDisabled()
-    expect(within(dialog).getByLabelText(/ML Classifier/)).not.toBeVisible()
-    expect(within(dialog).getByLabelText(/Architecture/)).not.toBeVisible()
-    expect(within(dialog).getByText('No trained model is installed.')).not.toBeVisible()
+    // Only the Static Analysis Engine (M8) is offered while the UI is scoped to M1, M5, M6 and M8.
+    expect(within(dialog).getAllByRole('checkbox')).toHaveLength(1)
+    expect(within(dialog).queryByText(/ML Classifier/)).not.toBeInTheDocument()
+    expect(within(dialog).queryByText(/Architecture/)).not.toBeInTheDocument()
     expect(within(dialog).queryByText('SE Standards')).not.toBeInTheDocument()
     // Local projects: Full only (E6.5).
     expect(within(dialog).queryByRole('button', { name: 'Diff-aware' })).not.toBeInTheDocument()
     expect(within(dialog).getByText(/available for GitHub projects only/)).toBeInTheDocument()
-    // E6.9: architecture with no layers.
-    expect(within(dialog).getByText('Only module dependency cycles will be checked.')).not.toBeVisible()
+    // E6.9 does not apply: Architecture is not offered, so the no-layers note is not shown.
+    expect(within(dialog).queryByText('Only module dependency cycles will be checked.')).not.toBeInTheDocument()
   })
 
   it('requires at least one module (E6.8)', async () => {
@@ -116,7 +114,6 @@ describe('Start scan dialog (MK6.2)', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Start Scan' }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.click(await within(dialog).findByRole('checkbox', { name: /Static Analysis/ }))
-    await userEvent.click(within(dialog).getByLabelText(/Architecture/))
     expect(within(dialog).getByText('Select at least one analysis module.')).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Start Scan' })).toBeDisabled()
   })
@@ -129,7 +126,7 @@ describe('Start scan dialog (MK6.2)', () => {
     const dialog = await screen.findByRole('dialog')
     await within(dialog).findByRole('checkbox', { name: /Static Analysis/ })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Start Scan' }))
-    expect(scansApi.start).toHaveBeenCalledWith(7, { scan_type: 'FULL', analysers: ['STATIC', 'ARCHITECTURE'] })
+    expect(scansApi.start).toHaveBeenCalledWith(7, { scan_type: 'FULL', analysers: ['STATIC'] })
     expect(await screen.findByRole('heading', { name: /Scan #1 · Full/ })).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Start Scan' })).toBeDisabled()
@@ -177,7 +174,7 @@ describe('Diff-aware scans (MK6.2)', () => {
     expect(within(dialog).getByText('PR comments will be posted for this Pull Request.')).toBeInTheDocument()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Start Scan' }))
     expect(scansApi.start).toHaveBeenCalledWith(7, {
-      scan_type: 'DIFF_AWARE', analysers: ['STATIC', 'ARCHITECTURE'], diff_mode: 'PULL_REQUEST', pr_number: 42,
+      scan_type: 'DIFF_AWARE', analysers: ['STATIC'], diff_mode: 'PULL_REQUEST', pr_number: 42,
     })
   })
 
@@ -201,7 +198,7 @@ describe('Diff-aware scans (MK6.2)', () => {
     await userEvent.type(head, 'feature/refunds')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Start Scan' }))
     expect(scansApi.start).toHaveBeenCalledWith(7, {
-      scan_type: 'DIFF_AWARE', analysers: ['STATIC', 'ARCHITECTURE'], diff_mode: 'REVISIONS', base: 'main', head: 'feature/refunds',
+      scan_type: 'DIFF_AWARE', analysers: ['STATIC'], diff_mode: 'REVISIONS', base: 'main', head: 'feature/refunds',
     })
   })
 })
@@ -225,7 +222,9 @@ describe('Current scan (MK7.1)', () => {
     expect(await screen.findByText('Completed with warnings')).toBeInTheDocument()
     expect(screen.getByText('Warnings (1)')).toBeInTheDocument()
     expect(screen.getByText('app/x.py could not be parsed (line 3).')).toBeInTheDocument()
-    expect(screen.getByText('Failed')).toBeInTheDocument()
+    // Hidden analysers (here Architecture, which failed) are left out of the table.
+    expect(screen.queryByText('Architecture Conformance')).not.toBeInTheDocument()
+    expect(screen.queryByText('Failed')).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'View Findings' })).toHaveAttribute('href', '/projects/7/findings?scan=1')
     expect(projectsApi.get).toHaveBeenCalledTimes(2) // header refreshed when the scan ended
   })

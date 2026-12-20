@@ -6,6 +6,7 @@ import { errorDetail } from '../../../../business/services/errors'
 import { downloadBlob } from '../../../components/download'
 import { Alert } from '../../../components/Alert'
 import { useProject } from '../../../../business/hooks/project'
+import { Loading } from '../../../components/Loading'
 
 const POLL_MS = 3000
 const STEPS = [
@@ -403,7 +404,7 @@ export default function ValidationPage() {
         </span>
       </div>
       {error && <Alert kind="error">{error}</Alert>}
-      {!state && !error && <p className="muted">Loading…</p>}
+      {!state && !error && <Loading />}
       {state && !v && (
         <div className="card empty" style={{ textAlign: 'center' }}>
           <p className="muted">

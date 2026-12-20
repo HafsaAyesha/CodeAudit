@@ -8,6 +8,7 @@ import { Alert } from '../../components/Alert'
 import { ConfirmButton } from '../../components/ConfirmButton'
 import { SourceBadges } from '../../components/SourceBadges'
 import { formatDate } from '../../components/format'
+import { Loading } from '../../components/Loading'
 
 const SEVERITIES: Severity[] = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
 
@@ -109,7 +110,7 @@ export default function ProjectsPage() {
         </div>
         {error && <Alert kind="error">{error}</Alert>}
         {projects === null ? (
-          <p className="muted">Loading…</p>
+          <Loading />
         ) : projects.length === 0 ? (
           <div className="card center empty">
             <h3>You have no projects yet</h3>
