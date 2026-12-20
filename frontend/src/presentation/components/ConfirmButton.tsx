@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
-/** A button that asks "Are you sure?" inline before running a destructive action. */
+/** A button that asks "Are you sure?" before running a destructive action: inline, or in a
+ * small pop-up dialog with `dialog`. */
 export function ConfirmButton({
   label,
   confirmLabel,
@@ -9,6 +10,8 @@ export function ConfirmButton({
   className = 'btn sm d',
   triggerClassName,
   disabled,
+  dialog = false,
+  detail,
 }: {
   label: ReactNode
   confirmLabel?: string
@@ -18,6 +21,10 @@ export function ConfirmButton({
   /** Style of the first button only, when it differs from the confirming one. */
   triggerClassName?: string
   disabled?: boolean
+  /** Ask in a pop-up dialog instead of inline. */
+  dialog?: boolean
+  /** Dialog only: a line under the question. */
+  detail?: ReactNode
 }) {
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -33,11 +40,49 @@ export function ConfirmButton({
     returnFocus.current = asking
   }, [asking])
 
-  if (!asking)
+  const run = async () => {
+    setBusy(true)
+    try {
+      await onConfirm()
+    } finally {
+      setBusy(false)
+      setAsking(false)
+    }
+  }
+
+  const triggerButton = (
+    <button ref={trigger} type="button" className={triggerClassName ?? className} onClick={() => setAsking(true)} disabled={disabled}>
+      {label}
+    </button>
+  )
+  if (!asking) return triggerButton
+  if (dialog)
     return (
-      <button ref={trigger} type="button" className={triggerClassName ?? className} onClick={() => setAsking(true)} disabled={disabled}>
-        {label}
-      </button>
+      <>
+        {triggerButton}
+        <div
+          className="overlay mid"
+          onMouseDown={(e) => e.target === e.currentTarget && !busy && setAsking(false)}
+          onKeyDown={(e) => e.key === 'Escape' && !busy && setAsking(false)}
+        >
+          <div className="card modal sm" role="alertdialog" aria-modal="true" aria-labelledby="confirm-q">
+            <div className="modal-b">
+              <h3 id="confirm-q" style={{ margin: 0 }}>
+                {question}
+              </h3>
+              {detail && <p className="muted" style={{ margin: '8px 0 0' }}>{detail}</p>}
+            </div>
+            <div className="row modal-f">
+              <button ref={cancel} type="button" className="btn" onClick={() => setAsking(false)} disabled={busy}>
+                Cancel
+              </button>
+              <button type="button" className={className} disabled={busy} onClick={run}>
+                {confirmLabel ?? label}
+              </button>
+            </div>
+          </div>
+        </div>
+      </>
     )
   return (
     <span className="confirm" onKeyDown={(e) => e.key === 'Escape' && !busy && setAsking(false)}>
@@ -46,15 +91,7 @@ export function ConfirmButton({
         type="button"
         className={className}
         disabled={busy}
-        onClick={async () => {
-          setBusy(true)
-          try {
-            await onConfirm()
-          } finally {
-            setBusy(false)
-            setAsking(false)
-          }
-        }}
+        onClick={run}
       >
         {confirmLabel ?? label}
       </button>

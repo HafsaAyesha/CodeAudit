@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AxiosError, AxiosHeaders } from 'axios'
 import { MemoryRouter } from 'react-router'
@@ -303,10 +303,37 @@ describe('authentication, Phase 3 additions', () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Log Out' }))
     expect(authApi.logout).not.toHaveBeenCalled()
-    expect(screen.getByText('Log out?')).toBeInTheDocument()
+    // The question opens in a pop-up dialog with Cancel and Log Out.
+    const dialog = screen.getByRole('alertdialog', { name: 'Log out of CodeAudit?' })
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus()
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Log Out' }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Log Out' }))
     expect(await screen.findByRole('heading', { name: 'Log in to CodeAudit' })).toBeInTheDocument()
     expect(authApi.logout).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('sidebar', () => {
+  it('collapses to icons and remembers it', async () => {
+    vi.mocked(meApi.get).mockResolvedValue(sara)
+    localStorage.removeItem('codeaudit.sidebar-collapsed')
+    renderAt('/settings/profile')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Collapse sidebar' }))
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('link', { name: 'Projects' })).toHaveAttribute('title', 'Projects')
+    expect(localStorage.getItem('codeaudit.sidebar-collapsed')).toBe('1')
+    await user.click(screen.getByRole('button', { name: 'Expand sidebar' }))
+    expect(localStorage.getItem('codeaudit.sidebar-collapsed')).toBe('0')
+  })
+
+  it('shows one page heading and the current tab in the breadcrumb', async () => {
+    vi.mocked(meApi.get).mockResolvedValue(sara)
+    renderAt('/settings/profile')
+    expect(await screen.findAllByRole('heading', { name: 'Profile and Settings' })).toHaveLength(1)
+    expect(screen.queryByText(/continue after you log out/)).not.toBeInTheDocument()
   })
 })
 

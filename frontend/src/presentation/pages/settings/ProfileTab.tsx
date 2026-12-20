@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { Link } from 'react-router'
 import type { FindingStatus, Severity, Theme } from '../../../business/entities/auth'
 import { meService } from '../../../business/services/auth'
 import { useAuth } from '../../../business/state/auth'
 import { Alert } from '../../components/Alert'
-import { ConfirmButton } from '../../components/ConfirmButton'
 import { Field } from '../../components/Field'
 import { PasswordChecklist } from '../../components/PasswordChecklist'
 import { useSubmit } from '../../../business/hooks/useForm'
@@ -44,9 +44,12 @@ function ProfileCard() {
 
   return (
     <form className="card" onSubmit={onSubmit} noValidate>
-      <h3>Profile</h3>
-      <div className="row" style={{ marginBottom: 16 }}>
+      <div className="card-head">
         <div className="av md">{initials(user!.full_name)}</div>
+        <div>
+          <h3>Profile</h3>
+          <p>Your name and the email address you log in with.</p>
+        </div>
       </div>
       {error && <Alert kind="error">{error}</Alert>}
       {saved && <Alert kind="success">Profile updated.</Alert>}
@@ -86,7 +89,12 @@ function PasswordCard() {
 
   return (
     <form className="card" onSubmit={onSubmit} noValidate>
-      <h3>Change password</h3>
+      <div className="card-head">
+        <div>
+          <h3>Change password</h3>
+          <p>Enter your current password to set a new one.</p>
+        </div>
+      </div>
       {error && <Alert kind="error">{error}</Alert>}
       {saved && <Alert kind="success">Password changed.</Alert>}
       <Field label="Current Password" type="password" value={form.current_password} onChange={(e) => setForm({ ...form, current_password: e.target.value })} error={fields.current_password} autoComplete="current-password" />
@@ -151,55 +159,65 @@ function SettingsCard() {
 
   return (
     <form className="card" onSubmit={onSubmit}>
-      <h3>Application settings</h3>
+      <div className="card-head">
+        <div>
+          <h3>Application settings</h3>
+          <p>How CodeAudit looks, and which findings you see first.</p>
+        </div>
+      </div>
       {error && <Alert kind="error">{error}</Alert>}
       {saved && <Alert kind="success">Settings saved.</Alert>}
-      <div className="l" id="theme-label">Theme</div>
-      <div className="seg" role="radiogroup" aria-labelledby="theme-label" onKeyDown={onThemeKey}>
-        {THEMES.map((t) => (
-          <button key={t} type="button" role="radio" aria-checked={theme === t} tabIndex={theme === t ? 0 : -1} className={theme === t ? 'on' : ''} onClick={() => pickTheme(t)}>
-            {title(t)}
-          </button>
-        ))}
+      <div className="setting">
+        <div className="setting-t">
+          <div className="b" id="theme-label">Theme</div>
+          <p>Applies straight away. Save to keep it.</p>
+        </div>
+        <div className="seg" role="radiogroup" aria-labelledby="theme-label" onKeyDown={onThemeKey}>
+          {THEMES.map((t) => (
+            <button key={t} type="button" role="radio" aria-checked={theme === t} tabIndex={theme === t ? 0 : -1} className={theme === t ? 'on' : ''} onClick={() => pickTheme(t)}>
+              {title(t)}
+            </button>
+          ))}
+        </div>
       </div>
-      <div className="l">Default findings filters</div>
-      <div className="small muted" style={{ marginBottom: 6 }} id="sev-label">
-        Severity
+      <div className="setting stacked">
+        <div className="setting-t">
+          <div className="b">Default findings filters</div>
+          <p>
+            Pre-selected each time you open a project's Findings list. You can still change them there. Leave a group
+            empty to show all.
+          </p>
+        </div>
+        <div className="filter-rows">
+          <span className="filter-l" id="sev-label">
+            Severity
+          </span>
+          <div className="row wrap" style={{ gap: 8 }} role="group" aria-labelledby="sev-label">
+            {SEVERITIES.map((s) => (
+              <button key={s} type="button" className={`toggle-chip${filters.severity.includes(s) ? ' on' : ''}`} aria-pressed={filters.severity.includes(s)} onClick={() => setFilters({ ...filters, severity: toggle(filters.severity, s) })}>
+                {title(s)}
+              </button>
+            ))}
+          </div>
+          <span className="filter-l" id="status-label">
+            Status
+          </span>
+          <div className="row wrap" style={{ gap: 8 }} role="group" aria-labelledby="status-label">
+            {STATUSES.map((s) => (
+              <button key={s} type="button" className={`toggle-chip${filters.status.includes(s) ? ' on' : ''}`} aria-pressed={filters.status.includes(s)} onClick={() => setFilters({ ...filters, status: toggle(filters.status, s) })}>
+                {title(s)}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
-      <div className="row wrap" style={{ gap: 8, marginBottom: 10 }} role="group" aria-labelledby="sev-label">
-        {SEVERITIES.map((s) => (
-          <button key={s} type="button" className={`toggle-chip${filters.severity.includes(s) ? ' on' : ''}`} aria-pressed={filters.severity.includes(s)} onClick={() => setFilters({ ...filters, severity: toggle(filters.severity, s) })}>
-            {title(s)}
-          </button>
-        ))}
-      </div>
-      <div className="small muted" style={{ marginBottom: 6 }} id="status-label">
-        Status
-      </div>
-      <div className="row wrap" style={{ gap: 8, marginBottom: 14 }} role="group" aria-labelledby="status-label">
-        {STATUSES.map((s) => (
-          <button key={s} type="button" className={`toggle-chip${filters.status.includes(s) ? ' on' : ''}`} aria-pressed={filters.status.includes(s)} onClick={() => setFilters({ ...filters, status: toggle(filters.status, s) })}>
-            {title(s)}
-          </button>
-        ))}
-      </div>
-      <p className="help" style={{ marginBottom: 14 }}>
-        LLM API keys are managed on the AI Providers tab.
+      <p className="help" style={{ margin: '4px 0 16px' }}>
+        API keys for AI fixes are on the <Link to="/settings/ai-providers">AI Providers</Link> tab.
       </p>
       <button className="btn p" type="submit" disabled={busy}>
         Save Settings
       </button>
     </form>
-  )
-}
-
-function SessionCard() {
-  const { logout } = useAuth()
-  return (
-    <div className="card">
-      <h3>Session</h3>
-      <ConfirmButton label="Log Out" question="Log out of CodeAudit?" className="btn" onConfirm={logout} />
-    </div>
   )
 }
 
@@ -259,14 +277,13 @@ function DangerCard() {
   )
 }
 
-/** MK3.1 Profile tab: FR3.1 to FR3.6. */
+/** MK3.1 Profile tab: FR3.1 to FR3.6. Log Out (FR3.5) is in the sidebar on every page (UI-3). */
 export default function ProfileTab() {
   return (
     <div className="stack">
       <ProfileCard />
       <PasswordCard />
       <SettingsCard />
-      <SessionCard />
       <DangerCard />
     </div>
   )
