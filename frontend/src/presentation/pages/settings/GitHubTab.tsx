@@ -41,7 +41,13 @@ export default function GitHubTab() {
   const [refreshedAt, setRefreshedAt] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [error, setError] = useState<string | null>(params.get('error'))
-  const [notice, setNotice] = useState<string | null>(params.get('connected') ? 'GitHub connected.' : null)
+  const [notice, setNotice] = useState<string | null>(
+    params.get('connected')
+      ? 'GitHub connected.'
+      : params.get('updated')
+        ? 'Repository access updated on GitHub.'
+        : null,
+  )
   const [loadingRepos, setLoadingRepos] = useState(false)
   const [redirecting, setRedirecting] = useState(false)
   const [waiting, setWaiting] = useState(false)
@@ -49,7 +55,9 @@ export default function GitHubTab() {
   useEffect(() => {
     // GitHub finished in this tab: tell the CodeAudit tab that opened it to reload.
     if (params.has('connected')) announceGitHubConnected()
-    if (params.has('error') || params.has('connected')) setParams({}, { replace: true })
+    if (params.has('error') || params.has('connected') || params.has('updated')) {
+      setParams({}, { replace: true })
+    }
   }, [params, setParams])
 
   const loadRepos = useCallback(async () => {
@@ -115,6 +123,24 @@ export default function GitHubTab() {
     }
   }, [waiting, loadConnection])
 
+  // FR3.10: after changing repository access on GitHub in another tab, show the new list
+  // as soon as the user comes back.
+  const [managing, setManaging] = useState(false)
+  useEffect(() => {
+    if (!managing) return
+    const reload = () => {
+      if (document.visibilityState === 'hidden') return
+      setManaging(false)
+      loadRepos()
+    }
+    window.addEventListener('focus', reload)
+    document.addEventListener('visibilitychange', reload)
+    return () => {
+      window.removeEventListener('focus', reload)
+      document.removeEventListener('visibilitychange', reload)
+    }
+  }, [managing, loadRepos])
+
   async function authorize() {
     if (redirecting) return
     setRedirecting(true)
@@ -173,7 +199,11 @@ export default function GitHubTab() {
           {connected && (
             <>
               <span style={{ flex: 1 }} />
-              <a className="btn" href={conn.manage_url ?? '#'} target="_blank" rel="noreferrer">
+              <a className="btn" href={conn.manage_url ?? '#'}
+                target="_blank"
+                rel="noreferrer"
+                onClick={() => setManaging(true)}
+              >
                 Manage repository access on GitHub
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" />
