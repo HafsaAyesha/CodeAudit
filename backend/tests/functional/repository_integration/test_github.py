@@ -300,6 +300,19 @@ def test_not_configured(user_client):
     assert user_client.post("/api/github/connect").status_code == 503
 
 
+def test_returning_from_changing_repository_access_on_github_is_not_an_error(user_client, gh, db):
+    """FR3.10: after "Manage repository access", GitHub redirects back with only
+    setup_action=update. Nothing is linked; the settings page reloads the list."""
+    response = user_client.get(
+        "/api/github/callback",
+        params={"installation_id": 7, "setup_action": "update"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert _query(response) == {"updated": ["1"]}
+    assert db.scalar(select(GitHubConnection)) is None
+
+
 def test_callback_without_session_goes_to_login(client, gh):
     response = client.get("/api/github/callback", params={"state": "x"}, follow_redirects=False)
     assert response.headers["location"].endswith("/login")

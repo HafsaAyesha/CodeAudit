@@ -94,6 +94,11 @@ def callback(
     # Cookie: "<user id>:<state>", plus ":<installation id>" once GitHub has named one.
     parts = request.cookies.get(STATE_COOKIE, "").split(":") + ["", "", ""]
     expected_user, expected_state, pending_installation = parts[:3]
+    if not state and setup_action == "update":
+        # The user changed which repositories the App can reach, from GitHub's own settings
+        # page (FR3.10). Nothing is linked here: the repository list is always reloaded
+        # from GitHub (FR3.12), so the settings page just shows the new access.
+        return _back_to_settings(updated="1")
     if not state:
         return _back_to_settings(error="GitHub authorization was not completed.")
     if not secrets.compare_digest(f"{expected_user}:{expected_state}", f"{user.id}:{state}"):
