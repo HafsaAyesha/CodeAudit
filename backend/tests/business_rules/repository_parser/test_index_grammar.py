@@ -41,6 +41,7 @@ def test_the_grammar_is_python_312():
 
 
 def test_python_312_syntax_is_indexed(tmp_path: Path):
+    """ATC-85."""
     index = build_index(tmp_path, _write(tmp_path, PYTHON_312))
     assert index.parse_failures == ()
     assert sorted(index.by_path) == sorted(PYTHON_312)
@@ -50,6 +51,7 @@ def test_python_312_syntax_is_indexed(tmp_path: Path):
 
 @pytest.mark.parametrize("name", sorted(NEWER))
 def test_syntax_newer_than_312_is_a_parse_failure(tmp_path: Path, name: str):
+    """ATC-86."""
     _write(tmp_path, {name: NEWER[name]})
     result = parse_file(tmp_path, name)
     assert not isinstance(result, tuple)

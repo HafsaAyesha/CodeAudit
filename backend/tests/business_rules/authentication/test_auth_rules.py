@@ -16,6 +16,7 @@ from tests.conftest import PASSWORD, login, register
 
 
 def test_register_rejects_duplicate_email_case_insensitively(client):
+    """ATC-70."""
     register(client)
     response = register(client, email="Sara@Example.com")
     assert response.status_code == 409
@@ -25,12 +26,14 @@ def test_register_rejects_duplicate_email_case_insensitively(client):
 
 
 def test_register_requires_letters_and_numbers(client):
+    """ATC-71."""
     response = register(client, password="onlyletters")
     assert response.status_code == 422
     assert "letters and numbers" in response.json()["detail"]["fields"]["password"]
 
 
 def test_register_rejects_mismatched_confirmation(client):
+    """ATC-72."""
     response = client.post(
         "/api/auth/register",
         json={
@@ -45,6 +48,7 @@ def test_register_rejects_mismatched_confirmation(client):
 
 
 def test_login_error_does_not_reveal_whether_email_exists(client):
+    """ATC-57."""
     register(client)
     wrong_password = login(client, password="Wrong1234")
     unknown_email = login(client, email="nobody@example.com")
@@ -53,6 +57,7 @@ def test_login_error_does_not_reveal_whether_email_exists(client):
 
 
 def test_five_failures_lock_login_for_15_minutes(client, db):
+    """ATC-58."""
     register(client)
     for _ in range(4):
         assert login(client, password="Wrong1234").status_code == 401
@@ -67,6 +72,7 @@ def test_five_failures_lock_login_for_15_minutes(client, db):
 
 
 def test_successful_login_resets_failure_count(client, db):
+    """ATC-61."""
     register(client)
     for _ in range(4):
         login(client, password="Wrong1234")
@@ -82,6 +88,7 @@ def test_protected_routes_require_a_session(client):
 
 
 def test_session_expires_after_60_idle_minutes(user_client, db):
+    """ATC-62."""
     session = db.scalar(select(UserSession))
     session.expires_at = now() - timedelta(seconds=1)
     db.commit()
@@ -91,6 +98,7 @@ def test_session_expires_after_60_idle_minutes(user_client, db):
 
 
 def test_activity_extends_the_session(user_client, db):
+    """ATC-63."""
     session = db.scalar(select(UserSession))
     session.expires_at = now() + timedelta(minutes=1)
     db.commit()
@@ -104,6 +112,7 @@ def _reset_token(outbox) -> str:
 
 
 def test_forgot_password_gives_same_answer_for_unknown_email(client, outbox):
+    """ATC-65."""
     register(client)
     known = client.post("/api/auth/forgot-password", json={"email": "sara@example.com"})
     unknown = client.post("/api/auth/forgot-password", json={"email": "nobody@example.com"})
@@ -114,6 +123,7 @@ def test_forgot_password_gives_same_answer_for_unknown_email(client, outbox):
 
 
 def test_reset_link_is_single_use(client, outbox):
+    """ATC-66."""
     register(client)
     client.post("/api/auth/forgot-password", json={"email": "sara@example.com"})
     token = _reset_token(outbox)
@@ -125,6 +135,7 @@ def test_reset_link_is_single_use(client, outbox):
 
 
 def test_new_reset_request_cancels_earlier_links(client, outbox):
+    """ATC-68."""
     register(client)
     client.post("/api/auth/forgot-password", json={"email": "sara@example.com"})
     first = _reset_token(outbox)
@@ -134,6 +145,7 @@ def test_new_reset_request_cancels_earlier_links(client, outbox):
 
 
 def test_reset_link_expires_after_30_minutes(client, outbox, db):
+    """ATC-67."""
     register(client)
     client.post("/api/auth/forgot-password", json={"email": "sara@example.com"})
     row = db.scalar(select(PasswordResetToken))
@@ -186,7 +198,7 @@ def _all_routes():
 
 
 def test_every_api_endpoint_except_the_public_ones_refuses_anonymous_requests(client):
-    """FR2.4, SEC-1: checked against every route, so a new route can't be left open."""
+    """ATC-64: FR2.4, SEC-1: checked against every route, so a new route can't be left open."""
     checked = 0
     for route in _all_routes():
         path = "/api" + route.path
@@ -233,6 +245,7 @@ def test_blank_password_is_a_form_error_not_a_failed_attempt(client, db):
 
 
 def test_login_is_allowed_again_after_the_lock_ends(client, db):
+    """ATC-60."""
     register(client)
     for _ in range(5):
         login(client, password="Wrong1234")
@@ -243,6 +256,7 @@ def test_login_is_allowed_again_after_the_lock_ends(client, db):
 
 
 def test_login_while_locked_does_not_extend_the_lock(client, db):
+    """ATC-59."""
     register(client)
     for _ in range(5):
         login(client, password="Wrong1234")
@@ -257,6 +271,7 @@ def test_unknown_reset_token_is_expired(client):
 
 
 def test_invalid_new_password_keeps_the_reset_link_usable(client, outbox):
+    """ATC-69."""
     register(client)
     client.post("/api/auth/forgot-password", json={"email": "sara@example.com"})
     token = _reset_token(outbox)

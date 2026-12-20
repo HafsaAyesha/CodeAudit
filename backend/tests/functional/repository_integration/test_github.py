@@ -29,7 +29,7 @@ FR3.10 (b) access changes appear on the next refresh:
 FR3.11 revoke:
     test_revoke_unlinks; test_revoke_needs_no_github_call_and_keeps_projects;
     test_revoked_authorization_blocks_scans_and_keeps_projects;
-    test_connection_belongs_to_its_user_only;
+    test_m6_cross_account.py::test_second_user_revoke_leaves_another_users_connection;
     Vitest "revokes only after confirmation and shows the not-connected state".
 FR3.12 only accessible repositories:
     test_repository_list_shows_only_accessible_repositories;
@@ -222,6 +222,7 @@ def test_connect_redirects_to_app_install_page(user_client, gh):
 
 
 def test_callback_links_installation_after_verifying_user_access(user_client, gh, db):
+    """ATC-44."""
     response = connect(user_client)
     assert response.status_code == 303
     assert response.headers["location"].endswith("/settings/github?connected=1")
@@ -245,6 +246,7 @@ def test_callback_refuses_installation_the_user_cannot_access(user_client, gh, d
 
 
 def test_callback_refuses_forged_state(user_client, gh, db):
+    """ATC-45."""
     user_client.post("/api/github/connect")
     response = user_client.get(
         "/api/github/callback",
@@ -277,6 +279,7 @@ def test_list_repositories_and_branches(user_client, gh):
 
 
 def test_uninstalled_app_marks_connection_invalid(user_client, gh, db):
+    """ATC-48."""
     connect(user_client)
     gh.installation_status = 404
     response = user_client.get("/api/github/repositories")
@@ -287,6 +290,7 @@ def test_uninstalled_app_marks_connection_invalid(user_client, gh, db):
 
 
 def test_revoke_unlinks(user_client, gh):
+    """ATC-46."""
     connect(user_client)
     assert user_client.delete("/api/github/connection").status_code == 204
     assert user_client.get("/api/github/connection").json()["connected"] is False
@@ -450,23 +454,8 @@ def test_state_from_another_user_is_refused(user_client, gh, db):
     assert db.scalar(select(GitHubConnection)) is None
 
 
-def test_connection_belongs_to_its_user_only(user_client, gh):
-    from fastapi.testclient import TestClient
-
-    from app.main import create_app
-    from tests.conftest import login, register
-
-    connect(user_client)
-    other = TestClient(create_app())
-    register(other, email="omar@example.com")
-    login(other, email="omar@example.com")
-    assert other.get("/api/github/connection").json()["connected"] is False
-    assert other.get("/api/github/repositories").status_code == 409
-    assert other.delete("/api/github/connection").status_code == 204
-    assert user_client.get("/api/github/connection").json()["connected"] is True
-
-
 def test_refresh_updates_count_and_time(user_client, gh, db):
+    """ATC-47."""
     connect(user_client)
     db.execute(
         GitHubConnection.__table__.update().values(
@@ -516,6 +505,7 @@ def test_repository_level_404_keeps_the_connection(user_client, gh, db):
 
 
 def test_revoked_authorization_blocks_scans_and_keeps_projects(user_client, gh, analysers):
+    """ATC-99."""
     connect(user_client)
     project_id = _github_project(user_client).json()["id"]
     assert user_client.delete("/api/github/connection").status_code == 204
@@ -535,6 +525,7 @@ def test_uninstalled_app_blocks_scans(user_client, gh, analysers, db):
 
 
 def test_worker_checks_access_again(user_client, gh, analysers, db):
+    """ATC-100."""
     from app.business.services.analysis.snapshot import SnapshotError, prepare
     from app.business.transactions import UnitOfWork
     from app.persistence.repositories import projects as projects_repo

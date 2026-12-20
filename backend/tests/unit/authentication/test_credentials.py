@@ -35,6 +35,7 @@ from app.presentation.api.schemas.auth import (
 
 
 def test_password_hash_is_argon2_and_never_the_password():
+    """ATC-06."""
     hashed = hash_password("Secret123")
     assert hashed.startswith("$argon2")
     assert "Secret123" not in hashed
@@ -45,6 +46,7 @@ def test_same_password_gets_a_different_salted_hash():
 
 
 def test_verify_password_accepts_only_the_right_password():
+    """ATC-07."""
     hashed = hash_password("Secret123")
     assert verify_password(hashed, "Secret123") is True
     assert verify_password(hashed, "Secret124") is False
@@ -92,6 +94,7 @@ def test_only_the_sha256_of_a_token_is_stored():
     "password", ["Secret12", "abcdefg1", "1234567a", "Pass word 99", "a1" * 128]
 )
 def test_passwords_that_meet_the_rule(password):
+    """ATC-01."""
     assert check_password(password) == password
 
 
@@ -101,11 +104,13 @@ def test_passwords_that_meet_the_rule(password):
     ids=["seven-characters", "no-number", "no-letter", "empty", "spaces"],
 )
 def test_passwords_that_break_the_rule(password):
+    """ATC-02."""
     with pytest.raises(ValueError, match=PASSWORD_RULE):
         check_password(password)
 
 
 def test_password_longer_than_256_characters_is_refused():
+    """ATC-03."""
     with pytest.raises(ValueError, match="too long"):
         check_password("a1" * 128 + "b")
 
@@ -116,11 +121,13 @@ def test_full_name_is_trimmed():
 
 @pytest.mark.parametrize(("name", "message"), [("   ", "required"), ("x" * 101, "at most 100")])
 def test_invalid_full_names(name, message):
+    """ATC-05."""
     with pytest.raises(ValueError, match=message):
         check_name(name)
 
 
 def test_full_name_of_100_characters_is_accepted():
+    """ATC-04."""
     assert check_name("x" * 100) == "x" * 100
 
 
@@ -193,6 +200,7 @@ def test_session_before_its_expiry_is_active():
 
 
 def test_expired_session_is_not_active():
+    """ATC-08."""
     assert is_active(_session(timedelta(seconds=-1))) is False
 
 

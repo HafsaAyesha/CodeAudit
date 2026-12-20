@@ -156,6 +156,7 @@ describe('Findings (MK8.1)', () => {
     expect(await screen.findByText('No findings match these filters.')).toBeInTheDocument()
   })
 
+  // ATC-56
   it('opens finding details with code and history (MK8.2)', async () => {
     vi.mocked(findingsApi.detail).mockResolvedValue({
       ...f2, status: 'OPEN', analysers: ['SE_STANDARDS', 'STATIC'], rule_description: 'A function is too complex',

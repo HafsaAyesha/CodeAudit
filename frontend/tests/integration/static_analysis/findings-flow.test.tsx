@@ -95,6 +95,7 @@ beforeEach(() => {
 afterEach(() => vi.clearAllMocks())
 
 describe('STATIC findings from the API on the Findings page', () => {
+  // ATC-106
   it('lists a STATIC finding with its rule, severity and location', async () => {
     renderAt('/projects/7/findings')
     const row = (await screen.findByText('Unsafe code execution')).closest('tr')!

@@ -94,6 +94,7 @@ OUTCOMES = ["completed", "snapshot", "targets", "indexing", "analysis", "timeout
 def test_scan_workspace_is_removed_on_every_outcome(
     user_client, dirs, inline, monkeypatch, db, outcome
 ):
+    """ATC-92."""
     project_id, repo_id = upload_project(user_client, {"app/a.py": BAD, "app/b.py": b"x = 1\n"})
     assert scan(user_client, project_id)["status"] == "COMPLETED"
     before = records(db)
@@ -365,6 +366,7 @@ def _prepare(db, project_id: int):
 
 
 def test_local_snapshot_uses_the_latest_version(user_client, dirs, analysers, db):
+    """ATC-90."""
     project_id, repo_id = upload_project(user_client, {"app/a.py": b"v = 1\n"})
     new_version(user_client, repo_id, {"app/a.py": b"v = 2\n", "app/new.py": b"x = 2\n"})
     snap = _prepare(db, project_id)
@@ -378,6 +380,7 @@ def test_local_snapshot_uses_the_latest_version(user_client, dirs, analysers, db
 
 
 def test_missing_local_archive_fails_with_a_clear_reason(user_client, dirs, analysers, db):
+    """ATC-91."""
     project_id, repo_id = upload_project(user_client, {"app/a.py": BAD})
     db.get(LocalRepository, repo_id).archive_path = None
     db.commit()

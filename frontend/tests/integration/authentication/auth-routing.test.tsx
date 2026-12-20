@@ -76,6 +76,7 @@ describe('authentication', () => {
     expect(await screen.findByRole('heading', { name: 'Log in to CodeAudit' })).toBeInTheDocument()
   })
 
+  // ATC-104
   it('logs in and opens Projects (E2.5)', async () => {
     vi.mocked(meApi.get).mockRejectedValue(apiError(401, { code: 'not_authenticated', message: '' }))
     vi.mocked(authApi.login).mockResolvedValue(sara)

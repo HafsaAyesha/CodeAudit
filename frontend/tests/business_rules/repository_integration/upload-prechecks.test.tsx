@@ -39,6 +39,17 @@ describe('upload limits', () => {
 })
 
 describe('checks before upload (E3.19)', () => {
+  // ATC-84
+  it('rejects a non-zip file before uploading (E3.19)', async () => {
+    render(<MemoryRouter><LocalReposTab /></MemoryRouter>)
+    const user = userEvent.setup({ applyAccept: false })
+    await user.upload(await screen.findByTestId('zip-input'), new File(['x'], 'repo.tar', { type: 'application/x-tar' }))
+    expect(screen.getByText('Only .zip files are accepted.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Upload' })).toBeDisabled()
+    expect(localReposApi.upload).not.toHaveBeenCalled()
+  })
+
+  // ATC-82
   it('refuses an archive larger than 50 MB without uploading it', async () => {
     render(<MemoryRouter><LocalReposTab /></MemoryRouter>)
     const user = userEvent.setup()
@@ -48,6 +59,7 @@ describe('checks before upload (E3.19)', () => {
     expect(localReposApi.upload).not.toHaveBeenCalled()
   })
 
+  // ATC-83
   it('accepts an archive of exactly 50 MB', async () => {
     render(<MemoryRouter><LocalReposTab /></MemoryRouter>)
     const user = userEvent.setup()

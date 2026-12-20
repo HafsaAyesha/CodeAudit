@@ -66,6 +66,7 @@ def planted(ctx) -> RawFinding:
 
 @pytest.mark.parametrize("field", ["message", "anchor", "snippet", "nested"])
 def test_each_field_is_redacted(ctx, field):
+    """ATC-89."""
     finding = planted(ctx)
     redaction.redact(ctx.index, {"SE_STANDARDS": [finding]})
     value = {

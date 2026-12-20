@@ -53,6 +53,7 @@ def repo(tmp_path):
 @pytest.mark.parametrize("tool", TOOLS)
 def test_valid_output_gives_findings_and_coverage(repo, tool):
     # The real tools, unchanged: the baseline the other cases are compared against.
+    """ATC-52."""
     result = analyse(repo)
     assert result.covered_files == ["m.py"]
     assert {f.rule_id for f in result.findings} == {"CA-SEC-001", "CA-SEC-004"}
@@ -98,6 +99,7 @@ def test_output_without_the_expected_shape_raises_a_tool_error(repo, tool, outpu
 @pytest.mark.parametrize("output", ["", "\n", "   "])
 @pytest.mark.parametrize("tool", ["bandit", "detect_secrets", "pylint"])
 def test_empty_output_raises_a_tool_error(repo, tool, output):
+    """ATC-53."""
     with pytest.MonkeyPatch.context() as mp:
         with_output(mp, tool, output)
         with pytest.raises(ToolError, match="returned no output"):
@@ -163,7 +165,7 @@ def test_empty_output_never_marks_old_findings_fixed(user_client, inline_real, d
 
 
 def test_a_mypy_crash_with_exit_1_and_no_output_fails_the_run(repo):
-    """mypy exits 1 only when it prints errors, but any Python crash also exits 1 with
+    """ATC-54: mypy exits 1 only when it prints errors, but any Python crash also exits 1 with
     nothing on stdout. That must not count as a clean result."""
     real = subprocess.run
 

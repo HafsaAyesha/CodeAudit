@@ -37,8 +37,9 @@ test('E2E-01 a new user registers, logs in, logs out and is kept out of protecte
 
   await test.step('logging out asks for confirmation and ends the session', async () => {
     await page.getByRole('button', { name: 'Log Out' }).click()
-    await expect(page.getByText('Log out?')).toBeVisible()
-    await page.getByRole('button', { name: 'Log Out' }).click()
+    const confirm = page.getByRole('alertdialog', { name: 'Log out of CodeAudit?' })
+    await expect(confirm).toBeVisible()
+    await confirm.getByRole('button', { name: 'Log Out' }).click()
     await expect(page.getByRole('heading', { name: 'Log in to CodeAudit' })).toBeVisible()
     expect((await page.request.get('/api/me')).status()).toBe(401)
   })

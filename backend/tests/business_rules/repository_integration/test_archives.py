@@ -30,6 +30,7 @@ class _small_limit:
 
 
 def test_rejects_non_zip(tmp_path):
+    """ATC-74."""
     path = tmp_path / "a.zip"
     path.write_bytes(b"not a zip")
     with pytest.raises(ArchiveRejected, match="not a valid ZIP"):
@@ -53,6 +54,7 @@ def test_truncated_archive_is_rejected(tmp_path):
 
 
 def test_rejects_over_50mb_extracted(tmp_path, monkeypatch):
+    """ATC-77."""
     monkeypatch.setattr("app.persistence.filesystem.archives.get_settings", lambda: _small_limit())
     archive = make_zip(tmp_path / "a.zip", {"a.py": b"0" * 2000})  # compresses well (zip bomb)
     assert archive.stat().st_size < 1000
@@ -61,17 +63,20 @@ def test_rejects_over_50mb_extracted(tmp_path, monkeypatch):
 
 
 def test_rejects_more_than_500_python_files(tmp_path, monkeypatch):
+    """ATC-80."""
     archive = make_zip(tmp_path / "a.zip", {f"m{i}.py": b"" for i in range(501)})
     with pytest.raises(ArchiveRejected, match="501 Python files"):
         inspect_archive(archive)
 
 
 def test_accepts_exactly_500_python_files(tmp_path):
+    """ATC-79."""
     files = {f"m{i}.py": b"" for i in range(500)}
     assert inspect_archive(make_zip(tmp_path / "a.zip", files)).python_file_count == 500
 
 
 def test_rejects_archive_without_python(tmp_path):
+    """ATC-78."""
     archive = make_zip(tmp_path / "a.zip", {"README.md": b"hi"})
     with pytest.raises(ArchiveRejected, match="no Python files"):
         inspect_archive(archive)
@@ -94,6 +99,7 @@ def test_only_directories_is_rejected(tmp_path):
 
 @pytest.mark.parametrize("name", ["../evil.py", "/abs/evil.py", "a/../../evil.py", "C:/evil.py"])
 def test_rejects_path_traversal(tmp_path, name):
+    """ATC-75."""
     archive = make_zip(tmp_path / "a.zip", {"ok.py": b"", name: b"x"})
     with pytest.raises(ArchiveRejected, match="unsafe file paths"):
         inspect_archive(archive)
@@ -114,6 +120,7 @@ def test_safe_extract_refuses_traversal(tmp_path):
 
 
 def test_rejects_symlinks(tmp_path):
+    """ATC-76."""
     archive = make_zip(tmp_path / "a.zip", {"ok.py": b""}, symlink="link.py")
     with pytest.raises(ArchiveRejected, match="links"):
         inspect_archive(archive)
@@ -201,6 +208,7 @@ def test_rejects_compressed_archive_over_the_upload_cap(tmp_path, monkeypatch):
 
 
 def test_accepts_a_normal_repository(tmp_path):
+    """ATC-73."""
     archive = make_zip(tmp_path / "a.zip", {"pkg/__init__.py": b"", "pkg/app.py": b"x = 1\n"})
     info = inspect_archive(archive)
     assert info.python_file_count == 2

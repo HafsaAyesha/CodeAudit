@@ -37,7 +37,8 @@ def count(db, model) -> int:
 
 
 def test_workflow_a_new_user(client):
-    """Register, log in, dashboard, profile, settings, log out; settings survive a new login."""
+    """ATC-101: Register, log in, dashboard, profile, settings, log out; settings survive a
+    new login."""
     assert register(client).status_code == 201
     assert client.get("/api/me").status_code == 401  # registering does not sign in
     assert login(client).status_code == 200
@@ -109,6 +110,7 @@ def test_workflow_c_github_to_project(user_client, gh, analysers):
 
 
 def test_workflow_d_local_repository_to_project(user_client, db):
+    """ATC-102."""
     bad = upload(user_client, name="broken", data=b"not a zip")
     assert bad.status_code == 422 and bad.json()["detail"]["code"] == "archive_rejected"
     assert count(db, LocalRepository) == 0
@@ -160,6 +162,7 @@ def test_workflow_e_llm_credentials(user_client, fake, db):
 
 
 def test_workflow_f_account_deletion_cleans_up(user_client, gh, fake, db):
+    """ATC-103."""
     connect(user_client)
     repo_id = upload(user_client, data=GOOD).json()["id"]
     user_client.post(

@@ -563,6 +563,7 @@ def test_scope_limited_rules_ignore_nested_functions_and_classes():
 
 
 def test_the_ast_checks_never_import_or_run_the_code(tmp_path):
+    """ATC-29."""
     marker = tmp_path / "ran"
     code = f"""
         import os

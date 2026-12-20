@@ -47,6 +47,8 @@ def test_changing_email_to_a_taken_one_fails(user_client, client):
 
 
 def test_change_password_rules(user_client):
+    """ATC-36."""
+
     def change(current, new):
         return user_client.post(
             "/api/me/password",
@@ -107,6 +109,7 @@ def test_invalid_theme_rejected(user_client):
 
 
 def test_delete_account_requires_password_and_removes_everything(user_client, db):
+    """ATC-37."""
     assert user_client.post("/api/me/delete", json={"password": "Wrong1234"}).status_code == 400
     assert user_client.post("/api/me/delete", json={"password": PASSWORD}).status_code == 204
     assert db.scalar(select(func.count()).select_from(User)) == 0

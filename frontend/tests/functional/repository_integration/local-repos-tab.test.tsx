@@ -133,6 +133,7 @@ describe('Local repositories tab (MK3.3)', () => {
     expect(await screen.findByText('No local repositories yet.')).toBeInTheDocument()
   })
 
+  // ATC-49
   it('shows upload progress, then success, for a new repository (FR3.18)', async () => {
     vi.mocked(localReposApi.list).mockResolvedValue([inventory])
     const upload = controlled<LocalRepo>()
@@ -159,6 +160,7 @@ describe('Local repositories tab (MK3.3)', () => {
     expect(screen.getByRole('button', { name: /inventory-api/ })).toBeInTheDocument()
   })
 
+  // ATC-50
   it('shows the rejection reason when the archive is refused (FR3.18)', async () => {
     vi.mocked(localReposApi.list).mockResolvedValue([inventory])
     const upload = controlled<LocalRepo>()

@@ -132,6 +132,7 @@ def test_secondary_limit_on_an_installation_call_is_not_an_auth_failure():
 
 
 def test_get_succeeds_after_one_429(clock, transport):
+    """ATC-18."""
     script = transport(resp(429, {"retry-after": "2"}), ok())
     assert read()["sha"] == "a" * 40
     assert clock.sleeps == [2.0]
@@ -139,6 +140,7 @@ def test_get_succeeds_after_one_429(clock, transport):
 
 
 def test_get_fails_after_two_429s(clock, transport):
+    """ATC-19."""
     script = transport(resp(429, {"retry-after": "2"}))
     with pytest.raises(github.GitHubError) as raised:
         read()

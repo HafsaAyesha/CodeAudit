@@ -1,5 +1,6 @@
 import { expect, type APIRequestContext, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
+import { emailedCode } from './email.ts'
 import { fixture } from './fixtures.ts'
 import { uniqueUser } from './users.ts'
 
@@ -38,6 +39,8 @@ export async function signUpViaApi(page: Page, label: string) {
       data: { full_name: user.fullName, email: user.email, password: user.password, confirm_password: user.password },
     }),
   )
+  // New accounts must enter the emailed code before they can log in (email verification).
+  await ok(await api.post('/api/auth/verify-email', { data: { email: user.email, code: await emailedCode(user.email) } }))
   await ok(await api.post('/api/auth/login', { data: { email: user.email, password: user.password } }))
   return user
 }

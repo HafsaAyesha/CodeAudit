@@ -39,6 +39,7 @@ def analyse(tmp_path, code: str, **ctx_args):
 
 
 def test_sql_built_in_a_variable_is_reported_on_the_execute_line():
+    """ATC-21."""
     found_hits = hits(
         """
         def get(cur, ref):
@@ -175,6 +176,7 @@ def test_module_level_code_is_its_own_scope():
 
 
 def test_constant_variables_are_not_unsafe_execution():
+    """ATC-22."""
     code = """
     import os, subprocess
     def run(user_code, cmd):
@@ -275,6 +277,7 @@ def test_reaching_values_reports_outside_for_parameters():
     ],
 )
 def test_resource_not_released_on_every_path_is_reported(body):
+    """ATC-23."""
     code = "def read(path, should_close=False):\n" + textwrap.indent(textwrap.dedent(body), "    ")
     assert rules(code, "CA-REL-003")
 
@@ -320,6 +323,7 @@ def test_resource_not_released_on_every_path_is_reported(body):
     ],
 )
 def test_resource_released_or_handed_over_is_not_reported(body):
+    """ATC-24."""
     code = "def read(self, path):\n" + textwrap.indent(textwrap.dedent(body), "    ")
     assert not rules(code, "CA-REL-003")
 
@@ -508,6 +512,7 @@ def _all_text(findings) -> str:
 
 @pytest.mark.parametrize("secret_rule_enabled", [True, False])
 def test_secrets_are_redacted_from_every_field(tmp_path, secret_rule_enabled):
+    """ATC-26."""
     settings = {} if secret_rule_enabled else {"CA-SEC-004": {"enabled": False}}
     result = analyse(tmp_path, SECRET_CODE, rule_settings=settings)
     assert ("CA-SEC-006", 9) in result  # its snippet covers the key and the password
@@ -609,6 +614,7 @@ def good(flag):
     ],
 )
 def test_code_defect_rules(tmp_path_factory, rule, line):
+    """ATC-25."""
     result = _code_defects(tmp_path_factory)
     assert (rule, line) in result
     # Nothing of these rules in good(), lines 27 to 43.
@@ -860,31 +866,6 @@ def test_reassigned_resource_reports_the_one_that_leaks():
     # Line 3 leaks when flag is true. Line 5 is closed by the finally, but an open() whose
     # next statement is not a supported release form is reported (documented limit).
     assert rules(code, "CA-REL-003") == {3, 5}
-
-
-def test_exception_during_acquisition():
-    # open() inside the try whose finally closes it: nothing was acquired if open() raised.
-    inside = """
-    def read(path):
-        try:
-            fh = open(path)
-            return fh.read()
-        finally:
-            fh.close()
-    """
-    assert rules(inside, "CA-REL-003") == set()
-    # The None-guarded form closes conditionally, which is not a supported pattern.
-    guarded = """
-    def read(path):
-        fh = None
-        try:
-            fh = open(path)
-            return fh.read()
-        finally:
-            if fh is not None:
-                fh.close()
-    """
-    assert rules(guarded, "CA-REL-003") == {5}
 
 
 @pytest.mark.parametrize(

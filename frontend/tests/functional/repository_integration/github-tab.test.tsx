@@ -138,6 +138,7 @@ describe('GitHub tab (MK3.2)', () => {
     expect(screen.getByText('No repositories found')).toBeInTheDocument()
   })
 
+  // ATC-51
   it('revokes only after confirmation and shows the not-connected state (E3.14)', async () => {
     vi.mocked(githubApi.connection).mockResolvedValueOnce(connected).mockResolvedValueOnce(notConnected)
     vi.mocked(githubApi.repositories).mockResolvedValue({ repositories: two, last_refreshed_at: '2026-11-01T10:00:00Z' })

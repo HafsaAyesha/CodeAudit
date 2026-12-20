@@ -32,6 +32,7 @@ from tests.outside_scope.integration.test_scans import (  # noqa: F401  (fixture
 
 
 def test_parse_failure_gives_warning(user_client, inline):
+    """ATC-93."""
     project_id, _ = upload_project(user_client, {"app/a.py": BAD, "app/bad.py": b"def (:\n"})
     result = scan(user_client, project_id)
     assert result["status"] == "COMPLETED_WITH_WARNINGS"
@@ -40,6 +41,7 @@ def test_parse_failure_gives_warning(user_client, inline):
 
 
 def test_nothing_parses_fails_the_scan(user_client, inline):
+    """ATC-94."""
     project_id, _ = upload_project(user_client, {"app/bad.py": b"def (:\n"})
     result = scan(user_client, project_id)
     assert result["status"] == "FAILED"
@@ -76,6 +78,7 @@ def test_excluded_files_never_indexed_or_analysed(user_client, inline, recorded,
 
 
 def test_all_analysers_receive_the_same_read_only_index(user_client, inline, recorders, db):
+    """ATC-95."""
     project_id, _ = upload_project(user_client, {"app/a.py": BAD, "app/b.py": b"import app.a\n"})
     result = scan(user_client, project_id, ALL)
     assert result["status"] == "COMPLETED", result
