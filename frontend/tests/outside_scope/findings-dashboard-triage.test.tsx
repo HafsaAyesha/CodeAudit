@@ -164,6 +164,10 @@ describe('Dashboard (MK6.1)', () => {
 })
 
 describe('Findings (MK8.1)', () => {
+  // M4 is hidden by default; these tests cover it with the flag on.
+  beforeEach(() => vi.stubEnv('VITE_AI_FIXES_ENABLED', 'true'))
+  afterEach(() => vi.unstubAllEnvs())
+
   it('ignores a finding and reopens one', async () => {
     vi.mocked(findingsApi.setStatus).mockResolvedValue({ message: '1 finding ignored.' })
     renderAt('/projects/7/findings')
