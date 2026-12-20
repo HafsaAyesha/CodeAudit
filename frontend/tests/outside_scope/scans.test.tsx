@@ -169,6 +169,18 @@ describe('Diff-aware scans (MK6.2)', () => {
     return dialog
   }
 
+  it('FE-4: says where to turn PR comments on when they are off', async () => {
+    vi.mocked(scansApi.options).mockResolvedValue({ ...options, diff_aware_supported: true, pr_comments_enabled: false })
+    vi.mocked(scansApi.pullRequests).mockResolvedValue([
+      { number: 42, title: 'Add refund endpoint', author: 'sara', head_ref: 'feature/refunds', base_ref: 'main', updated_at: null },
+    ])
+    const dialog = await openDiff()
+    expect(
+      await within(dialog).findByText('PR comments are off. Turn them on in Project settings, Exclusions and PR Comments.'),
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByText('PR comments will be posted for this Pull Request.')).not.toBeInTheDocument()
+  })
+
   it('starts a Pull Request scan and says comments will be posted', async () => {
     vi.mocked(scansApi.pullRequests).mockResolvedValue([
       { number: 42, title: 'Add refund endpoint', author: 'sara', head_ref: 'feature/refunds', base_ref: 'main', updated_at: null },

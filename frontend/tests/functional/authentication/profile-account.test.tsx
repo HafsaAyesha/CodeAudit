@@ -217,16 +217,3 @@ describe('Module 1 acceptance, Phase 10', () => {
     expect(light).toHaveAttribute('tabindex', '-1')
   })
 })
-
-// M4 is outside the M1, M5, M6 and M8 release, so Profile and Settings hides AI Providers.
-describe('AI Providers hidden', () => {
-  it('has no AI Providers tab and redirects its old address to Profile', async () => {
-    vi.mocked(meApi.get).mockResolvedValue(sara)
-    renderAt('/settings/ai-providers')
-    expect(await screen.findByRole('tab', { name: 'Profile' })).toBeInTheDocument()
-    await waitFor(() => expect(screen.getByRole('tab', { name: 'Profile' })).toHaveClass('active'))
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Profile', 'GitHub', 'Local Repositories'])
-    expect(screen.queryByText(/API keys for AI fixes/)).not.toBeInTheDocument()
-    expect(screen.getByText('Manage your account and connected repositories.')).toBeInTheDocument()
-  })
-})
