@@ -20,6 +20,10 @@ TOOL_TIMEOUT_SECONDS = 15 * 60
 # (Vercel); its stand-in scans the files one after another (detect_secrets_serial.py).
 ENTRY_POINTS = {"detect_secrets": "app.persistence.static_tools.detect_secrets_serial"}
 
+# The folder that holds the `app` package, so the tool process can import ENTRY_POINTS. A
+# Celery worker started from that folder doesn't keep it on sys.path once the app is loaded.
+_APP_ROOT = str(Path(__file__).resolve().parents[3])
+
 
 class ToolError(RuntimeError):
     def __init__(self, message: str, returncode: int | None = None):
@@ -35,7 +39,7 @@ def _import_path(cwd: Path) -> str:
     tools. Passing the path on keeps the tools findable; the snapshot folder is never on it."""
     root = cwd.resolve()
     keep = []
-    for entry in sys.path:
+    for entry in [_APP_ROOT, *sys.path]:
         if not entry or not os.path.isabs(entry) or not os.path.exists(entry):
             continue
         if Path(entry).resolve().is_relative_to(root):

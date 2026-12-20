@@ -379,6 +379,26 @@ describe('Validation and Delivery (MK9.2)', () => {
     expect(how).toHaveTextContent('git apply inventory-api_scan-2_fixes.patch')
   })
 
+  it('does not offer to approve a fix again once it is delivered', async () => {
+    const delivered = { ...validation, fixes: validation.fixes.map((f) => (f.fix_id === 1 ? { ...f, approved: true, delivered: true } : f)) }
+    const patchDelivery = { id: 3, type: 'PATCH' as const, branch_name: null, pr_title: null, pr_number: null, pr_url: null, created_at: '', fix_ids: [1] }
+    const summary = { type: 'PATCH' as const, scan_number: 2, revision: 'v2', fix_ids: [1], files: [{ file: 'app/a.py', added: 1, removed: 1 }], file_name: 'inventory-api_scan-2_fixes.patch' }
+    vi.mocked(validationsApi.latest)
+      .mockResolvedValueOnce({ validation, delivery_summary: null, last_delivery: null })
+      .mockResolvedValue({ validation: delivered, delivery_summary: null, last_delivery: patchDelivery })
+    vi.mocked(validationsApi.approve).mockResolvedValue({
+      validation: { ...validation, fixes: validation.fixes.map((f) => (f.fix_id === 1 ? { ...f, approved: true } : f)) },
+      delivery_summary: summary,
+    })
+    vi.mocked(validationsApi.createPatch).mockResolvedValue(patchDelivery)
+    vi.mocked(validationsApi.downloadPatch).mockResolvedValue({ blob: new Blob(['diff']), name: summary.file_name })
+    renderFixes('/projects/7/fixes/validation')
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Approve fix for CA-SEC-001' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Approve Selected Fixes (1)' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Download Patch' }))
+    expect(await screen.findByRole('button', { name: 'Approve Selected Fixes (0)' })).toBeDisabled()
+  })
+
   it('creates a Pull Request and refuses an existing branch (E9.14, E9.15)', async () => {
     vi.mocked(projectsApi.get).mockResolvedValue({ ...project, source_type: 'GITHUB', github_repo_full_name: 'acme/pay', branch: 'main', local_repository_id: null })
     const state: ValidationState = {

@@ -296,3 +296,15 @@ def test_tools_on_an_added_import_path_are_found(tmp_path, monkeypatch):
     snapshot.mkdir()
     monkeypatch.syspath_prepend(str(packages))
     assert run_module("codeaudit_fake_tool", [], snapshot).strip() == "ran"
+
+
+def test_our_entry_point_runs_without_the_backend_on_sys_path(tmp_path, monkeypatch):
+    # A Celery worker removes its working folder from sys.path after loading the app, so the
+    # backend root is not on it; detect-secrets' stand-in (our module) must still be found.
+    backend = runner._APP_ROOT
+    monkeypatch.setattr(sys, "path", [p for p in sys.path if p not in ("", ".", backend)])
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    (snapshot / "m.py").write_text("x = 1\n")
+    out = run_module("detect_secrets", ["scan", "m.py"], snapshot)
+    assert '"results"' in out
