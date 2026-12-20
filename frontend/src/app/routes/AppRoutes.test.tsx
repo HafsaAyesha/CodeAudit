@@ -438,6 +438,14 @@ describe('Module 1 acceptance, Phase 10', () => {
     await waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'))
   })
 
+  it('offers only Light and Dark themes, and no log-out note (UI-1)', async () => {
+    vi.mocked(meApi.get).mockResolvedValue(sara)
+    renderAt('/settings')
+    expect(await screen.findByRole('radio', { name: 'Light' })).toBeInTheDocument()
+    expect(screen.getAllByRole('radio').map((r) => r.textContent)).toEqual(['Light', 'Dark'])
+    expect(screen.queryByText(/continue after you log out/)).not.toBeInTheDocument()
+  })
+
   it('keeps the account when the deletion password is wrong (E3.10)', async () => {
     vi.mocked(meApi.get).mockResolvedValue(sara)
     vi.mocked(meApi.runningJobs).mockResolvedValue({ running: false })

@@ -12,7 +12,10 @@ import { useTheme } from '../../../business/state/theme'
 
 const SEVERITIES: Severity[] = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
 const STATUSES: FindingStatus[] = ['OPEN', 'IGNORED', 'FIXED']
-const THEMES: Theme[] = ['LIGHT', 'DARK', 'SYSTEM']
+// UI-1: light and dark. An older saved System setting shows as the theme it gives now.
+const THEMES: Theme[] = ['LIGHT', 'DARK']
+const shownTheme = (t: Theme): Theme =>
+  t !== 'SYSTEM' ? t : document.documentElement.dataset.theme === 'dark' ? 'DARK' : 'LIGHT'
 const title = (s: string) => s.charAt(0) + s.slice(1).toLowerCase()
 
 function ProfileCard() {
@@ -102,7 +105,7 @@ function PasswordCard() {
 function SettingsCard() {
   const { user, setUser } = useAuth()
   const { setTheme } = useTheme()
-  const [theme, setLocalTheme] = useState<Theme>(user!.theme)
+  const [theme, setLocalTheme] = useState<Theme>(shownTheme(user!.theme))
   const [filters, setFilters] = useState(user!.default_findings_filters ?? { severity: [], status: [] })
   const [saved, setSaved] = useState(false)
   const { busy, error, run } = useSubmit()
@@ -195,9 +198,6 @@ function SessionCard() {
   return (
     <div className="card">
       <h3>Session</h3>
-      <p className="muted" style={{ marginBottom: 12 }}>
-        Scans that are already running will continue after you log out.
-      </p>
       <ConfirmButton label="Log Out" question="Log out of CodeAudit?" className="btn" onConfirm={logout} />
     </div>
   )
