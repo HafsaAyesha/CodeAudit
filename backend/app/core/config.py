@@ -2,11 +2,16 @@
 
 import base64
 import binascii
+import os
 import re
 from functools import lru_cache
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# A Vercel function runs for at most 300 seconds on the Hobby plan; leave time to record the
+# result after the scan's own deadline passes.
+VERCEL_JOB_LIMIT_SECONDS = 270
 
 _PEM = re.compile(r"-----BEGIN ([A-Z0-9 ]+)-----(.*?)-----END \1-----", re.S)
 
@@ -53,6 +58,9 @@ class Settings(BaseSettings):
     # Neon sets this next to its pooled DATABASE_URL; empty means use DATABASE_URL.
     database_url_unpooled: str = ""
     redis_url: str = "redis://localhost:6379/0"
+    # Where Celery jobs go. Empty means: Vercel Queues ("vercel://") when running on Vercel,
+    # where jobs run in a queue-triggered function, otherwise REDIS_URL and a celery worker.
+    job_broker_url: str = ""
 
     # Comma-separated list of origins allowed to call the API directly (local dev only;
     # in production the frontend proxies /api so requests are same-origin).
@@ -118,7 +126,9 @@ class Settings(BaseSettings):
     # Serverless hosts (Vercel) have no release step: apply migrations when the API starts.
     migrate_on_startup: bool = False
 
-    scan_time_limit_seconds: int = 30 * 60
+    # CON-2: 30 minutes. On Vercel a job runs in a function capped at 300 seconds (Hobby), so
+    # the limit there is VERCEL_JOB_LIMIT_SECONDS unless SCAN_TIME_LIMIT_SECONDS says otherwise.
+    scan_time_limit_seconds: int = 0
     session_idle_minutes: int = 60
 
     @field_validator("database_url", "database_url_unpooled")
@@ -129,6 +139,28 @@ class Settings(BaseSettings):
             if url.startswith(prefix):
                 return "postgresql+psycopg://" + url.removeprefix(prefix)
         return url
+
+    @property
+    def on_vercel(self) -> bool:
+        return bool(os.environ.get("VERCEL"))
+
+    @property
+    def celery_broker_url(self) -> str:
+        if self.job_broker_url:
+            return self.job_broker_url
+        return "vercel://" if self.on_vercel else self.redis_url
+
+    @property
+    def jobs_on_vercel_queues(self) -> bool:
+        return self.celery_broker_url.startswith("vercel://")
+
+    @model_validator(mode="after")
+    def _scan_time_limit(self) -> "Settings":
+        if self.scan_time_limit_seconds <= 0:
+            self.scan_time_limit_seconds = (
+                VERCEL_JOB_LIMIT_SECONDS if self.jobs_on_vercel_queues else 30 * 60
+            )
+        return self
 
     @field_validator("redis_url")
     @classmethod
@@ -175,6 +207,11 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+
+def time_limit_text(seconds: int) -> str:
+    """ "30-minute" for the usual limit, "270-second" for one that isn't whole minutes."""
+    return f"{seconds // 60}-minute" if seconds % 60 == 0 else f"{seconds}-second"
 
 
 @lru_cache

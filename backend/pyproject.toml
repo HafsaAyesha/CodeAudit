@@ -37,6 +37,11 @@ ml = [
     "transformers>=4.46",
 ]
 
+# Vercel: jobs run on Vercel Queues; the build makes this Celery app a queue-triggered
+# function (docs/deployment/vercel.md). The web entry point is set in vercel.json.
+[[tool.vercel.subscribers]]
+entrypoint = "app.workers.vercel:app"
+
 [dependency-groups]
 dev = [
     "pytest>=8.3",

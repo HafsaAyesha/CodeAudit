@@ -20,6 +20,7 @@ from app.business.services.analysis.snapshot import Snapshot, SnapshotError, pre
 from app.business.services.repositories import changes as changes_service
 from app.business.services.scans.targets import select_targets
 from app.business.transactions import UnitOfWork
+from app.core.config import get_settings, time_limit_text
 from app.persistence.github import client as github
 from app.persistence.repositories import projects as projects_repo
 from app.persistence.repositories import scans as scans_repo
@@ -28,7 +29,7 @@ from app.persistence.static_tools.runner import ToolError
 log = logging.getLogger(__name__)
 
 
-TIMED_OUT = "Exceeded the 30-minute limit."
+TIMED_OUT = f"Exceeded the {time_limit_text(get_settings().scan_time_limit_seconds)} limit."
 
 
 class ScanTimeout(Exception):

@@ -25,6 +25,7 @@ from app.business.services.fixes.apply import ApplyError, FileChange, apply_to_f
 from app.business.services.fixes.fixes import is_current
 from app.business.services.scans.targets import select_targets
 from app.business.transactions import UnitOfWork
+from app.core.config import get_settings, time_limit_text
 from app.persistence.filesystem import workspace as fs
 from app.persistence.github import client as github
 from app.persistence.repositories import findings as findings_repo
@@ -36,7 +37,10 @@ from app.persistence.static_tools.runner import ToolError
 
 log = logging.getLogger(__name__)
 CANCELLED = "Cancelled because a new version was uploaded."
-TIMED_OUT = "Validation exceeded the 30-minute limit. No fix was approved."
+TIMED_OUT = (
+    f"Validation exceeded the {time_limit_text(get_settings().scan_time_limit_seconds)} limit. "
+    "No fix was approved."
+)
 
 
 class ValidationTimeout(Exception):

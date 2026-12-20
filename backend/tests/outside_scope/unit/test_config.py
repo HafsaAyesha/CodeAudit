@@ -1,6 +1,6 @@
 """Settings read from hosted services' own URL formats (Neon, Upstash)."""
 
-from app.core.config import Settings
+from app.core.config import VERCEL_JOB_LIMIT_SECONDS, Settings, time_limit_text
 
 
 def test_hosted_database_and_redis_urls_are_normalised(monkeypatch):
@@ -82,3 +82,42 @@ def test_development_and_test_keep_localhost(monkeypatch, environment):
     )
     s = Settings()
     assert s.frontend_url == "http://localhost:5173" and not s.is_production
+
+
+# ------------------------------------------------ Jobs: a Celery worker, or Vercel Queues
+
+
+def test_jobs_go_to_redis_and_scans_get_30_minutes_off_vercel(monkeypatch):
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.delenv("JOB_BROKER_URL", raising=False)
+    monkeypatch.delenv("SCAN_TIME_LIMIT_SECONDS", raising=False)
+    monkeypatch.setenv("REDIS_URL", "redis://r:6379/0")
+    s = Settings()
+    assert s.celery_broker_url == "redis://r:6379/0"
+    assert not s.jobs_on_vercel_queues
+    assert s.scan_time_limit_seconds == 30 * 60
+
+
+def test_on_vercel_jobs_use_vercel_queues_within_the_function_limit(monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.delenv("JOB_BROKER_URL", raising=False)
+    monkeypatch.delenv("SCAN_TIME_LIMIT_SECONDS", raising=False)
+    s = Settings()
+    assert s.celery_broker_url == "vercel://"
+    assert s.jobs_on_vercel_queues
+    assert s.scan_time_limit_seconds == VERCEL_JOB_LIMIT_SECONDS < 300
+
+
+def test_explicit_broker_and_limit_win(monkeypatch):
+    # e.g. a Railway worker later: REDIS_URL's broker, even if VERCEL is set on the API.
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("JOB_BROKER_URL", "redis://r:6379/1")
+    monkeypatch.setenv("SCAN_TIME_LIMIT_SECONDS", "600")
+    s = Settings()
+    assert s.celery_broker_url == "redis://r:6379/1"
+    assert s.scan_time_limit_seconds == 600
+
+
+def test_time_limit_text():
+    assert time_limit_text(1800) == "30-minute"
+    assert time_limit_text(270) == "270-second"
