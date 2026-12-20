@@ -20,7 +20,8 @@ root and deploy. Vercel reads `vercel.json` and builds the frontend.
 
 ## 2. Settings
 
-- No environment variables are needed.
+- No environment variables are needed. AI fixes (M4) are hidden in the UI; set
+  `VITE_AI_FIXES_ENABLED=true` and redeploy to show them.
 - No Storage (database) integrations are needed: PostgreSQL and Redis are on Railway.
 - If the API's Railway domain is not `codeaudit-api.up.railway.app`, change the `/api/:path*`
   destination in `vercel.json`.

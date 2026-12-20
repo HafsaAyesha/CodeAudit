@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import type { ProvidersOverview } from '../../../../business/entities/ai'
-import { MAX_FIXES_PER_REQUEST } from '../../../../business/rules/fixes'
+import { AI_FIXES_UNAVAILABLE, MAX_FIXES_PER_REQUEST, aiFixesEnabled } from '../../../../business/rules/fixes'
 import { fixesService, providersService } from '../../../../business/services/ai'
 import type { FindingStatus, Severity } from '../../../../business/entities/auth'
 import { errorDetail } from '../../../../business/services/errors'
@@ -129,12 +129,15 @@ export default function FindingsPage() {
   const [requesting, setRequesting] = useState(false)
   const navigate = useNavigate()
 
+  const aiFixes = aiFixesEnabled()
+
   useEffect(() => {
+    if (!aiFixes) return
     providersService
       .list()
       .then(setAi)
       .catch(() => setAi(null))
-  }, [])
+  }, [aiFixes])
 
   useEffect(() => {
     let cancelled = false
@@ -187,11 +190,13 @@ export default function FindingsPage() {
   const allIgnored = chosen.length > 0 && chosen.every((i) => i.status === 'IGNORED')
   const hasProvider = !!ai?.providers.some((p) => p.status === 'VERIFIED')
   // FR8.8, FR8.15: why Request AI Fix is unavailable, if it is.
-  const fixBlocked = !hasProvider
-    ? 'Add an API key in Profile and Settings to use AI fixes'
-    : !page.is_latest
-      ? 'AI fixes are available for the latest scan only.'
-      : null
+  const fixBlocked = !aiFixes
+    ? AI_FIXES_UNAVAILABLE
+    : !hasProvider
+      ? 'Add an API key in Profile and Settings to use AI fixes'
+      : !page.is_latest
+        ? 'AI fixes are available for the latest scan only.'
+        : null
   const selectionBlocked =
     fixBlocked ??
     (!allOpen
@@ -201,6 +206,7 @@ export default function FindingsPage() {
         : null)
 
   async function requestDrawerFix(findingId: string) {
+    if (!aiFixes) throw new Error(AI_FIXES_UNAVAILABLE)
     // MK8.2 uses the default provider.
     await fixesService.request(project.id, [findingId])
     navigate(`/projects/${project.id}/fixes`)
@@ -319,7 +325,7 @@ export default function FindingsPage() {
             </button>
           )}
           <span style={{ flex: 1 }} />
-          {!hasProvider ? (
+          {aiFixes && !hasProvider ? (
             <span className="help" style={{ margin: 0 }}>
               <Link to="/settings/ai-providers">Add an API key in Profile and Settings to use AI fixes</Link>
             </span>
@@ -435,7 +441,7 @@ export default function FindingsPage() {
           onRequestFix={() => requestDrawerFix(openId)}
         />
       )}
-      {requesting && ai && (
+      {aiFixes && requesting && ai && (
         <RequestFixDialog
           projectId={project.id}
           findingIds={chosen.map((i) => i.id)}
