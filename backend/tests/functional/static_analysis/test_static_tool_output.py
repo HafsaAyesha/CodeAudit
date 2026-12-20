@@ -8,8 +8,12 @@ quotes nothing, so its files are not covered and no old finding can be marked Fi
 prints nothing when it finds nothing, so its empty output is a clean result.
 """
 
+import json
+import os
 import subprocess
+import sys
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -114,7 +118,7 @@ def test_a_non_zero_exit_raises_a_tool_error_that_quotes_nothing(repo, tool):
     real = subprocess.run
 
     def exits_badly(cmd, *args, **kwargs):
-        if cmd[cmd.index("-m") + 1] != tool:
+        if cmd[cmd.index("-m") + 1] != runner.ENTRY_POINTS.get(tool, tool):
             return real(cmd, *args, **kwargs)
         return subprocess.CompletedProcess(
             cmd, 99, stdout=f"line 1: {SECRET}", stderr=f"ValueError: {SECRET}"
@@ -233,3 +237,44 @@ def test_static_tools_receive_only_target_files(tmp_path, monkeypatch):
             assert a not in (".", "./", str(root), "app", "legacy", "venv"), (module, a)
             assert "legacy" not in a and "venv" not in a, (module, a)
     assert sorted(result.covered_files) == targets
+
+
+# ------------------------------------------------- hosts without a multiprocessing Pool, and
+# repositories mypy refuses to check as a whole
+
+
+def test_detect_secrets_scans_many_files_without_a_process_pool(tmp_path):
+    # detect-secrets scans several files through multiprocessing.Pool, which fails with
+    # FileNotFoundError where there is no /dev/shm (Vercel). Its stand-in never starts one.
+    write(tmp_path, {"a.py": "X = 1\n", "b.py": 'KEY = "AKIA' + 'IOSFODNN7EXAMPLE"\n'})
+    script = (
+        "import multiprocessing, runpy, sys\n"
+        "def no_pool(*a, **k): raise FileNotFoundError(2, 'No such file or directory')\n"
+        "multiprocessing.Pool = no_pool\n"
+        "import multiprocessing.pool\n"
+        "multiprocessing.pool.Pool = no_pool\n"
+        "sys.argv = ['detect-secrets', 'scan', '--no-verify', 'a.py', 'b.py']\n"
+        f"runpy.run_module({runner.ENTRY_POINTS['detect_secrets']!r}, run_name='__main__')\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[3])},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr[-300:]
+    assert set(json.loads(proc.stdout)["results"]) == {"b.py"}
+
+
+def test_a_folder_mypy_refuses_leaves_only_its_files_unanalysed(tmp_path):
+    # "my-pkg" holds __init__.py but is not a valid package name: mypy stops with exit code 2
+    # for any run that includes its files. Those files are not covered; the others are checked.
+    bad_return = "def f(x: int) -> str:\n    return x\n"
+    write(tmp_path, {"my-pkg/__init__.py": "", "my-pkg/a.py": bad_return, "ok/b.py": bad_return})
+    result = analyse(tmp_path)
+    assert {f.file_path for f in result.findings if f.rule_id == "CA-BUG-005"} == {"ok/b.py"}
+    assert "ok/b.py" in result.covered_files
+    assert "my-pkg/a.py" not in result.covered_files
+    assert "my-pkg/__init__.py" not in result.covered_files
