@@ -367,6 +367,7 @@ module, with test files). Summary:
 | No rate limit on forgot-password | Low | `api/routes/auth.py` | Can send many reset emails | Limit per email and IP | Open |
 | GitHub's zipball download token written to logs | Medium | `persistence/github/client.py` (httpx INFO request log) | SEC-3: GitHub redirects a zipball to codeload with `?token=...`; httpx logged that URL | Redact `token`, `access_token` and `client_secret` query values in the `httpx` logger | Fixed, M6 Phase 1B |
 | A GitHub network error (connection reset, DNS) is not caught | Low | `persistence/github/client.py` | The API answers a plain 500 instead of a GitHub error message; no credential leaks (tested) | Classify transport errors as `GitHubError` (M6 Phase 5A, FR10.6) | Fixed, M6 Phase 5A: every GitHub call turns network errors into a `GitHubError` (503, temporary); reads are retried once |
+| Start Scan, Revisions: Base and Head were free text with a hidden branch list; a branch-load failure was silent; an empty PR list didn't say it is filtered by the project branch | Medium | `presentation/components/StartScanDialog.tsx` | FR6.11, FR6.12 and MK6.2: users saw no branches and no Pull Requests | Branch dropdowns (plus a commit SHA option), the load error shown, "No open Pull Requests into <branch>" with a Refresh button | Fixed, 20 Dec 2026 |
 
 ## L. Architecture and implementation decisions
 

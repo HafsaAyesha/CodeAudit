@@ -22,7 +22,8 @@ export default function StartScanDialog({ project, onClose, onStarted }: Props) 
   const [pulls, setPulls] = useState<PullRequest[] | null>(null)
   const [pullsError, setPullsError] = useState<string | null>(null)
   const [pr, setPr] = useState<number | null>(null)
-  const [branches, setBranches] = useState<string[]>([])
+  const [branches, setBranches] = useState<string[] | null>(null)
+  const [branchesError, setBranchesError] = useState<string | null>(null)
   const [base, setBase] = useState(project.branch ?? '')
   const [head, setHead] = useState('')
 
@@ -43,22 +44,35 @@ export default function StartScanDialog({ project, onClose, onStarted }: Props) 
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  // E6.6: load the open Pull Requests (and branches for Revisions) when Diff-aware is chosen.
+  // E6.6: load the open Pull Requests when Diff-aware is chosen (again after Refresh).
   useEffect(() => {
     if (type !== 'DIFF_AWARE' || pulls !== null || pullsError) return
     scansService
       .pullRequests(project.id)
       .then((p) => {
         setPulls(p)
-        if (p.length) setPr(p[0].number)
+        setPr(p.length ? p[0].number : null)
       })
       .catch((err) => setPullsError(errorDetail(err).message))
-    if (project.github_repo_full_name)
-      githubService
-        .branches(project.github_repo_full_name)
-        .then(setBranches)
-        .catch(() => setBranches([]))
-  }, [type, pulls, pullsError, project.id, project.github_repo_full_name])
+  }, [type, pulls, pullsError, project.id])
+
+  // FR6.12: the repository's branches, offered as Base and Head in Revisions mode.
+  useEffect(() => {
+    if (type !== 'DIFF_AWARE' || branches !== null || branchesError || !project.github_repo_full_name) return
+    githubService
+      .branches(project.github_repo_full_name)
+      .then((b) => {
+        setBranches(b)
+        // Head starts on the first other branch, so the two lists show a comparison at once.
+        setHead((h) => h || (b.find((x) => x !== base.trim()) ?? ''))
+      })
+      .catch((err) => setBranchesError(errorDetail(err).message))
+  }, [type, branches, branchesError, base, project.github_repo_full_name])
+
+  function refreshPulls() {
+    setPulls(null)
+    setPullsError(null)
+  }
 
   const shown = options?.analysers.filter((a) => a.enabled && isVisibleAnalyser(a.id)) ?? []
   const none = options !== null && selected.length === 0
@@ -163,7 +177,17 @@ export default function StartScanDialog({ project, onClose, onStarted }: Props) 
                       </label>
                       {pullsError && <p className="err-t">{pullsError}</p>}
                       {!pulls && !pullsError && <p className="muted">Loading Pull Requests…</p>}
-                      {pulls && pulls.length === 0 && <p className="muted">No open Pull Requests</p>}
+                      {pulls && pulls.length === 0 && (
+                        <>
+                          <p className="muted" style={{ margin: 0 }}>
+                            No open Pull Requests into <span className="mono">{project.branch}</span>
+                          </p>
+                          <p className="help">
+                            Open a Pull Request on GitHub with base <span className="mono">{project.branch}</span> and refresh, or
+                            compare two branches with Revisions.
+                          </p>
+                        </>
+                      )}
                       {pulls && pulls.length > 0 && (
                         <select id="pr-select" className="in" value={pr ?? ''} onChange={(e) => setPr(Number(e.target.value))}>
                           {pulls.map((p) => (
@@ -173,26 +197,22 @@ export default function StartScanDialog({ project, onClose, onStarted }: Props) 
                           ))}
                         </select>
                       )}
+                      {(pulls || pullsError) && (
+                        <button type="button" className="btn sm" style={{ marginTop: 8 }} onClick={refreshPulls}>
+                          Refresh
+                        </button>
+                      )}
                     </div>
                   ) : (
-                    <div className="grid2" style={{ marginBottom: 16 }}>
-                      <datalist id="branch-list">
-                        {branches.map((b) => (
-                          <option key={b} value={b} />
-                        ))}
-                      </datalist>
-                      <div>
-                        <label className="l small" htmlFor="base-ref">
-                          Base
-                        </label>
-                        <input id="base-ref" className="in mono" list="branch-list" value={base} onChange={(e) => setBase(e.target.value)} placeholder="Branch or commit" />
-                      </div>
-                      <div>
-                        <label className="l small" htmlFor="head-ref">
-                          Head
-                        </label>
-                        <input id="head-ref" className="in mono" list="branch-list" value={head} onChange={(e) => setHead(e.target.value)} placeholder="Branch or commit" />
-                      </div>
+                    <div style={{ marginBottom: 16 }}>
+                      {!branches && !branchesError && <p className="muted">Loading branches…</p>}
+                      {branchesError && <p className="err-t">Branches could not be loaded: {branchesError}</p>}
+                      {(branches || branchesError) && (
+                        <div className="grid2">
+                          <RevisionField id="base-ref" label="Base" value={base} onChange={setBase} branches={branches ?? []} />
+                          <RevisionField id="head-ref" label="Head" value={head} onChange={setHead} branches={branches ?? []} />
+                        </div>
+                      )}
                       {sameRevs && <p className="err-t">Base and head must be different.</p>}
                     </div>
                   )}
@@ -251,6 +271,59 @@ export default function StartScanDialog({ project, onClose, onStarted }: Props) 
           </button>
         </div>
       </div>
+    </div>
+  )
+}
+
+const COMMIT = '\u0000commit'
+
+type RevisionProps = { id: string; label: string; value: string; onChange: (v: string) => void; branches: string[] }
+
+/** FR6.12: a branch from the repository, or a commit SHA typed in. Without branches, a text box. */
+function RevisionField({ id, label, value, onChange, branches }: RevisionProps) {
+  const [typed, setTyped] = useState(!!value && !branches.includes(value))
+  if (!branches.length)
+    return (
+      <div>
+        <label className="l small" htmlFor={id}>
+          {label}
+        </label>
+        <input id={id} className="in mono" value={value} onChange={(e) => onChange(e.target.value)} placeholder="Branch or commit" />
+      </div>
+    )
+  return (
+    <div>
+      <label className="l small" htmlFor={id}>
+        {label}
+      </label>
+      <select
+        id={id}
+        className="in mono"
+        value={typed ? COMMIT : value}
+        onChange={(e) => {
+          const commit = e.target.value === COMMIT
+          setTyped(commit)
+          onChange(commit ? '' : e.target.value)
+        }}
+      >
+        {!typed && !value && <option value="">Select a branch</option>}
+        {branches.map((b) => (
+          <option key={b} value={b}>
+            {b}
+          </option>
+        ))}
+        <option value={COMMIT}>Commit SHA…</option>
+      </select>
+      {typed && (
+        <input
+          aria-label={`${label} commit`}
+          className="in mono"
+          style={{ marginTop: 8 }}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder="Commit SHA"
+        />
+      )}
     </div>
   )
 }
