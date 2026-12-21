@@ -19,5 +19,5 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["vite.config.ts", "tests/e2e", "tests/dummy-api", "tests/architecture"]
+  "include": ["vite.config.ts", "tests/e2e", "tests/architecture"]
 }

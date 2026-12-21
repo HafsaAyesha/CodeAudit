@@ -19,7 +19,6 @@
     "test:outside-scope": "vitest run tests/outside_scope",
     "test:e2e": "playwright test",
     "test:e2e:scope": "playwright test --grep-invert @outside-30-scope",
-    "test:dummy-api": "playwright test -c tests/dummy-api/playwright.config.ts",
     "e2e:up": "docker compose -p codeaudit-e2e -f ../docker-compose.e2e.yml up -d --build --wait",
     "e2e:down": "docker compose -p codeaudit-e2e -f ../docker-compose.e2e.yml down --remove-orphans",
     "e2e:logs": "docker compose -p codeaudit-e2e -f ../docker-compose.e2e.yml logs --tail=200",

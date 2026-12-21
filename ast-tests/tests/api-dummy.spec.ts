@@ -2,8 +2,11 @@ import { expect, test } from '@playwright/test'
 
 type Note = { id: number; title: string; body: string; done: boolean }
 
-// API tests against the dummy notes API (server.mjs), not against CodeAudit.
-// They cover all five methods: GET, POST, PUT, PATCH and DELETE.
+// API tests against the dummy notes API (dummy-api/server.mjs), not against CodeAudit.
+// CodeAudit has no PATCH endpoint, so this small API covers all five methods:
+// GET, POST, PUT, PATCH and DELETE. See api-codeaudit.spec.ts for CodeAudit's own API.
+test.use({ baseURL: 'http://127.0.0.1:4599' })
+
 test.describe('Dummy notes API', { tag: '@api' }, () => {
   test.beforeEach(async ({ request }) => {
     expect((await request.post('/api/reset')).status()).toBe(204)
