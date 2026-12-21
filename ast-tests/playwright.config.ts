@@ -82,7 +82,8 @@ export default defineConfig({
       // The real CodeAudit frontend. Its /api calls are proxied to the backend on 18000.
       command: 'npm --prefix ../frontend run dev -- --host 127.0.0.1 --port 4174 --strictPort --bypass-lock',
       url: APP_URL,
-      env: { VITE_API_PROXY: 'http://127.0.0.1:18000' },
+      // AST_BACKEND_URL lets the tests run inside Docker (for example on older macOS).
+      env: { VITE_API_PROXY: process.env.AST_BACKEND_URL ?? 'http://127.0.0.1:18000' },
       reuseExistingServer: !process.env.CI,
       timeout: 60_000,
     },
