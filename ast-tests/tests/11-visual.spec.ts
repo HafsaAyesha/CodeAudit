@@ -8,6 +8,13 @@ const mockProjects = JSON.parse(readFileSync(testData('mock-projects.json'), 'ut
 const mockUser = { full_name: 'Visual Tester', email: 'visual@example.com' }
 
 test.describe('Visual regression', { tag: '@visual' }, () => {
+  test.beforeEach(async ({ page }) => {
+    // The app loads its web fonts from Google Fonts, which can arrive late or in a different
+    // version on another machine. Blocking them makes every run use the same built-in font,
+    // so the screenshots only change when CodeAudit's own pages change.
+    await page.route(/fonts\.(googleapis|gstatic)\.com/, (route) => route.abort())
+  })
+
   test.describe('signed out', () => {
     test.use({ storageState: { cookies: [], origins: [] } })
 
