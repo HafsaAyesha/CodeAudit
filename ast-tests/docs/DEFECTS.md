@@ -46,3 +46,4 @@ of the analysis in RESULTS.md.
 | T5 | The page showed the Projects heading before the list request was sent | Wait for the response before checking the request log |
 | T6 | `browser.newContext()` in a test still loads the saved session from the config | Pass an empty `storageState` explicitly |
 | T7 | Visual tests passed locally but failed in CI: the app's Google web fonts loaded differently on the CI machine (4% of pixels, 1 px height) | Block Google Fonts in the visual tests so every run uses the same built-in font; baselines remade |
+| T8 | On the slower CI machine WebKit finished loading the page after the mocked 1.5 s delay, so the loading spinner was already gone | Navigate with `waitUntil: 'commit'` and delay 3 s (TC-MOCK-05) |

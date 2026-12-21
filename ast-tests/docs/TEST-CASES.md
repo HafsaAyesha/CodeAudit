@@ -95,7 +95,7 @@ Each test case below is one Playwright test (data-driven cases are one row per d
 | TC-MOCK-02 | empty list | fulfill `[]` | Empty state |
 | TC-MOCK-03 | server error | fulfill 500 | Error alert with the message |
 | TC-MOCK-04 | change a real response | fetch + edit + fulfill | Project name has "(edited by the test)" |
-| TC-MOCK-05 | slow response | delay 1.5 s | Loading spinner, then cards, spinner hidden |
+| TC-MOCK-05 | slow response | delay 3 s | Loading spinner, then cards, spinner hidden |
 | TC-MOCK-06 | block images, record API calls | abort `*.png` | GET /api/projects recorded; logo width 0 |
 | TC-MOCK-07 | locked account | fulfill 423 on login | "Too many failed attempts." and reset link |
 

@@ -40,12 +40,14 @@ test.describe('Network interception and mocking', { tag: '@mocked' }, () => {
     await expect(page.getByRole('link', { name: `${project.name} (edited by the test)` })).toBeVisible()
   })
 
-  test('a slow response shows the loading spinner first', async ({ page, projectsPage }) => {
+  test('a slow response (3 s) shows the loading spinner first', async ({ page, projectsPage }) => {
     await page.route('**/api/projects', async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 1_500))
+      await new Promise((resolve) => setTimeout(resolve, 3_000))
       await route.fulfill({ json: mockProjects })
     })
-    await page.goto('/projects')
+    // waitUntil: 'commit' returns as soon as navigation starts, so the check below cannot miss
+    // the spinner on a slow machine (a normal goto waits for the whole page to load first).
+    await page.goto('/projects', { waitUntil: 'commit' })
     await expect(page.getByRole('status')).toBeVisible() // "Loading…"
     await expect(projectsPage.projectCards).toHaveCount(2)
     await expect(page.getByRole('status')).toBeHidden()
