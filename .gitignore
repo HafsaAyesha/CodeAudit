@@ -10,7 +10,9 @@ __pycache__/
 node_modules/
 dist/
 playwright-report/
+playwright-report-dummy-api/
 test-results/
+test-results-dummy-api/
 *.tsbuildinfo
 
 # Local data
