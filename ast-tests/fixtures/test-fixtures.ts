@@ -49,7 +49,7 @@ export const test = base.extend<Fixtures>({
     // page.request shares the logged-in session cookie of the page.
     const suffix = `${Date.now()}`
     const repositoryName = `repo-${suffix}`
-    const repo = await uploadRepository(page.request, repositoryName, testData('sample-repo-v1.zip'))
+    const repo = await uploadRepository(page.request, repositoryName, testData('repositories/sample-repo-v1.zip'))
     const project = await createProject(page.request, `Project ${suffix}`, repo.id)
     await use({ id: project.id, name: project.name, repositoryName })
     // Teardown: remove what the fixture created.

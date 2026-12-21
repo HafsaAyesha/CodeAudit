@@ -8,8 +8,9 @@ const APP_URL = 'http://127.0.0.1:4174'
 const DUMMY_API_URL = 'http://127.0.0.1:4599'
 const AUTH_FILE = '.auth/user.json'
 
-// The API and setup files never need a browser window, so the browser projects skip them.
-const NOT_BROWSER_TESTS = [/api-.*\.spec\.ts/, /.*\.setup\.ts/]
+// Tests are grouped in one folder per topic under tests/ (see README.md).
+// The api/ and setup/ folders never need a browser window, so the browser projects skip them.
+const NOT_BROWSER_TESTS = [/tests[\\/]api[\\/]/, /tests[\\/]setup[\\/]/]
 
 export default defineConfig({
   testDir: './tests',
@@ -32,7 +33,7 @@ export default defineConfig({
 
   projects: [
     // 1. Logs in once and saves the session (cookies) to .auth/user.json.
-    { name: 'setup', testMatch: /auth\.setup\.ts/ },
+    { name: 'setup', testMatch: /setup[\\/]auth\.setup\.ts/ },
 
     // 2. Cross-browser: the same UI tests in Chromium, Firefox and WebKit (Safari's engine).
     {
@@ -72,7 +73,7 @@ export default defineConfig({
     },
 
     // 4. API tests: no browser, just HTTP requests.
-    { name: 'api', testMatch: /api-.*\.spec\.ts/ },
+    { name: 'api', testMatch: /tests[\\/]api[\\/].*\.spec\.ts/ },
   ],
 
   // Playwright starts both servers before the tests and stops them afterwards.
