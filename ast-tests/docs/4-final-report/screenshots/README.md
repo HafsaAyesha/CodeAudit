@@ -36,5 +36,7 @@ The report pages (00, R-report-*) and 20 come from the run of 23 December 2026 (
 | 26-ai-healer.png | Healer agent fixing a broken test | Healer |
 | R-report-*.png | HTML report filtered by topic (API, data-driven, hooks, @smoke, fixtures, @cross-browser, AI tests) and one test's detail page | HTML report |
 
-Still to add yourself: the GitHub Actions run and the PR page (they need your GitHub login).
+| 27-github-actions-run.png | Last GitHub Actions run of the Playwright workflow, drawn from the GitHub API (private repo) | CI/CD |
+| 28-github-pull-request.png | PR 112 commits and checks, drawn from the GitHub API | GitHub |
+
 Every test's video is in the HTML report.
