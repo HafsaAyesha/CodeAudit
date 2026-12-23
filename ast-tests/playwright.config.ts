@@ -12,6 +12,11 @@ const AUTH_FILE = '.auth/user.json'
 // The api/ and setup/ folders never need a browser window, so the browser projects skip them.
 const NOT_BROWSER_TESTS = [/tests[\\/]api[\\/]/, /tests[\\/]setup[\\/]/]
 
+// PW_CHANNEL=chrome makes the Chromium-based projects use the installed Google Chrome instead of
+// Playwright's Chromium, for machines Playwright ships no browsers for (macOS 12). Unset, nothing
+// changes. Firefox and WebKit have no such fallback.
+const CHROME_CHANNEL = process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {}
+
 export default defineConfig({
   testDir: './tests',
   timeout: 60_000,
@@ -33,12 +38,12 @@ export default defineConfig({
 
   projects: [
     // 1. Logs in once and saves the session (cookies) to .auth/user.json.
-    { name: 'setup', testMatch: /setup[\\/]auth\.setup\.ts/ },
+    { name: 'setup', testMatch: /setup[\\/]auth\.setup\.ts/, use: CHROME_CHANNEL },
 
     // 2. Cross-browser: the same UI tests in Chromium, Firefox and WebKit (Safari's engine).
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'], storageState: AUTH_FILE },
+      use: { ...devices['Desktop Chrome'], ...CHROME_CHANNEL, storageState: AUTH_FILE },
       dependencies: ['setup'],
       testIgnore: NOT_BROWSER_TESTS,
       grepInvert: /@responsive/,
@@ -61,19 +66,19 @@ export default defineConfig({
     // 3. Responsive: only the @responsive tests, on a phone and a tablet.
     {
       name: 'mobile',
-      use: { ...devices['Pixel 7'], storageState: AUTH_FILE },
+      use: { ...devices['Pixel 7'], ...CHROME_CHANNEL, storageState: AUTH_FILE },
       dependencies: ['setup'],
       grep: /@responsive/,
     },
     {
       name: 'tablet',
-      use: { ...devices['iPad Mini'], browserName: 'chromium', storageState: AUTH_FILE },
+      use: { ...devices['iPad Mini'], browserName: 'chromium', ...CHROME_CHANNEL, storageState: AUTH_FILE },
       dependencies: ['setup'],
       grep: /@responsive/,
     },
 
     // 4. API tests: no browser, just HTTP requests.
-    { name: 'api', testMatch: /tests[\\/]api[\\/].*\.spec\.ts/ },
+    { name: 'api', testMatch: /tests[\\/]api[\\/].*\.spec\.ts/, use: CHROME_CHANNEL },
   ],
 
   // Playwright starts both servers before the tests and stops them afterwards.
