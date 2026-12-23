@@ -1,11 +1,12 @@
 # Screenshots for the final report
 
-Taken by Playwright itself (`screenshot: 'on'`) during the full run of 21 December 2026
-(190 tests, 188 passed, 2 expected failures). Each is the page at the end of that test.
+Files 01–19 and 21 were taken by Playwright itself (`screenshot: 'on'`) at the end of each test.
+The report pages (00, R-report-*) and 20 come from the run of 23 December 2026 (90 runs, 88 passed,
+2 expected failures). 22–26 are the Codegen and AI agent sessions of 23 December 2026.
 
 | File | What it shows | Requirement |
 | --- | --- | --- |
-| 00-html-report-summary.png | The HTML report: 190 passed, grouped by folder, with browser and tag labels | HTML report, tags, cross-browser |
+| 00-html-report-summary.png | The HTML report: 90 runs, grouped by folder, with project and tag labels | HTML report, tags, cross-browser |
 | 01-locators-css-login-form.png | Login page found with CSS selectors | Locators |
 | 02-actions-create-project-form.png | New project created after upload, radio and dropdown | Actions |
 | 03-actions-findings-filtered.png | Findings filtered to Critical after the drawer was closed with Escape | Actions |
@@ -24,9 +25,16 @@ Taken by Playwright itself (`screenshot: 'on'`) during the full run of 21 Decemb
 | 16-responsive-login-tablet.png | Login page on an iPad Mini | Responsive |
 | 17-DEF-01-projects-page-on-phone.png | Defect DEF-01: squeezed Projects page on a phone | Defects |
 | 18-responsive-projects-tablet.png | Projects page on a tablet (works) | Responsive |
-| 19-codegen-test-end.png | End of the Codegen-style test | Codegen |
-| 20-cross-browser-projects-chromium/firefox/webkit.png | Same mocked page in the three browsers | Cross-browser, visual |
+| 19-codegen-test-end.png | End of the Codegen test | Codegen |
+| 20-cross-browser-logout-firefox.png | Log in / log out test finished in Firefox | Cross-browser |
 | 21-visual-baseline-login-chromium.png | A visual regression baseline image | Visual regression |
 
-Still to add yourself: the Codegen Inspector window, the GitHub Actions run, and the MCP and
-AI agent screenshots (see `../../3-ai/AI-AGENTS.md`). Every test's video is in the HTML report.
+| 22-codegen-inspector.png | Real Codegen session: browser and Inspector with the recorded code | Codegen |
+| 23-mcp-server.png | The playwright-test MCP server and its tools | MCP |
+| 24-ai-planner.png | Planner agent tool calls and the saved plan | Planner |
+| 25-ai-generator.png | Generator agent running steps and writing a test | Generator |
+| 26-ai-healer.png | Healer agent fixing a broken test | Healer |
+| R-report-*.png | HTML report filtered by topic (API, data-driven, hooks, @smoke, fixtures, @cross-browser, AI tests) and one test's detail page | HTML report |
+
+Still to add yourself: the GitHub Actions run and the PR page (they need your GitHub login).
+Every test's video is in the HTML report.

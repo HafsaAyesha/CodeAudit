@@ -5,7 +5,7 @@ test.describe('Assertions', { tag: '@regression' }, () => {
   test.describe('signed out', () => {
     test.use({ storageState: { cookies: [], origins: [] } })
 
-    test('page, text, value, state and attribute assertions on the login page', async ({ page, loginPage }) => {
+    test('page, text, value, state and attribute assertions on the login page', { tag: '@cross-browser' }, async ({ page, loginPage }) => {
       await loginPage.goto()
       await expect(page).toHaveTitle(/CodeAudit/) // page title
       await expect(page).toHaveURL(/\/login$/) // URL

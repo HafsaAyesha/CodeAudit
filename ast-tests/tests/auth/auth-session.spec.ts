@@ -46,7 +46,7 @@ test.describe('Authentication and session', { tag: ['@smoke', '@auth'] }, () => 
       expect((await page.request.get('/api/me')).status()).toBe(401)
     })
 
-    test('log in, then log out ends the session', async ({ page, loginPage, sidebar }) => {
+    test('log in, then log out ends the session', { tag: '@cross-browser' }, async ({ page, loginPage, sidebar }) => {
       // Its own user, so logging out does not end the shared session of the other tests.
       const user = newUser('logout')
       await registerAndVerify(page.request, user)

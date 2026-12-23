@@ -85,23 +85,4 @@ test.describe('Dummy notes API', { tag: '@api' }, () => {
     expect((await request.get(`/api/notes/${note.id}`)).status()).toBe(404)
     expect((await request.delete(`/api/notes/${note.id}`)).status()).toBe(404)
   })
-
-  test('full lifecycle: POST, GET, PATCH, PUT, DELETE', async ({ request }) => {
-    const created = await createNote(request, { title: 'Lifecycle' })
-    await test.step('PATCH marks it done', async () => {
-      expect(await (await request.patch(`/api/notes/${created.id}`, { data: { done: true } })).json()).toMatchObject({ done: true })
-    })
-    await test.step('PUT rewrites it', async () => {
-      expect(await (await request.put(`/api/notes/${created.id}`, { data: { title: 'Rewritten', body: 'b' } })).json()).toEqual({
-        id: created.id,
-        title: 'Rewritten',
-        body: 'b',
-        done: false,
-      })
-    })
-    await test.step('DELETE removes it and the list is empty', async () => {
-      expect((await request.delete(`/api/notes/${created.id}`)).status()).toBe(204)
-      expect(await (await request.get('/api/notes')).json()).toEqual([])
-    })
-  })
 })

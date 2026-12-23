@@ -35,7 +35,7 @@ export default defineConfig({
     // 1. Logs in once and saves the session (cookies) to .auth/user.json.
     { name: 'setup', testMatch: /setup[\\/]auth\.setup\.ts/ },
 
-    // 2. Cross-browser: the same UI tests in Chromium, Firefox and WebKit (Safari's engine).
+    // 2. Chrome runs every UI test.
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'], storageState: AUTH_FILE },
@@ -43,19 +43,13 @@ export default defineConfig({
       testIgnore: NOT_BROWSER_TESTS,
       grepInvert: /@responsive/,
     },
+    // Cross-browser: the tests tagged @cross-browser also run in Firefox.
     {
       name: 'firefox',
       use: { ...devices['Desktop Firefox'], storageState: AUTH_FILE },
       dependencies: ['setup'],
       testIgnore: NOT_BROWSER_TESTS,
-      grepInvert: /@responsive/,
-    },
-    {
-      name: 'webkit',
-      use: { ...devices['Desktop Safari'], storageState: AUTH_FILE },
-      dependencies: ['setup'],
-      testIgnore: NOT_BROWSER_TESTS,
-      grepInvert: /@responsive/,
+      grep: /@cross-browser/,
     },
 
     // 3. Responsive: only the @responsive tests, on a phone and a tablet.

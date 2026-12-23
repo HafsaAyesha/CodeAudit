@@ -77,7 +77,7 @@ The full check, with what the code shows for each requirement, is in
 | Network interception and mocking | `tests/network-mocking/` |
 | API testing (GET, POST, PUT, PATCH, DELETE) | `tests/api/` (+ `dummy-api/` for PATCH) |
 | Visual regression | `tests/visual/` |
-| Cross-browser | `chromium`, `firefox`, `webkit` projects in `playwright.config.ts` |
+| Cross-browser | `chromium` runs every UI test; `firefox` runs the `@cross-browser` tests (`npm run test:cross-browser`) |
 | Responsive design | `mobile` and `tablet` projects; `tests/responsive/` |
 | CI/CD with GitHub Actions | `../.github/workflows/ast-tests.yml` |
 | Playwright and AI, MCP, planner, generator, healer | `.mcp.json`, `.claude/agents/`, `tests/ai/`, `specs/`, `docs/3-ai/AI-AGENTS.md` |
@@ -102,7 +102,7 @@ cd frontend && npm ci && cd ..
 cd ast-tests && npm ci && npx playwright install --with-deps
 
 # 3. Run
-npm test                      # everything: 3 browsers, phone, tablet, API
+npm test                      # everything: Chrome, Firefox check, phone, tablet, API
 npm run test:smoke            # only @smoke
 npm run test:regression       # only @regression
 npm run test:api              # only the API tests

@@ -1,10 +1,16 @@
 # Codegen
 
-`codegen-recorded.spec.ts` (in this folder) is written exactly in the form Codegen produces (raw
-`getByRole`/`getByLabel` calls in one test, no page objects). **It is a placeholder:** record your
-own with the steps below, paste it into that file, and keep screenshots of the Inspector as
-evidence for the report. It then also serves as the "before" side of the comparison with the
-page-object tests.
+`codegen-recorded.spec.ts` (in this folder) is a real Codegen recording made on 23 Dec 2026 with
+
+```bash
+npx playwright codegen --target playwright-test --viewport-size 900,800 http://127.0.0.1:4174/login
+```
+
+The steps: type a wrong password and click Log In, assert the error text (Inspector "Assert text"
+tool), open Forgot password and assert its heading ("Assert visibility" tool), go back, open
+Create an account and assert its heading. The steps and assertions are exactly what Codegen wrote;
+only the test name, the `@codegen` tag and "start signed out" were added by hand. The Inspector
+screenshot is `docs/4-final-report/screenshots/22-codegen-inspector.png`.
 
 To record again (the app and backend must be running, see ../../README.md):
 

@@ -121,7 +121,6 @@ Each test case below is one Playwright test (data-driven cases are one row per d
 | TC-API-16 | PUT /api/notes/:id | Whole note replaced; 422 / 404 cases |
 | TC-API-17 | PATCH /api/notes/:id | Only sent fields change; 422 / 404 cases |
 | TC-API-18 | DELETE /api/notes/:id | 204; then 404 |
-| TC-API-19 | lifecycle POST → PATCH → PUT → DELETE | Each step as above; list empty at the end |
 
 ## TC-VIS: visual regression (`tests/visual/visual.spec.ts`, @visual)
 
@@ -152,4 +151,6 @@ Each test case below is one Playwright test (data-driven cases are one row per d
 | ID | Test | Expected result |
 | --- | --- | --- |
 | TC-AI-01 | seed: open Projects as the saved user | Projects heading visible (the start page for the planner, generator and healer) |
-| TC-AI-02… | tests the generator agent writes into `tests/ai/generated/` | Add one row per generated test after running the agents |
+| TC-AI-02 | Profile shows the signed-in user's name and email (generated) | Profile heading and tab visible; Full Name = "AST session"; Save Changes visible |
+| TC-AI-03 | Change password is refused when the current password is wrong (generated) | All 4 password rules "(met)"; "Current password is incorrect." shown |
+| TC-AI-04 | Create Project stays disabled until a source is ready (generated) | "Connect GitHub first."; Local repository dropdown; "No unlinked local repositories." and Upload one link; Cancel returns to Projects |

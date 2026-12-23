@@ -1,5 +1,27 @@
 # Playwright and AI: MCP, planner, generator and healer
 
+## What was run (23 December 2026)
+
+The three agents were run against the real CodeAudit app through the `playwright-test` MCP
+server (`npx playwright run-test-mcp-server`, Playwright 1.66.0, 92 tools). Claude (Opus 5.5)
+acted as each agent: it followed the agent's instructions in `.claude/agents/` and used only the
+MCP tools listed there. All 50 tool calls and their answers are in
+[mcp-session-log.jsonl](mcp-session-log.jsonl). Screenshots: `23-mcp-server.png`,
+`24-ai-planner.png`, `25-ai-generator.png`, `26-ai-healer.png` in `docs/4-final-report/screenshots/`.
+
+| Agent | What it did | Result |
+| --- | --- | --- |
+| Planner | `planner_setup_page` with the seed test, then 10 browser calls to explore New Project and Profile, then `planner_save_plan` | `specs/codeaudit-settings.plan.md`: 3 scenarios with steps and expected results |
+| Generator | For each scenario: `generator_setup_page`, every step run live in the browser (click, type, verify), `generator_read_log`, `generator_write_test` | 3 tests in `tests/ai/generated/` (TC-AI-02…04); all 3 passed on the first run, and 5 repeated runs (15 runs) had no failures |
+| Healer | One generated test was broken on purpose (`Save Changes` changed to `Update Profile`). `test_run` showed 1 failure, `test_debug` paused on the error with a page snapshot, `browser_generate_locator` gave `getByRole('button', { name: 'Save Changes' })`, the test was edited and `test_run` passed again | Fixed in 1 debug cycle (4 tool calls) |
+
+What the generator left out: two plan checks had no matching verify tool ("Create Project button
+is disabled" and "Current Password field is marked invalid"), so the generated tests do not
+assert them. One test uses a full URL (`http://127.0.0.1:4174/settings/profile`) and one expects
+the fixed name "AST session" from the setup user.
+
+## How to run them again
+
 Everything is set up in this folder; these steps need an AI coding client (Claude Code, VS Code
 with Copilot, or another MCP client) on your own computer, with the backend stack running.
 
@@ -58,4 +80,4 @@ Make a test break on purpose, then let the healer fix it:
 
 ## 5. Then
 
-Fill in [AI-COMPARISON.md](AI-COMPARISON.md) with what you measured.
+Compare the results in [AI-COMPARISON.md](AI-COMPARISON.md).

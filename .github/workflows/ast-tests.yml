@@ -36,7 +36,7 @@ jobs:
 
       # The tests run inside Playwright's official image, the same one the visual
       # baselines were made in, so screenshots match pixel for pixel.
-      - name: Run all Playwright tests (Chromium, Firefox, WebKit, mobile, tablet, API)
+      - name: Run all Playwright tests (Chrome, Firefox cross-browser check, mobile, tablet, API)
         run: |
           docker run --rm --init --ipc=host --network host \
             -v "$PWD:/work" -w /work/ast-tests \
