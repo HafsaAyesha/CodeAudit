@@ -1,5 +1,30 @@
 # Test execution results and analysis
 
+## Docker-free run on branch `test-version-2` (31 December 2026)
+
+- **Command:** `npx playwright test` with the mock backend; no Docker, Python, PostgreSQL or Redis available to it
+- **Machine:** Ubuntu 24.04, Node.js 22, Playwright 1.66.0 with an already installed, older Chromium
+- **Duration:** 1.3 minutes, 1 worker
+
+| Project | Tests | Passed | Expected failures | Not run |
+| --- | --- | --- | --- | --- |
+| setup | 1 | 1 | 0 | 0 |
+| chromium | 55 | 55 | 0 | 0 |
+| firefox | 2 | 0 | 0 | 2 (Firefox could not be installed on this machine) |
+| mobile | 7 | 5 | 2 (DEF-01) | 0 |
+| tablet | 7 | 7 | 0 | 0 |
+| api | 18 | 18 | 0 | 0 |
+| **Total** | **90** | **86** | **2** | **2** |
+
+- **Same result on the real backend:** the same tests were run on the same day against the real
+  API, worker, PostgreSQL and Redis (started without Docker), with the same result for every test.
+- **Visual tests:** compared with images taken on the same machine from the real backend, because
+  the committed images were made with a newer Chromium. They were not compared with the committed ones.
+- **Not tested:** Windows and macOS.
+- **What it proves:** the frontend works. See "The mock backend" in [README.md](../../README.md).
+
+The rest of this file is the earlier full run in Docker, the one in the lab report.
+
 ## Run
 
 - **Date:** 23 December 2026

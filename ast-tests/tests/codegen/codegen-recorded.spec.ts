@@ -13,7 +13,7 @@ test.use({
   }
 });
 
-test('codegen: wrong password, then open the forgot-password and sign-up pages', { tag: '@codegen' }, async ({ page }) => {
+test('TC-CG-01: codegen: wrong password, then open the forgot-password and sign-up pages', { tag: '@codegen' }, async ({ page }) => {
   await page.goto('http://127.0.0.1:4174/login');
   await page.getByRole('textbox', { name: 'Email' }).click();
   await page.getByRole('textbox', { name: 'Email' }).fill('codegen@example.com');

@@ -1,0 +1,152 @@
+{
+  "githubConnection": {
+    "configured": false,
+    "connected": false,
+    "status": null,
+    "account_login": null,
+    "account_type": null,
+    "repository_count": null,
+    "connected_at": null,
+    "last_refreshed_at": null,
+    "manage_url": null,
+    "permissions": [
+      {
+        "name": "Metadata",
+        "access": "read",
+        "reason": null
+      },
+      {
+        "name": "Contents",
+        "access": "read and write",
+        "reason": "to create fix branches"
+      },
+      {
+        "name": "Pull requests",
+        "access": "read and write",
+        "reason": "to post comments and open fix Pull Requests"
+      }
+    ]
+  },
+  "llmProviders": {
+    "providers": [
+      {
+        "provider": "GEMINI",
+        "label": "Gemini",
+        "model": "gemini-3.8-flash",
+        "base_url": null,
+        "user_configured": false,
+        "status": "NOT_CONFIGURED",
+        "key_last_four": null,
+        "is_default": false,
+        "verified_at": null,
+        "status_reason": null
+      },
+      {
+        "provider": "OPENAI",
+        "label": "OpenAI",
+        "model": "gpt-6.2-sol",
+        "base_url": null,
+        "user_configured": false,
+        "status": "NOT_CONFIGURED",
+        "key_last_four": null,
+        "is_default": false,
+        "verified_at": null,
+        "status_reason": null
+      },
+      {
+        "provider": "ANTHROPIC",
+        "label": "Anthropic",
+        "model": "claude-opus-5-5",
+        "base_url": null,
+        "user_configured": false,
+        "status": "NOT_CONFIGURED",
+        "key_last_four": null,
+        "is_default": false,
+        "verified_at": null,
+        "status_reason": null
+      },
+      {
+        "provider": "LOCAL",
+        "label": "Local LLM",
+        "model": "Chosen by you",
+        "base_url": null,
+        "user_configured": true,
+        "status": "NOT_CONFIGURED",
+        "key_last_four": null,
+        "is_default": false,
+        "verified_at": null,
+        "status_reason": null
+      }
+    ],
+    "default_provider": null,
+    "notice": "When you request a fix, the finding's evidence and the code around it are sent to the provider you choose, under that provider's terms. Usage is billed to your own provider account. Keys are stored encrypted and never shown again in full."
+  },
+  "scanOptions": {
+    "analysers": [
+      {
+        "id": "STATIC",
+        "name": "Static Analysis",
+        "enabled": true,
+        "available": true,
+        "unavailable_reason": null
+      },
+      {
+        "id": "ML",
+        "name": "ML Classifier",
+        "enabled": true,
+        "available": false,
+        "unavailable_reason": "No trained model is installed on this server."
+      },
+      {
+        "id": "ARCHITECTURE",
+        "name": "Architecture Conformance",
+        "enabled": true,
+        "available": true,
+        "unavailable_reason": null
+      },
+      {
+        "id": "SE_STANDARDS",
+        "name": "SE Standards",
+        "enabled": true,
+        "available": true,
+        "unavailable_reason": null
+      }
+    ],
+    "diff_aware_supported": false,
+    "pr_comments_enabled": false,
+    "has_layers": false,
+    "active_scan": false
+  },
+  "projectSettings": {
+    "architecture": {
+      "layers": [],
+      "allowed": []
+    },
+    "enabled_analysers": [
+      "STATIC",
+      "ML",
+      "ARCHITECTURE",
+      "SE_STANDARDS"
+    ],
+    "rule_settings": {},
+    "thresholds": {
+      "max_nesting": 5,
+      "max_complexity": 10,
+      "max_class_lines": 300,
+      "max_module_lines": 1000,
+      "max_function_lines": 50,
+      "docstrings_required": [
+        "CLASS",
+        "PUBLIC_FUNCTION"
+      ],
+      "min_duplicate_lines": 4
+    },
+    "exclusions": [
+      ".git",
+      "venv",
+      ".venv",
+      "__pycache__"
+    ],
+    "pr_comments_enabled": false
+  }
+}

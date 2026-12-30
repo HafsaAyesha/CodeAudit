@@ -1,6 +1,6 @@
 name: AST Playwright tests
 
-# Runs the ast-tests framework (ast-tests/) against the real CodeAudit stack.
+# Runs the ast-tests framework (ast-tests/) with the mock backend: no Docker needed.
 on:
   push:
     paths: ['ast-tests/**', '.github/workflows/ast-tests.yml']
@@ -10,13 +10,10 @@ on:
 
 jobs:
   playwright:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-
-      - name: Start the CodeAudit test stack (PostgreSQL, Redis, API, worker)
-        run: docker compose -p codeaudit-e2e -f docker-compose.e2e.yml up -d --build --wait
 
       - uses: actions/setup-node@v4
         with:
@@ -26,23 +23,13 @@ jobs:
         run: npm ci
         working-directory: frontend
 
-      - name: Install the test framework
-        run: npm ci
+      - name: Install the test framework and its browsers
+        run: npm ci && npx playwright install --with-deps chromium firefox
         working-directory: ast-tests
 
-      - name: Save the API log (the tests read sign-up codes from it)
-        run: |
-          nohup docker compose -p codeaudit-e2e -f docker-compose.e2e.yml logs -f --no-log-prefix e2e-api > ast-tests/api.log 2>&1 &
-
-      # The tests run inside Playwright's official image, the same one the visual
-      # baselines were made in, so screenshots match pixel for pixel.
       - name: Run all Playwright tests (Chrome, Firefox cross-browser check, mobile, tablet, API)
-        run: |
-          docker run --rm --init --ipc=host --network host \
-            -v "$PWD:/work" -w /work/ast-tests \
-            -e CI=1 -e AST_API_LOG=/work/ast-tests/api.log \
-            mcr.microsoft.com/playwright:v1.66.0-noble \
-            npx playwright test
+        run: npx playwright test
+        working-directory: ast-tests
 
       - name: Upload the HTML report
         if: always()
@@ -59,7 +46,3 @@ jobs:
           name: test-results
           path: ast-tests/test-results/
           retention-days: 14
-
-      - name: Stop the stack
-        if: always()
-        run: docker compose -p codeaudit-e2e -f docker-compose.e2e.yml down --remove-orphans

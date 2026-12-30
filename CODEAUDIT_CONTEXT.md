@@ -402,6 +402,9 @@ module, with test files). Summary:
   30% integration modules (M1, M5, M6, M8) on both sides, Playwright specs under `frontend/tests/e2e/{module}/`, and
   every other module's tests under `outside_scope/`. Categories, per-category commands, coverage and the old-to-new
   path map: [docs/testing/README.md](docs/testing/README.md).
+- **AST lab suite (`ast-tests/`, branch `test-version-2`, 31 Dec 2026):** 81 Playwright tests that need only Node.js. A test-only
+  mock backend (`ast-tests/mock-backend/`) answers the frontend's API calls; `AST_BACKEND_URL` runs the same tests against
+  the real backend. Results: `ast-tests/docs/2-results/RESULTS.md`. No app code changed.
 - **Last results:** test reorganisation (19 Dec 2026, `claude/project-thread-szhfhp`), run in a cloud container on
   Python 3.13.18 and PostgreSQL 16: backend 1,911 collected, 1,910 passed, 1 skipped (1,878 before plus 33 new in
   `tests/unit/authentication`); before the move the same container ran 1,877 passed, 1 skipped. Frontend 139 passed

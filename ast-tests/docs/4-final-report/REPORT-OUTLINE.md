@@ -10,7 +10,7 @@ report (`npm run report`) has a screenshot and a video for every other test.
 3. **Application under test**: main pages with screenshots (Login, Projects, Local
    Repositories, Create Project, Dashboard, Findings, Finding details). Project files already
    has app screenshots in `Screenshots/`.
-4. **Tools and setup**: Playwright 1.66, TypeScript, Node 24, Docker test stack; how to run
+4. **Tools and setup**: Playwright 1.66, TypeScript, Node 24, mock backend (no Docker); how to run
    (from `../../README.md`). Screenshot: terminal running `npm test`.
 5. **Framework design**: folder layout, config projects, Page Object Model (class diagram of
    the 8 page classes), fixtures, test data. Screenshot: `pages/` in the editor.

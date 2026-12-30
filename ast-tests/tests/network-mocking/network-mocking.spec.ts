@@ -2,11 +2,11 @@ import { readFileSync } from 'node:fs'
 import { expect, test, testData } from '../../fixtures/test-fixtures.ts'
 
 // Network interception and API mocking with page.route().
-// The page still runs the real CodeAudit frontend; only the chosen API calls are faked.
+// The page still runs the real CodeAudit frontend; each test fakes only the calls it names.
 const mockProjects = JSON.parse(readFileSync(testData('mocks/mock-projects.json'), 'utf8'))
 
 test.describe('Network interception and mocking', { tag: '@mocked' }, () => {
-  test('mock the projects list with fake data', async ({ page, projectsPage }) => {
+  test('TC-MOCK-01: mock the projects list with fake data', async ({ page, projectsPage }) => {
     await page.route('**/api/projects', (route) => route.fulfill({ json: mockProjects }))
     await projectsPage.goto()
     await expect(projectsPage.projectCards).toHaveCount(2)
@@ -14,14 +14,14 @@ test.describe('Network interception and mocking', { tag: '@mocked' }, () => {
     await expect(projectsPage.card('Mocked Inventory API')).toBeVisible()
   })
 
-  test('mock an empty list to see the empty state', async ({ page, projectsPage }) => {
+  test('TC-MOCK-02: mock an empty list to see the empty state', async ({ page, projectsPage }) => {
     await page.route('**/api/projects', (route) => route.fulfill({ json: [] }))
     await projectsPage.goto()
     await expect(projectsPage.emptyState).toBeVisible()
     await expect(projectsPage.projectCards).toHaveCount(0)
   })
 
-  test('mock a server error to see the error message', async ({ page, projectsPage }) => {
+  test('TC-MOCK-03: mock a server error to see the error message', async ({ page, projectsPage }) => {
     await page.route('**/api/projects', (route) =>
       route.fulfill({ status: 500, json: { detail: { code: 'server_error', message: 'Something went wrong on our side.' } } }),
     )
@@ -29,9 +29,9 @@ test.describe('Network interception and mocking', { tag: '@mocked' }, () => {
     await expect(page.getByRole('alert')).toContainText('Something went wrong on our side.')
   })
 
-  test('change a real response before the page sees it', async ({ page, project }) => {
+  test('TC-MOCK-04: change a real response before the page sees it', async ({ page, project }) => {
     await page.route('**/api/projects', async (route) => {
-      const response = await route.fetch() // the real backend answer
+      const response = await route.fetch() // the backend's own answer
       const projects = await response.json()
       for (const p of projects) p.name = `${p.name} (edited by the test)`
       await route.fulfill({ response, json: projects })
@@ -40,7 +40,7 @@ test.describe('Network interception and mocking', { tag: '@mocked' }, () => {
     await expect(page.getByRole('link', { name: `${project.name} (edited by the test)` })).toBeVisible()
   })
 
-  test('a slow response (3 s) shows the loading spinner first', async ({ page, projectsPage }) => {
+  test('TC-MOCK-05: a slow response (3 s) shows the loading spinner first', async ({ page, projectsPage }) => {
     await page.route('**/api/projects', async (route) => {
       await new Promise((resolve) => setTimeout(resolve, 3_000))
       await route.fulfill({ json: mockProjects })
@@ -53,7 +53,7 @@ test.describe('Network interception and mocking', { tag: '@mocked' }, () => {
     await expect(page.getByRole('status')).toBeHidden()
   })
 
-  test('block images and record the API calls the page makes', async ({ page }) => {
+  test('TC-MOCK-06: block images and record the API calls the page makes', async ({ page }) => {
     const apiCalls: string[] = []
     page.on('request', (r) => {
       if (new URL(r.url()).pathname.startsWith('/api/')) apiCalls.push(`${r.method()} ${new URL(r.url()).pathname}`)
@@ -71,7 +71,7 @@ test.describe('Network interception and mocking', { tag: '@mocked' }, () => {
   test.describe('signed out', () => {
     test.use({ storageState: { cookies: [], origins: [] } })
 
-    test('mock a locked account answer on login', async ({ page, loginPage }) => {
+    test('TC-MOCK-07: mock a locked account answer on login', async ({ page, loginPage }) => {
       const lockedUntil = new Date(Date.now() + 15 * 60_000).toISOString()
       await page.route('**/api/auth/login', (route) =>
         route.fulfill({

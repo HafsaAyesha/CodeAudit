@@ -12,7 +12,7 @@ Create an account and assert its heading. The steps and assertions are exactly w
 only the test name, the `@codegen` tag and "start signed out" were added by hand. The Inspector
 screenshot is `docs/4-final-report/screenshots/22-codegen-inspector.png`.
 
-To record again (the app and backend must be running, see ../../README.md):
+To record again (first run `npm run mock-backend`, and the frontend on port 4174 with `VITE_API_PROXY=http://127.0.0.1:4600`):
 
 ```bash
 cd ast-tests

@@ -18,12 +18,12 @@ test.describe('Visual regression', { tag: '@visual' }, () => {
   test.describe('signed out', () => {
     test.use({ storageState: { cookies: [], origins: [] } })
 
-    test('login page looks the same', async ({ page, loginPage }) => {
+    test('TC-VIS-01: login page looks the same', async ({ page, loginPage }) => {
       await loginPage.goto()
       await expect(page).toHaveScreenshot('login-page.png', { fullPage: true, animations: 'disabled' })
     })
 
-    test('login form with errors looks the same', async ({ loginPage }) => {
+    test('TC-VIS-02: login form with errors looks the same', async ({ loginPage }) => {
       await loginPage.goto()
       await loginPage.loginButton.click()
       // Screenshot of one element only: the form card.
@@ -31,7 +31,7 @@ test.describe('Visual regression', { tag: '@visual' }, () => {
     })
   })
 
-  test('projects page with mocked data looks the same', async ({ page, projectsPage }) => {
+  test('TC-VIS-03: projects page with mocked data looks the same', async ({ page, projectsPage }) => {
     await page.route('**/api/me', async (route) => {
       const real = await (await route.fetch()).json()
       await route.fulfill({ json: { ...real, ...mockUser } })

@@ -5,7 +5,7 @@ test.describe('Assertions', { tag: '@regression' }, () => {
   test.describe('signed out', () => {
     test.use({ storageState: { cookies: [], origins: [] } })
 
-    test('page, text, value, state and attribute assertions on the login page', { tag: '@cross-browser' }, async ({ page, loginPage }) => {
+    test('TC-AST-01: page, text, value, state and attribute assertions on the login page', { tag: '@cross-browser' }, async ({ page, loginPage }) => {
       await loginPage.goto()
       await expect(page).toHaveTitle(/CodeAudit/) // page title
       await expect(page).toHaveURL(/\/login$/) // URL
@@ -24,7 +24,7 @@ test.describe('Assertions', { tag: '@regression' }, () => {
       await expect(loginPage.emailInput).not.toBeEmpty() // negated assertion
     })
 
-    test('validation errors appear and disappear', async ({ loginPage, page }) => {
+    test('TC-AST-02: validation errors appear and disappear', async ({ loginPage, page }) => {
       await loginPage.goto()
       await loginPage.loginButton.click() // submit an empty form
       const emailError = page.getByText('Please enter a valid email address.')
@@ -40,7 +40,7 @@ test.describe('Assertions', { tag: '@regression' }, () => {
     })
   })
 
-  test('checkbox, count and soft assertions on a scanned project', async ({ page, findingsPage, scannedProject }) => {
+  test('TC-AST-03: checkbox, count and soft assertions on a scanned project', async ({ page, findingsPage, scannedProject }) => {
     await findingsPage.goto(scannedProject.id)
     await expect(findingsPage.heading).toBeVisible()
     await expect(findingsPage.summary).toHaveText(/Showing 2 of 2 findings/)

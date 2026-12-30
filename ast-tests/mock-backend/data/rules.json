@@ -1,0 +1,407 @@
+{
+  "analysers": [
+    {
+      "id": "STATIC",
+      "name": "Static Analysis",
+      "rules": [
+        {
+          "id": "CA-SEC-001",
+          "analyser": "STATIC",
+          "category": "Security",
+          "name": "Unsafe code execution",
+          "description": "eval, exec or compile called on a value that may not be constant",
+          "severity": "CRITICAL"
+        },
+        {
+          "id": "CA-SEC-002",
+          "analyser": "STATIC",
+          "category": "Security",
+          "name": "SQL injection pattern",
+          "description": "String-formatted SQL passed to a database call, directly or through a variable",
+          "severity": "HIGH"
+        },
+        {
+          "id": "CA-SEC-003",
+          "analyser": "STATIC",
+          "category": "Security",
+          "name": "Command injection pattern",
+          "description": "Shell command built from a value that may not be constant",
+          "severity": "HIGH"
+        },
+        {
+          "id": "CA-SEC-004",
+          "analyser": "STATIC",
+          "category": "Security",
+          "name": "Hardcoded secret",
+          "description": "Credential or API key written in source code, found by its name or a known key format",
+          "severity": "CRITICAL"
+        },
+        {
+          "id": "CA-SEC-005",
+          "analyser": "STATIC",
+          "category": "Security",
+          "name": "Unsafe deserialization",
+          "description": "pickle, marshal, shelve or yaml.load without a safe loader used on data that may be untrusted",
+          "severity": "HIGH"
+        },
+        {
+          "id": "CA-SEC-006",
+          "analyser": "STATIC",
+          "category": "Security",
+          "name": "Weak hash function",
+          "description": "MD5 or SHA-1 used without usedforsecurity=False",
+          "severity": "MEDIUM"
+        },
+        {
+          "id": "CA-SEC-007",
+          "analyser": "STATIC",
+          "category": "Security",
+          "name": "Insecure randomness",
+          "description": "random module value stored in a security-named variable, such as a token or password",
+          "severity": "MEDIUM"
+        },
+        {
+          "id": "CA-SEC-008",
+          "analyser": "STATIC",
+          "category": "Security",
+          "name": "TLS verification disabled",
+          "description": "HTTPS request made with certificate verification turned off",
+          "severity": "HIGH"
+        },
+        {
+          "id": "CA-BUG-001",
+          "analyser": "STATIC",
+          "category": "Code defect",
+          "name": "Undefined name",
+          "description": "A name is used that is never defined or imported",
+          "severity": "HIGH"
+        },
+        {
+          "id": "CA-BUG-002",
+          "analyser": "STATIC",
+          "category": "Code defect",
+          "name": "Unknown attribute",
+          "description": "An attribute is accessed that the object's type does not have, when the type is known",
+          "severity": "HIGH"
+        },
+        {
+          "id": "CA-BUG-003",
+          "analyser": "STATIC",
+          "category": "Code defect",
+          "name": "Wrong number of arguments",
+          "description": "A function is called with too many or too few arguments",
+          "severity": "HIGH"
+        },
+        {
+          "id": "CA-BUG-004",
+          "analyser": "STATIC",
+          "category": "Code defect",
+          "name": "Unexpected keyword argument",
+          "description": "A function is called with a keyword it does not accept (built-ins are reported as type mismatches)",
+          "severity": "HIGH"
+        },
+        {
+          "id": "CA-BUG-005",
+          "analyser": "STATIC",
+          "category": "Code defect",
+          "name": "Type mismatch",
+          "description": "A value of the wrong type is passed, returned or combined",
+          "severity": "MEDIUM"
+        },
+        {
+          "id": "CA-BUG-006",
+          "analyser": "STATIC",
+          "category": "Code defect",
+          "name": "Inconsistent return",
+          "description": "Some paths return a value and others fall through and return None (a warning, not proof)",
+          "severity": "MEDIUM"
+        },
+        {
+          "id": "CA-BUG-007",
+          "analyser": "STATIC",
+          "category": "Code defect",
+          "name": "Unreachable code",
+          "description": "Statements after return, raise, break, continue or a block that never completes never run",
+          "severity": "LOW"
+        },
+        {
+          "id": "CA-BUG-008",
+          "analyser": "STATIC",
+          "category": "Code defect",
+          "name": "Used before assignment",
+          "description": "A function's local variable may be read before any value is assigned to it on some path, including += on an unbound name, match cases, loops and try/except/finally",
+          "severity": "HIGH"
+        },
+        {
+          "id": "CA-BUG-009",
+          "analyser": "STATIC",
+          "category": "Code defect",
+          "name": "Unresolved local import",
+          "description": "An import refers to a module of this repository, or a name in it, that does not exist",
+          "severity": "MEDIUM"
+        },
+        {
+          "id": "CA-BUG-010",
+          "analyser": "STATIC",
+          "category": "Code defect",
+          "name": "Identity comparison with literal",
+          "description": "is or is not used to compare with a string or number literal",
+          "severity": "MEDIUM"
+        },
+        {
+          "id": "CA-BUG-011",
+          "analyser": "STATIC",
+          "category": "Code defect",
+          "name": "Constant condition",
+          "description": "An if or while condition is always true or always false",
+          "severity": "MEDIUM"
+        },
+        {
+          "id": "CA-REL-001",
+          "analyser": "STATIC",
+          "category": "Reliability",
+          "name": "Bare except",
+          "description": "except: clause that catches every exception",
+          "severity": "LOW"
+        },
+        {
+          "id": "CA-REL-002",
+          "analyser": "STATIC",
+          "category": "Reliability",
+          "name": "Swallowed exception",
+          "description": "An exception is caught and silently ignored",
+          "severity": "MEDIUM"
+        },
+        {
+          "id": "CA-REL-003",
+          "analyser": "STATIC",
+          "category": "Reliability",
+          "name": "Resource not closed",
+          "description": "A file, socket or database connection assigned to a name is not released by the supported patterns: a with or closing() block, a try/finally close() right after it, or a hand-over by return, yield or obj.attr = x. Release through an alias, a constructor, a container or a None-guarded close is reported, and whether a caller closes a returned resource is not checked. A resource never assigned to a name is reported when a method is called on it, it is passed to a function or it is discarded, unless it is part of a with item or passed to a class",
+          "severity": "MEDIUM"
+        },
+        {
+          "id": "CA-REL-004",
+          "analyser": "STATIC",
+          "category": "Reliability",
+          "name": "Mutable default argument",
+          "description": "A list, dict or set is used as a default argument value",
+          "severity": "MEDIUM"
+        },
+        {
+          "id": "CA-REL-005",
+          "analyser": "STATIC",
+          "category": "Reliability",
+          "name": "Exception lost in finally",
+          "description": "return or break inside finally discards an active exception",
+          "severity": "MEDIUM"
+        }
+      ]
+    },
+    {
+      "id": "ML",
+      "name": "ML Classifier",
+      "rules": [
+        {
+          "id": "CA-ML-001",
+          "analyser": "ML",
+          "category": "Semantic defect",
+          "name": "Incorrect condition",
+          "description": "A condition or comparison does not match the intended logic",
+          "severity": "HIGH"
+        },
+        {
+          "id": "CA-ML-002",
+          "analyser": "ML",
+          "category": "Semantic defect",
+          "name": "Boundary error",
+          "description": "Off-by-one or wrong range limit in an index, slice or loop",
+          "severity": "HIGH"
+        },
+        {
+          "id": "CA-ML-003",
+          "analyser": "ML",
+          "category": "Semantic defect",
+          "name": "Missing edge-case handling",
+          "description": "Empty, None or extreme inputs are not handled",
+          "severity": "MEDIUM"
+        },
+        {
+          "id": "CA-ML-004",
+          "analyser": "ML",
+          "category": "Semantic defect",
+          "name": "Incorrect return value",
+          "description": "The function returns a wrong or incomplete result",
+          "severity": "HIGH"
+        },
+        {
+          "id": "CA-ML-005",
+          "analyser": "ML",
+          "category": "Semantic defect",
+          "name": "API misuse",
+          "description": "A library or built-in function is used against its contract",
+          "severity": "MEDIUM"
+        },
+        {
+          "id": "CA-ML-006",
+          "analyser": "ML",
+          "category": "Semantic defect",
+          "name": "Incorrect state update",
+          "description": "A variable, accumulator or collection is updated incorrectly",
+          "severity": "MEDIUM"
+        }
+      ]
+    },
+    {
+      "id": "ARCHITECTURE",
+      "name": "Architecture Conformance",
+      "rules": [
+        {
+          "id": "CA-ARCH-001",
+          "analyser": "ARCHITECTURE",
+          "category": "Architecture",
+          "name": "Forbidden layer dependency",
+          "description": "A module imports from a layer that its layer is not allowed to depend on",
+          "severity": "HIGH"
+        },
+        {
+          "id": "CA-ARCH-002",
+          "analyser": "ARCHITECTURE",
+          "category": "Architecture",
+          "name": "Layer dependency cycle",
+          "description": "Configured layers depend on each other in a cycle",
+          "severity": "HIGH"
+        },
+        {
+          "id": "CA-ARCH-003",
+          "analyser": "ARCHITECTURE",
+          "category": "Architecture",
+          "name": "Module dependency cycle",
+          "description": "Repository modules import each other in a cycle",
+          "severity": "MEDIUM"
+        }
+      ]
+    },
+    {
+      "id": "SE_STANDARDS",
+      "name": "SE Standards",
+      "rules": [
+        {
+          "id": "CA-SE-001",
+          "analyser": "SE_STANDARDS",
+          "category": "Maintainability",
+          "name": "Long function",
+          "description": "A function or method is longer than the configured limit",
+          "severity": "MEDIUM"
+        },
+        {
+          "id": "CA-SE-002",
+          "analyser": "SE_STANDARDS",
+          "category": "Maintainability",
+          "name": "Long class",
+          "description": "A class is longer than the configured limit",
+          "severity": "MEDIUM"
+        },
+        {
+          "id": "CA-SE-003",
+          "analyser": "SE_STANDARDS",
+          "category": "Maintainability",
+          "name": "Long module",
+          "description": "A module is longer than the configured limit",
+          "severity": "LOW"
+        },
+        {
+          "id": "CA-SE-004",
+          "analyser": "SE_STANDARDS",
+          "category": "Maintainability",
+          "name": "Deep nesting",
+          "description": "Blocks are nested deeper than the configured limit",
+          "severity": "MEDIUM"
+        },
+        {
+          "id": "CA-SE-005",
+          "analyser": "SE_STANDARDS",
+          "category": "Maintainability",
+          "name": "High cyclomatic complexity",
+          "description": "A function's cyclomatic complexity is above the configured limit",
+          "severity": "MEDIUM"
+        },
+        {
+          "id": "CA-SE-006",
+          "analyser": "SE_STANDARDS",
+          "category": "Documentation",
+          "name": "Missing docstring",
+          "description": "A module, class or function that must be documented has no docstring",
+          "severity": "LOW"
+        },
+        {
+          "id": "CA-SE-007",
+          "analyser": "SE_STANDARDS",
+          "category": "Maintainability",
+          "name": "Duplicated code",
+          "description": "A block of code is repeated at least the configured number of lines",
+          "severity": "MEDIUM"
+        },
+        {
+          "id": "CA-SE-008",
+          "analyser": "SE_STANDARDS",
+          "category": "Maintainability",
+          "name": "Unused code",
+          "description": "A function, class or variable is never used",
+          "severity": "LOW"
+        },
+        {
+          "id": "CA-SE-009",
+          "analyser": "SE_STANDARDS",
+          "category": "Maintainability",
+          "name": "Unused import",
+          "description": "A module or name is imported but never used",
+          "severity": "LOW"
+        },
+        {
+          "id": "CA-SE-010",
+          "analyser": "SE_STANDARDS",
+          "category": "Convention",
+          "name": "Naming convention",
+          "description": "A name does not follow PEP 8 naming conventions",
+          "severity": "LOW"
+        },
+        {
+          "id": "CA-SE-011",
+          "analyser": "SE_STANDARDS",
+          "category": "Convention",
+          "name": "PEP 8 style",
+          "description": "Layout does not follow PEP 8 (indentation, whitespace, line length)",
+          "severity": "LOW"
+        },
+        {
+          "id": "CA-SE-012",
+          "analyser": "SE_STANDARDS",
+          "category": "Convention",
+          "name": "Wildcard import",
+          "description": "from module import * hides which names are used",
+          "severity": "LOW"
+        }
+      ]
+    }
+  ],
+  "ml_confidence_threshold": 0.72,
+  "default_thresholds": {
+    "max_function_lines": 50,
+    "max_class_lines": 300,
+    "max_module_lines": 1000,
+    "max_nesting": 5,
+    "max_complexity": 10,
+    "min_duplicate_lines": 4,
+    "docstrings_required": [
+      "CLASS",
+      "PUBLIC_FUNCTION"
+    ]
+  },
+  "default_exclusions": [
+    ".git",
+    "venv",
+    ".venv",
+    "__pycache__"
+  ]
+}

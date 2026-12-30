@@ -1,11 +1,14 @@
 import { defineConfig, devices } from '@playwright/test'
 
 // AST lab test framework for CodeAudit.
-// The app under test is the real CodeAudit frontend (started below) talking to the
-// real backend on port 18000 (see README.md for how to start it).
+// The app under test is the real CodeAudit frontend (started below). By default it talks to the
+// mock backend in mock-backend/, so only Node.js is needed: no Docker, Python or database.
+// Set AST_BACKEND_URL (and AST_API_LOG) to run the same tests against the real backend.
 
 const APP_URL = 'http://127.0.0.1:4174'
 const DUMMY_API_URL = 'http://127.0.0.1:4599'
+const MOCK_BACKEND_URL = 'http://127.0.0.1:4600'
+const BACKEND_URL = process.env.AST_BACKEND_URL ?? MOCK_BACKEND_URL
 const AUTH_FILE = '.auth/user.json'
 
 // Tests are grouped in one folder per topic under tests/ (see README.md).
@@ -70,16 +73,16 @@ export default defineConfig({
     { name: 'api', testMatch: /tests[\\/]api[\\/].*\.spec\.ts/ },
   ],
 
-  // Playwright starts both servers before the tests and stops them afterwards.
+  // Playwright starts these servers before the tests and stops them afterwards.
   webServer: [
     {
-      // The real CodeAudit frontend. Its /api calls are proxied to the backend on 18000.
-      command: 'npm --prefix ../frontend run dev -- --host 127.0.0.1 --port 4174 --strictPort --bypass-lock',
+      // The real CodeAudit frontend. Its /api calls go to the backend chosen above.
+      cwd: '../frontend',
+      command: 'npm run dev -- --host 127.0.0.1 --port 4174 --strictPort --bypass-lock',
       url: APP_URL,
-      // AST_BACKEND_URL lets the tests run inside Docker (for example on older macOS).
-      env: { VITE_API_PROXY: process.env.AST_BACKEND_URL ?? 'http://127.0.0.1:18000' },
+      env: { VITE_API_PROXY: BACKEND_URL },
       reuseExistingServer: !process.env.CI,
-      timeout: 60_000,
+      timeout: 120_000,
     },
     {
       // A small dummy API used for the PATCH tests (CodeAudit has no PATCH endpoint).
@@ -88,5 +91,16 @@ export default defineConfig({
       reuseExistingServer: !process.env.CI,
       timeout: 15_000,
     },
+    // The mock backend, unless the tests run against a real one.
+    ...(process.env.AST_BACKEND_URL
+      ? []
+      : [
+          {
+            command: 'node mock-backend/server.mjs',
+            url: `${MOCK_BACKEND_URL}/health`,
+            reuseExistingServer: !process.env.CI,
+            timeout: 15_000,
+          },
+        ]),
   ],
 })

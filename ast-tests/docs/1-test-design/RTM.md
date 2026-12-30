@@ -26,11 +26,11 @@ Checked against the code and the run on 23 December 2026. **Met** = the code doe
 | L14 | Data-driven testing | `tests/data-driven/`, `test-data/users/` | One test per row from 2 JSON files and 1 CSV file (11 tests) | TC-DDT-01…11 | Met |
 | L15 | Authentication and session | `tests/setup/`, `tests/auth/` | Login once in a setup project → `storageState` reused by all browser projects; HttpOnly cookie check, shared tab, empty context, logout ends the session | TC-SET-01, TC-AUTH-01…06 | Met |
 | L16 | Network interception and mocking | `tests/network-mocking/` | `page.route` + `fulfill` (fake list, empty, 500, 423), `route.fetch` (edit a real response), delayed response, `abort`, `page.on('request')` | TC-MOCK-01…07 | Met |
-| L17 | API testing GET/POST/PUT/PATCH/DELETE | `tests/api/` | CodeAudit API: GET, POST (JSON and multipart), PUT, DELETE, 401/404/422. PATCH on `dummy-api/server.mjs` because CodeAudit has no PATCH endpoint | TC-API-01…18 | Met |
+| L17 | API testing GET/POST/PUT/PATCH/DELETE | `tests/api/` | CodeAudit API (answered by the mock backend unless `AST_BACKEND_URL` is set): GET, POST (JSON and multipart), PUT, DELETE, 401/404/422. PATCH on `dummy-api/server.mjs` because CodeAudit has no PATCH endpoint | TC-API-01…18 | Met |
 | L18 | Visual regression | `tests/visual/` + `visual.spec.ts-snapshots/` | `toHaveScreenshot` for 2 pages and 1 element, Chrome baselines, masks, animations off, fonts fixed | TC-VIS-01…03 | Met |
 | L19 | Cross-browser | `playwright.config.ts` | `chromium` runs all 55 UI tests; `firefox` runs the 2 tests tagged `@cross-browser` (log in and log out, login page assertions) | TC-AST-01, TC-AUTH-06 | Met |
 | L20 | Responsive design | `tests/responsive/`, config | `mobile` (Pixel 7) and `tablet` (iPad Mini) projects, `setViewportSize` loop, layout and overflow checks | TC-RES-01…07 | Met (2 tests document defect DEF-01) |
-| L21 | CI/CD with GitHub Actions | `../.github/workflows/ast-tests.yml` | Starts the Docker stack, runs every project in Playwright's image, uploads report and evidence; green on PR 112 | whole suite | Met |
+| L21 | CI/CD with GitHub Actions | `../.github/workflows/ast-tests.yml` | Installs Node.js and the browsers, runs every project without Docker, uploads report and evidence | whole suite | Workflow ready; see [RESULTS.md](../2-results/RESULTS.md) for its run status |
 | L22 | Playwright and AI | `tests/ai/`, `docs/3-ai/` | Planner, Generator and Healer run through the `playwright-test` MCP server (log in `docs/3-ai/mcp-session-log.jsonl`) | TC-AI-01…04 | Met |
 | L23 | Playwright MCP | `.mcp.json` | `npx playwright run-test-mcp-server`: 92 tools; 50 tool calls made by the three agents (`23-mcp-server.png`) | TC-AI-01…04 | Met |
 | L24 | Planner agent | `.claude/agents/playwright-test-planner.md`, `specs/` | Explored Projects, New Project and Profile; saved `specs/codeaudit-settings.plan.md` (3 scenarios) | TC-AI-01 | Met |
@@ -42,7 +42,7 @@ Checked against the code and the run on 23 December 2026. **Met** = the code doe
 | L30 | RTM | this file | Lab → code → tests, and SRS FR → tests | — | Met |
 | L31 | Execution results and analysis | `docs/2-results/RESULTS.md` | Counts per project and topic, timings, analysis | — | Met |
 | L32 | Defect reporting | `docs/2-results/DEFECTS.md` | DEF-01 with steps, expected, actual, evidence, cause, fix; test-script problems | TC-RES-06, TC-RES-07 | Met |
-| L33 | GitHub repository and source control | branch `claude/project-thread-5zsuiw`, PR 112 | Commits per change, CI on the PR | — | Met |
+| L33 | GitHub repository and source control | branch `test-version-2` (Docker-free version of PR 112) | Commits per change | — | Met |
 | L34 | Final report with screenshots | `docs/4-final-report/` | Word report with test case tables, code and screenshots, including Codegen and AI | — | Met |
 
 ## 2. CodeAudit SRS requirement → test cases

@@ -11,18 +11,21 @@ const invalidLogins: InvalidLogin[] = JSON.parse(readFileSync(testData('users/in
 const wrongLogins: WrongLogin[] = JSON.parse(readFileSync(testData('users/wrong-credentials.json'), 'utf8'))
 const passwordRows = readFileSync(testData('users/password-rules.csv'), 'utf8')
   .trim()
-  .split('\n')
+  .split(/\r?\n/) // Git on Windows may check the file out with \r\n line ends
   .slice(1) // skip the header row
   .map((line) => {
     const [password, length, letter, number] = line.split(',')
     return { password, length: length === 'true', letter: letter === 'true', number: number === 'true' }
   })
 
+/** TC-DDT-01, TC-DDT-02 ...: one ID per row, in the order of the data files. */
+const testId = (n: number) => `TC-DDT-${String(n).padStart(2, '0')}`
+
 test.describe('Data-driven tests', { tag: '@regression' }, () => {
   test.use({ storageState: { cookies: [], origins: [] } })
 
-  for (const row of invalidLogins) {
-    test(`login form rejects: ${row.case}`, async ({ loginPage, page }) => {
+  for (const [i, row] of invalidLogins.entries()) {
+    test(`${testId(1 + i)}: login form rejects: ${row.case}`, async ({ loginPage, page }) => {
       await loginPage.goto()
       await loginPage.login(row.email, row.password)
       if (row.emailError) await expect(page.getByText(row.emailError)).toBeVisible()
@@ -31,16 +34,16 @@ test.describe('Data-driven tests', { tag: '@regression' }, () => {
     })
   }
 
-  for (const row of wrongLogins) {
-    test(`server refuses wrong credentials: ${row.case}`, async ({ loginPage }) => {
+  for (const [i, row] of wrongLogins.entries()) {
+    test(`${testId(1 + invalidLogins.length + i)}: server refuses wrong credentials: ${row.case}`, async ({ loginPage }) => {
       await loginPage.goto()
       await loginPage.login(row.email, row.password)
       await expect(loginPage.errorAlert).toHaveText('Invalid email or password.')
     })
   }
 
-  for (const row of passwordRows) {
-    test(`password checklist for "${row.password}"`, async ({ registerPage, page }) => {
+  for (const [i, row] of passwordRows.entries()) {
+    test(`${testId(1 + invalidLogins.length + wrongLogins.length + i)}: password checklist for "${row.password}"`, async ({ registerPage, page }) => {
       await registerPage.goto()
       await registerPage.passwordInput.fill(row.password)
       const checks = page.getByRole('list', { name: 'Password requirements' })

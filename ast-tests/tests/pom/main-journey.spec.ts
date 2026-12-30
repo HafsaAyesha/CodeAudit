@@ -3,7 +3,7 @@ import { EXPECTED, expect, test, testData } from '../../fixtures/test-fixtures.t
 // Page Object Model: the whole main journey of CodeAudit, written only with page objects.
 // The test says WHAT the user does; the page classes in pages/ know HOW (locators and steps).
 test.describe('Main journey with page objects', { tag: ['@regression', '@e2e'] }, () => {
-  test('upload a repository, create a project, scan it and read a finding', async ({
+  test('TC-POM-01: upload a repository, create a project, scan it and read a finding', async ({
     page,
     localReposPage,
     projectFormPage,

@@ -23,7 +23,7 @@ the fixed name "AST session" from the setup user.
 ## How to run them again
 
 Everything is set up in this folder; these steps need an AI coding client (Claude Code, VS Code
-with Copilot, or another MCP client) on your own computer, with the backend stack running.
+with Copilot, or another MCP client) on your own computer. The mock backend starts by itself.
 
 Files:
 

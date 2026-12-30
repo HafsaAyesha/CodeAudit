@@ -3,7 +3,7 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('Settings and New Project', () => {
-  test("Profile shows the signed-in user's name and email", async ({ page }) => {
+  test("TC-AI-02: Profile shows the signed-in user's name and email", async ({ page }) => {
     await page.goto('/projects');
 
     // 1. Click the "Profile and Settings" link in the sidebar

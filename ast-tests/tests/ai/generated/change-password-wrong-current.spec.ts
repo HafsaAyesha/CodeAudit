@@ -3,7 +3,7 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('Settings and New Project', () => {
-  test('Change password is refused when the current password is wrong', async ({ page }) => {
+  test('TC-AI-03: Change password is refused when the current password is wrong', async ({ page }) => {
     // 1. Open /settings/profile
     await page.goto('http://127.0.0.1:4174/settings/profile');
     await expect(page.getByRole('heading', { name: 'Change password' })).toBeVisible();

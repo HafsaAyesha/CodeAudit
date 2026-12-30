@@ -1,5 +1,9 @@
 # Test case design
 
+The IDs are the ones used in the lab report, and each test's title starts with its ID, so
+`npx playwright test -g TC-LOC-01` runs one case. The backend is the mock backend unless
+`AST_BACKEND_URL` is set; [README.md](../../README.md) says what that does and does not prove.
+
 Each test case below is one Playwright test (data-driven cases are one row per data set).
 **Pre** = precondition. "Signed in" means the session saved by `tests/setup/auth.setup.ts`.
 "Project" and "scanned project" are the custom fixtures in `fixtures/test-fixtures.ts`.
@@ -43,7 +47,7 @@ Each test case below is one Playwright test (data-driven cases are one row per d
 | TC-WAIT-01 | waitForResponse | Project | Wait for GET /api/projects while opening /projects | 200; list contains the project; card visible |
 | TC-WAIT-02 | waitForURL after Open | Project | Click Open on the card | URL is /projects/:id; "No scans yet" shown |
 | TC-WAIT-03 | waitForRequest | Signed in | Change name on Profile and save | PUT /api/me body has the new name; "Profile updated." |
-| TC-WAIT-04 | expect.poll for a real scan | Project | Start scan in UI; poll /scans/current | Status COMPLETED within 150 s; page shows Completed |
+| TC-WAIT-04 | expect.poll for a scan | Project | Start scan in UI; poll /scans/current | Status COMPLETED within 150 s; page shows Completed |
 | TC-WAIT-05 | waitForURL through sign-up | Signed out | Register in UI, enter emailed code | /verify-email then /login; "Email verified." |
 
 ## TC-NAV: navigation (`tests/fundamentals/05-navigation.spec.ts`, @smoke)

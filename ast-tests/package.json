@@ -15,7 +15,8 @@
     "update-snapshots": "playwright test --grep @visual --update-snapshots",
     "report": "playwright show-report",
     "codegen": "playwright codegen http://127.0.0.1:4174/login",
-    "dummy-api": "node dummy-api/server.mjs"
+    "dummy-api": "node dummy-api/server.mjs",
+    "mock-backend": "node mock-backend/server.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",

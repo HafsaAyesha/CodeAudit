@@ -5,7 +5,7 @@ test.describe('Actions', { tag: '@regression' }, () => {
   test.describe('signed out', () => {
     test.use({ storageState: { cookies: [], origins: [] } })
 
-    test('fill, clear, type key by key and press keys in the login form', async ({ page }) => {
+    test('TC-ACT-01: fill, clear, type key by key and press keys in the login form', async ({ page }) => {
       await page.goto('/login')
       const email = page.getByLabel('Email')
       await email.fill('first@example.com') // fill
@@ -22,7 +22,7 @@ test.describe('Actions', { tag: '@regression' }, () => {
     })
   })
 
-  test('click, hover, check a radio, select an option and upload a file', async ({
+  test('TC-ACT-02: click, hover, check a radio, select an option and upload a file', async ({
     page,
     localReposPage,
     projectFormPage,
@@ -52,7 +52,7 @@ test.describe('Actions', { tag: '@regression' }, () => {
     })
   })
 
-  test('collapse and expand the sidebar with clicks', async ({ page, sidebar }) => {
+  test('TC-ACT-03: collapse and expand the sidebar with clicks', async ({ page, sidebar }) => {
     await page.goto('/projects')
     await sidebar.collapseButton.click()
     await expect(sidebar.expandButton).toBeVisible()
@@ -60,7 +60,7 @@ test.describe('Actions', { tag: '@regression' }, () => {
     await expect(sidebar.collapseButton).toBeVisible()
   })
 
-  test('open a finding, close it with Escape, and filter with a dropdown', async ({ findingsPage, scannedProject }) => {
+  test('TC-ACT-04: open a finding, close it with Escape, and filter with a dropdown', async ({ findingsPage, scannedProject }) => {
     await findingsPage.goto(scannedProject.id)
     await findingsPage.openDetails(EXPECTED.unsafeEval.rule, EXPECTED.unsafeEval.location)
     await expect(findingsPage.drawer).toBeVisible()

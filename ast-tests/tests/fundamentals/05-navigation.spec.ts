@@ -2,7 +2,7 @@ import { expect, test } from '../../fixtures/test-fixtures.ts'
 
 // Navigation: goto, links, back, forward, reload and redirects.
 test.describe('Navigation', { tag: '@smoke' }, () => {
-  test('goto, back, forward and reload', async ({ page, sidebar }) => {
+  test('TC-NAV-01: goto, back, forward and reload', async ({ page, sidebar }) => {
     await page.goto('/projects')
     await expect(page).toHaveURL(/\/projects$/)
 
@@ -18,7 +18,7 @@ test.describe('Navigation', { tag: '@smoke' }, () => {
     await expect(page.getByLabel('Full Name')).toBeVisible() // still signed in after a reload
   })
 
-  test('moving between the settings tabs', async ({ page }) => {
+  test('TC-NAV-02: moving between the settings tabs', async ({ page }) => {
     await page.goto('/settings/profile')
     for (const [tab, path] of [
       ['GitHub', '/settings/github'],
@@ -30,7 +30,7 @@ test.describe('Navigation', { tag: '@smoke' }, () => {
     }
   })
 
-  test('moving around inside a project', async ({ page, sidebar, project }) => {
+  test('TC-NAV-03: moving around inside a project', async ({ page, sidebar, project }) => {
     await page.goto(`/projects/${project.id}`)
     for (const [link, path] of [
       ['Findings', `/projects/${project.id}/findings`],
@@ -43,7 +43,7 @@ test.describe('Navigation', { tag: '@smoke' }, () => {
     }
   })
 
-  test('the home page redirects to Projects and an unknown page shows Not Found', async ({ page }) => {
+  test('TC-NAV-04: the home page redirects to Projects and an unknown page shows Not Found', async ({ page }) => {
     await page.goto('/')
     await expect(page).toHaveURL(/\/projects$/)
     await page.goto('/this-page-does-not-exist')

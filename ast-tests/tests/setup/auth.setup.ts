@@ -6,7 +6,7 @@ import { expect, test as setup } from '../../fixtures/test-fixtures.ts'
 // Authentication and session management: log in ONCE through the UI and save the session
 // (cookies) to .auth/user.json. The browser projects load that file (storageState in the
 // config), so every other test starts already logged in.
-setup('log in once and save the session', async ({ page, loginPage }) => {
+setup('TC-SET-01: log in once and save the session', async ({ page, loginPage }) => {
   const user = newUser('session')
   await registerAndVerify(page.request, user)
 

@@ -4,7 +4,7 @@ import { newUser } from '../../helpers/users.ts'
 // Auto-waiting and synchronization. Playwright already waits for elements to be ready before
 // it acts; these tests show the explicit waits for network responses, URLs and slow work.
 test.describe('Auto-waiting and synchronization', { tag: '@regression' }, () => {
-  test('waitForResponse: the projects list comes from the API', async ({ page, project }) => {
+  test('TC-WAIT-01: waitForResponse: the projects list comes from the API', async ({ page, project }) => {
     // Start waiting BEFORE the action that triggers the request.
     const responsePromise = page.waitForResponse((r) => r.url().endsWith('/api/projects') && r.request().method() === 'GET')
     await page.goto('/projects')
@@ -16,14 +16,14 @@ test.describe('Auto-waiting and synchronization', { tag: '@regression' }, () => 
     await expect(page.getByRole('link', { name: project.name })).toBeVisible()
   })
 
-  test('waitForURL after clicking Open on a project', async ({ page, projectsPage, project }) => {
+  test('TC-WAIT-02: waitForURL after clicking Open on a project', async ({ page, projectsPage, project }) => {
     await projectsPage.goto()
     await projectsPage.openProject(project.name)
     await page.waitForURL(`**/projects/${project.id}`)
     await expect(page.getByRole('heading', { name: 'No scans yet' })).toBeVisible()
   })
 
-  test('waitForRequest checks what the page sends', async ({ page, profilePage }) => {
+  test('TC-WAIT-03: waitForRequest checks what the page sends', async ({ page, profilePage }) => {
     await profilePage.goto()
     const requestPromise = page.waitForRequest((r) => r.url().endsWith('/api/me') && r.method() === 'PUT')
     const newName = `AST waiting ${Date.now()}`
@@ -33,7 +33,7 @@ test.describe('Auto-waiting and synchronization', { tag: '@regression' }, () => 
     await expect(profilePage.savedMessage).toBeVisible()
   })
 
-  test('expect.poll waits for a real scan to finish', async ({ page, dashboardPage, project }) => {
+  test('TC-WAIT-04: expect.poll waits for a scan to finish', async ({ page, dashboardPage, project }) => {
     test.setTimeout(180_000)
     await dashboardPage.goto(project.id)
     await dashboardPage.startScanButton.click()
@@ -52,7 +52,7 @@ test.describe('Auto-waiting and synchronization', { tag: '@regression' }, () => 
   test.describe('signed out', () => {
     test.use({ storageState: { cookies: [], origins: [] } })
 
-    test('waitForURL through sign-up and email verification', async ({ page, registerPage }) => {
+    test('TC-WAIT-05: waitForURL through sign-up and email verification', async ({ page, registerPage }) => {
       const user = newUser('wait')
       await registerPage.goto()
       await registerPage.register(user) // uses waitForURL('**/verify-email') and ('**/login') inside

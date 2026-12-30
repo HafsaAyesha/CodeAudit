@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { verificationCode } from './email.ts'
 import type { User } from './users.ts'
 
-/** Small helpers that prepare test data through CodeAudit's real REST API. */
+/** Small helpers that prepare test data through CodeAudit's REST API. */
 
 export async function registerAndVerify(request: APIRequestContext, user: User) {
   const register = await request.post('/api/auth/register', {

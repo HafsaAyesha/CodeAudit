@@ -44,11 +44,11 @@ test.describe('Test hooks', { tag: '@regression' }, () => {
     await api.dispose()
   })
 
-  test('the project made in beforeAll is listed', async ({ projectsPage }) => {
+  test('TC-HOOK-01: the project made in beforeAll is listed', async ({ projectsPage }) => {
     await expect(projectsPage.card(projectName)).toBeVisible()
   })
 
-  test('the user from beforeAll is shown in the sidebar', async ({ page }) => {
+  test('TC-HOOK-02: the user from beforeAll is shown in the sidebar', async ({ page }) => {
     await expect(page.getByText(user.fullName)).toBeVisible()
     await expect(page.getByText(user.email)).toBeVisible()
   })

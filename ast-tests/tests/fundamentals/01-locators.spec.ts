@@ -5,7 +5,7 @@ test.describe('Locators', { tag: '@smoke' }, () => {
   test.describe('on the login page (signed out)', () => {
     test.use({ storageState: { cookies: [], origins: [] } })
 
-    test('CSS selectors find the login form', async ({ page }) => {
+    test('TC-LOC-01: CSS selectors find the login form', async ({ page }) => {
       await page.goto('/login')
       await expect(page.locator('h1.auth-title')).toHaveText('Log in to CodeAudit') // tag + class
       await expect(page.locator('input[type="email"]')).toBeVisible() // attribute
@@ -15,7 +15,7 @@ test.describe('Locators', { tag: '@smoke' }, () => {
       await expect(page.locator('.field')).toHaveCount(2) // class, many matches
     })
 
-    test('XPath finds the same elements', async ({ page }) => {
+    test('TC-LOC-02: XPath finds the same elements', async ({ page }) => {
       await page.goto('/login')
       await expect(page.locator('xpath=//h1[text()="Log in to CodeAudit"]')).toBeVisible()
       await expect(page.locator('//input[@type="email"]')).toBeVisible() // "xpath=" is optional for //
@@ -25,7 +25,7 @@ test.describe('Locators', { tag: '@smoke' }, () => {
       await expect(page.locator('//label[text()="Password"]/following-sibling::input')).toHaveAttribute('type', 'password')
     })
 
-    test('built-in locators: role, label and text', async ({ page }) => {
+    test('TC-LOC-03: built-in locators: role, label and text', async ({ page }) => {
       await page.goto('/login')
       await expect(page.getByRole('heading', { name: 'Log in to CodeAudit' })).toBeVisible()
       await expect(page.getByLabel('Email')).toBeEditable()
@@ -34,7 +34,7 @@ test.describe('Locators', { tag: '@smoke' }, () => {
     })
   })
 
-  test('chained and filtered locators on the projects page', async ({ page, project }) => {
+  test('TC-LOC-04: chained and filtered locators on the projects page', async ({ page, project }) => {
     await page.goto('/projects')
     // CSS for the card list, then filter by text, then a role inside it.
     const card = page.locator('.project-card').filter({ hasText: project.name })

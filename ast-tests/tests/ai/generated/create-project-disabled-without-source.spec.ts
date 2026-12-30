@@ -3,7 +3,7 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('Settings and New Project', () => {
-  test('Create Project stays disabled until a source is ready', async ({ page }) => {
+  test('TC-AI-04: Create Project stays disabled until a source is ready', async ({ page }) => {
     await page.goto('/projects');
 
     // 1. Click "+ New Project" on the Projects page

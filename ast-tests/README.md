@@ -22,6 +22,7 @@ ast-tests/
 │   ├── users/                 invalid-logins.json, wrong-credentials.json, password-rules.csv
 │   ├── repositories/          sample ZIPs to upload
 │   └── mocks/                 fake API answers for mocking and visual tests
+├── mock-backend/              stand-in for the CodeAudit backend, so no Docker is needed
 ├── dummy-api/server.mjs       tiny REST API for the PATCH tests (not part of CodeAudit)
 │
 ├── tests/                     TEST SCRIPTS, one folder per lab topic
@@ -90,35 +91,68 @@ The full check, with what the code shows for each requirement, is in
 
 ## How to run
 
-The tests need the real CodeAudit backend (API, worker, PostgreSQL, Redis) on port 18000.
-Playwright starts the frontend (port 4174) and the dummy API (port 4599) by itself.
+You need only [Node.js](https://nodejs.org/) 24.15 or later (and Git to download the project).
+Docker, WSL, Python, PostgreSQL and Redis are **not** needed. On Windows use the Command Prompt.
 
 ```bash
-# 1. Start the backend test stack (from the repository root, needs Docker)
-docker compose -p codeaudit-e2e -f docker-compose.e2e.yml up -d --build --wait
+# 1. Install once (start in the main project folder)
+cd frontend
+npm ci
+cd ../ast-tests
+npm ci
+npx playwright install chromium firefox
 
-# 2. Install once
-cd frontend && npm ci && cd ..
-cd ast-tests && npm ci && npx playwright install --with-deps
+# 2. Windows and macOS only, once: make the visual baselines for this computer
+npm run update-snapshots
 
-# 3. Run
+# 3. Run (in ast-tests)
 npm test                      # everything: Chrome, Firefox check, phone, tablet, API
-npm run test:smoke            # only @smoke
-npm run test:regression       # only @regression
-npm run test:api              # only the API tests
-npm run test:chromium         # one browser
-npm run test:responsive       # phone and tablet
-npx playwright test tests/api # one folder
 npm run report                # open the HTML report
-
-# 4. Stop the stack
-docker compose -p codeaudit-e2e -f ../docker-compose.e2e.yml down
 ```
 
-New accounts must enter an emailed code. In the test stack email is off and the backend writes
-each email to its log, so `helpers/email.ts` reads the code from `docker compose logs`. If you
-run the backend another way, set `AST_API_LOG` to the path of its log file.
+| Command | Runs |
+| --- | --- |
+| `npm run test:smoke` / `npm run test:regression` | one tag |
+| `npm run test:chromium` | Chrome only |
+| `npm run test:cross-browser` | the Firefox check |
+| `npm run test:responsive` | phone and tablet |
+| `npm run test:api` | API tests |
+| `npx playwright test -g TC-LOC-01` | one test case by its ID |
 
-**Visual baselines** were made in Playwright's Docker image (`mcr.microsoft.com/playwright:v1.66.0-noble`),
-which CI also uses. Fonts differ between machines, so on Windows or macOS the visual tests can
-fail until you run `npm run update-snapshots` on that machine.
+Playwright starts and stops everything itself: the frontend (port 4174), the mock backend (4600)
+and the dummy API (4599).
+
+## The mock backend: what it does and does not test
+
+The browser opens the **real CodeAudit frontend**. Behind it, `mock-backend/server.mjs` stands in
+for the CodeAudit backend. It keeps its data in memory and gives answers recorded from the real
+backend (same fields, status codes and messages). A call it does not know gets a 501 error that
+names the call, so a missing part cannot look like a pass.
+
+So a pass in this mode proves that the frontend works. It does **not** prove that the backend works:
+
+- TC-API-01 to TC-API-12 check the mock's answers, not FastAPI and PostgreSQL.
+- Tests that scan (TC-ACT-04, TC-AST-03, TC-WAIT-04, TC-POM-01) use `mock-backend/scanner.mjs`,
+  which knows only the two rules the sample repository breaks. The real analysers do not run.
+
+## Run against the real backend (optional)
+
+The same tests also run against the real backend, started in any way you like. Set two variables:
+`AST_BACKEND_URL` (where the API is) and `AST_API_LOG` (its log file, because the tests read the
+emailed sign-up codes from it). The mock backend is then not started.
+
+```bash
+export AST_BACKEND_URL=http://127.0.0.1:18000
+export AST_API_LOG=api.log
+npm test
+```
+
+## Special requirements
+
+| Test cases | Needs |
+| --- | --- |
+| TC-VIS-01 to 03 | Baseline images made on the same operating system. Linux images are included. On Windows and macOS run `npm run update-snapshots` once and look at the new images. |
+| TC-AST-01 and TC-AUTH-06 (Firefox run) | Playwright's Firefox: `npx playwright install firefox`. |
+| TC-RES-06 and TC-RES-07 on the phone | Nothing, but they are **expected to fail** (defect DEF-01), so Playwright counts them as passed. |
+| TC-API-01 to 12, and the scan tests above | The real backend, if you want to test the backend itself. |
+| Recording again with Codegen (TC-CG-01) or with the AI agents (TC-AI-02 to 04) | A person at the computer; the agents also need an AI client. The recorded tests run without this. |
