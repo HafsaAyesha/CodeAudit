@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { expect, test, testData } from '../../fixtures/test-fixtures.ts'
 
-// Visual regression: compare the page with a saved baseline image (visual.spec.ts-snapshots/ next to this file).
+// Visual regression: compare the page with a saved baseline image (17-visual-regression.spec.ts-snapshots/ next to this file).
 // First run, or after an intended design change: npm run update-snapshots
 // Pages with changing data use mocked API answers, so the picture is the same on every run.
 const mockProjects = JSON.parse(readFileSync(testData('mocks/mock-projects.json'), 'utf8'))

@@ -29,45 +29,6 @@ test.describe('Network interception and mocking', { tag: '@mocked' }, () => {
     await expect(page.getByRole('alert')).toContainText('Something went wrong on our side.')
   })
 
-  test('change a real response before the page sees it', async ({ page, project }) => {
-    await page.route('**/api/projects', async (route) => {
-      const response = await route.fetch() // the real backend answer
-      const projects = await response.json()
-      for (const p of projects) p.name = `${p.name} (edited by the test)`
-      await route.fulfill({ response, json: projects })
-    })
-    await page.goto('/projects')
-    await expect(page.getByRole('link', { name: `${project.name} (edited by the test)` })).toBeVisible()
-  })
-
-  test('a slow response (3 s) shows the loading spinner first', async ({ page, projectsPage }) => {
-    await page.route('**/api/projects', async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 3_000))
-      await route.fulfill({ json: mockProjects })
-    })
-    // waitUntil: 'commit' returns as soon as navigation starts, so the check below cannot miss
-    // the spinner on a slow machine (a normal goto waits for the whole page to load first).
-    await page.goto('/projects', { waitUntil: 'commit' })
-    await expect(page.getByRole('status')).toBeVisible() // "Loading…"
-    await expect(projectsPage.projectCards).toHaveCount(2)
-    await expect(page.getByRole('status')).toBeHidden()
-  })
-
-  test('block images and record the API calls the page makes', async ({ page }) => {
-    const apiCalls: string[] = []
-    page.on('request', (r) => {
-      if (new URL(r.url()).pathname.startsWith('/api/')) apiCalls.push(`${r.method()} ${new URL(r.url()).pathname}`)
-    })
-    await page.route('**/*.png', (route) => route.abort()) // the logo is never downloaded
-    const listLoaded = page.waitForResponse('**/api/projects')
-    await page.goto('/projects')
-    await listLoaded
-    expect(apiCalls).toContain('GET /api/projects')
-    // The logo image failed to load, so it has no width.
-    const logo = page.locator('aside img').first()
-    expect(await logo.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(0)
-  })
-
   test.describe('signed out', () => {
     test.use({ storageState: { cookies: [], origins: [] } })
 

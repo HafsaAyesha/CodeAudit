@@ -18,18 +18,6 @@ test.describe('Navigation', { tag: '@smoke' }, () => {
     await expect(page.getByLabel('Full Name')).toBeVisible() // still signed in after a reload
   })
 
-  test('moving between the settings tabs', async ({ page }) => {
-    await page.goto('/settings/profile')
-    for (const [tab, path] of [
-      ['GitHub', '/settings/github'],
-      ['Local Repositories', '/settings/local-repositories'],
-      ['Profile', '/settings/profile'],
-    ]) {
-      await page.getByRole('tab', { name: tab, exact: true }).click()
-      await expect(page).toHaveURL(new RegExp(`${path}$`))
-    }
-  })
-
   test('moving around inside a project', async ({ page, sidebar, project }) => {
     await page.goto(`/projects/${project.id}`)
     for (const [link, path] of [

@@ -4,7 +4,7 @@ import { registerAndVerify, uploadRepository } from '../../helpers/api.ts'
 import { newUser } from '../../helpers/users.ts'
 
 // API testing against CodeAudit's real REST API: GET, POST, PUT and DELETE.
-// (CodeAudit has no PATCH endpoint; PATCH is tested in api-dummy.spec.ts.)
+// (CodeAudit has no PATCH endpoint; PATCH is tested in 16-api-testing-dummy.spec.ts.)
 test.describe('CodeAudit REST API', { tag: '@api' }, () => {
   test.describe.configure({ mode: 'serial' }) // the tests below share one user and run in order
 

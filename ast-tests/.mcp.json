@@ -2,11 +2,12 @@
   "mcpServers": {
     "playwright-test": {
       "command": "npx",
-      "args": ["playwright", "run-test-mcp-server"]
+      "args": ["playwright", "run-test-mcp-server"],
+      "env": { "PW_CHANNEL": "chrome" }
     },
     "playwright": {
       "command": "npx",
-      "args": ["@playwright/mcp@latest", "--browser", "chromium"]
+      "args": ["@playwright/mcp@latest", "--browser", "chrome"]
     }
   }
 }

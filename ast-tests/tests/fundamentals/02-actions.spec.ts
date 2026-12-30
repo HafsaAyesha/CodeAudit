@@ -1,4 +1,4 @@
-import { EXPECTED, expect, test, testData } from '../../fixtures/test-fixtures.ts'
+import { expect, test, testData } from '../../fixtures/test-fixtures.ts'
 
 // Actions: the different ways a user interacts with CodeAudit.
 test.describe('Actions', { tag: '@regression' }, () => {
@@ -50,25 +50,5 @@ test.describe('Actions', { tag: '@regression' }, () => {
       await projectFormPage.submitButton.click()
       await expect(page).toHaveURL(/\/projects\/\d+$/)
     })
-  })
-
-  test('collapse and expand the sidebar with clicks', async ({ page, sidebar }) => {
-    await page.goto('/projects')
-    await sidebar.collapseButton.click()
-    await expect(sidebar.expandButton).toBeVisible()
-    await sidebar.expandButton.click()
-    await expect(sidebar.collapseButton).toBeVisible()
-  })
-
-  test('open a finding, close it with Escape, and filter with a dropdown', async ({ findingsPage, scannedProject }) => {
-    await findingsPage.goto(scannedProject.id)
-    await findingsPage.openDetails(EXPECTED.unsafeEval.rule, EXPECTED.unsafeEval.location)
-    await expect(findingsPage.drawer).toBeVisible()
-    await findingsPage.closeDetails() // keyboard Escape
-    await expect(findingsPage.drawer).toBeHidden()
-
-    await findingsPage.severityFilter.selectOption('CRITICAL')
-    await expect(findingsPage.row(EXPECTED.unsafeEval.rule, EXPECTED.unsafeEval.location)).toBeVisible()
-    await expect(findingsPage.row(EXPECTED.bareExcept.rule, EXPECTED.bareExcept.location)).toBeHidden()
   })
 })

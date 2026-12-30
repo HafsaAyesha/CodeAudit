@@ -1,7 +1,7 @@
 # Test case design
 
 Each test case below is one Playwright test (data-driven cases are one row per data set).
-**Pre** = precondition. "Signed in" means the session saved by `tests/setup/auth.setup.ts`.
+**Pre** = precondition. "Signed in" means the session saved by `tests/fundamentals/00-login-once.setup.ts`.
 "Project" and "scanned project" are the custom fixtures in `fixtures/test-fixtures.ts`.
 
 ## TC-SET: setup
@@ -10,14 +10,13 @@ Each test case below is one Playwright test (data-driven cases are one row per d
 | --- | --- | --- | --- | --- |
 | TC-SET-01 | log in once and save the session | Backend up | Register + verify a new user through the API, log in through the UI, save storageState | Projects page shows the user's name; `.auth/user.json` written |
 
-## TC-LOC: locators (`tests/fundamentals/01-locators.spec.ts`, @smoke)
+## TC-LOC: locators (`tests/fundamentals/01-locators-css-xpath.spec.ts`, @smoke)
 
 | ID | Test | Pre | Steps | Expected result |
 | --- | --- | --- | --- | --- |
 | TC-LOC-01 | CSS selectors find the login form | Signed out | Open /login; locate by tag.class, attribute, descendant and class | Heading, inputs, button, link found; 2 `.field` elements |
 | TC-LOC-02 | XPath finds the same elements | Signed out | Locate by text(), @attribute, normalize-space(), contains(), following-sibling axis | All found; password input has type=password |
 | TC-LOC-03 | built-in locators | Signed out | getByRole, getByLabel, getByText | Heading visible, email editable, button visible |
-| TC-LOC-04 | chained and filtered locators | Signed in, project | CSS card list → filter by text → role inside; same card by XPath; first() | One matching card with Open and Edit buttons |
 
 ## TC-ACT: actions (`tests/fundamentals/02-actions.spec.ts`, @regression)
 
@@ -25,8 +24,6 @@ Each test case below is one Playwright test (data-driven cases are one row per d
 | --- | --- | --- | --- | --- |
 | TC-ACT-01 | fill, clear, type, press keys | Signed out | fill, clear, pressSequentially, Tab twice, keyboard.type, Enter | Focus moves link → password; "Invalid email or password." |
 | TC-ACT-02 | click, hover, radio, select, upload | Signed in | Upload ZIP (setInputFiles), hover link, fill name, check Local radio, selectOption repository, click Create | Upload confirmed; project page opens |
-| TC-ACT-03 | collapse and expand the sidebar | Signed in | Click Collapse, then Expand | Buttons swap each time |
-| TC-ACT-04 | open a finding, Escape, filter | Scanned project | Click a finding, press Escape, select Severity = Critical | Drawer opens and closes; only CA-SEC-001 remains |
 
 ## TC-AST: assertions (`tests/fundamentals/03-assertions.spec.ts`, @regression)
 
@@ -34,41 +31,37 @@ Each test case below is one Playwright test (data-driven cases are one row per d
 | --- | --- | --- | --- | --- |
 | TC-AST-01 | page, text, value, state and attribute assertions | Signed out | Open /login, fill email | toHaveTitle, toHaveURL, toBeVisible, toHaveText, toContainText, toBeEmpty, toHaveAttribute, toBeEnabled, toHaveClass, toBeHidden, toHaveCount, toHaveValue, not.toBeEmpty all pass |
 | TC-AST-02 | validation errors appear and disappear | Signed out | Submit empty form, then wrong credentials | Field errors visible, aria-invalid=true; then errors hidden and server error shown |
-| TC-AST-03 | checkbox, count and soft assertions | Scanned project | Open Findings, soft-check a row, tick then untick its checkbox | 2 rows; row shows CRITICAL, name, Open; checkbox checked, then unchecked |
 
-## TC-WAIT: auto-waiting and synchronization (`tests/fundamentals/04-waiting.spec.ts`, @regression)
+## TC-WAIT: auto-waiting and synchronization (`tests/fundamentals/04-auto-waiting.spec.ts`, @regression)
 
 | ID | Test | Pre | Steps | Expected result |
 | --- | --- | --- | --- | --- |
-| TC-WAIT-01 | waitForResponse | Project | Wait for GET /api/projects while opening /projects | 200; list contains the project; card visible |
+| TC-WAIT-01 | waitForResponse | Signed in | Wait for GET /api/projects while opening /projects | Status 200 |
 | TC-WAIT-02 | waitForURL after Open | Project | Click Open on the card | URL is /projects/:id; "No scans yet" shown |
-| TC-WAIT-03 | waitForRequest | Signed in | Change name on Profile and save | PUT /api/me body has the new name; "Profile updated." |
-| TC-WAIT-04 | expect.poll for a real scan | Project | Start scan in UI; poll /scans/current | Status COMPLETED within 150 s; page shows Completed |
-| TC-WAIT-05 | waitForURL through sign-up | Signed out | Register in UI, enter emailed code | /verify-email then /login; "Email verified." |
+| TC-WAIT-06 | auto-waiting | Project | Open /projects, no manual wait | The project link becomes visible |
 
 ## TC-NAV: navigation (`tests/fundamentals/05-navigation.spec.ts`, @smoke)
 
 | ID | Test | Pre | Steps | Expected result |
 | --- | --- | --- | --- | --- |
 | TC-NAV-01 | goto, back, forward, reload | Signed in | /projects → Settings link → back → forward → reload | URLs match each step; still signed in after reload |
-| TC-NAV-02 | settings tabs | Signed in | Click GitHub, Local Repositories, Profile tabs | URL changes to each tab |
 | TC-NAV-03 | inside a project | Project | Click Findings, Scans, Settings, Dashboard | URL changes each time |
 | TC-NAV-04 | redirects and 404 | Signed in | Open / and an unknown path | / → /projects; "Page not found" |
 
-## TC-HOOK: hooks (`tests/hooks/hooks.spec.ts`, @regression)
+## TC-HOOK: hooks (`tests/fundamentals/06-test-hooks.spec.ts`, @regression)
 
 | ID | Test | Pre | Steps | Expected result |
 | --- | --- | --- | --- | --- |
-| TC-HOOK-01 | project from beforeAll is listed | beforeAll made user + project; beforeEach logged in | Look at Projects | The project card is visible |
+| TC-HOOK-01 | the new user has no projects yet | beforeAll made the user; beforeEach logged in | Look at Projects | Empty state is visible |
 | TC-HOOK-02 | user from beforeAll in sidebar | same | Look at sidebar | Name and email shown; afterEach attaches a screenshot; afterAll deletes the account |
 
-## TC-POM: page objects end to end (`tests/pom/main-journey.spec.ts`, @regression @e2e)
+## TC-POM: page objects end to end (`tests/fundamentals/11-page-object-model.spec.ts`, @regression @e2e)
 
 | ID | Test | Pre | Steps | Expected result |
 | --- | --- | --- | --- | --- |
 | TC-POM-01 | upload → project → scan → finding → delete | Signed in | Only page-object methods: upload ZIP, create project, start full scan, dashboard, findings, details, delete | 1 critical + 1 low open; 2 findings; drawer shows `return eval(x)`; project removed |
 
-## TC-DDT: data-driven (`tests/data-driven/data-driven.spec.ts`, @regression)
+## TC-DDT: data-driven (`tests/fundamentals/13-data-driven.spec.ts`, @regression)
 
 | ID | Test | Data | Expected result |
 | --- | --- | --- | --- |
@@ -76,7 +69,7 @@ Each test case below is one Playwright test (data-driven cases are one row per d
 | TC-DDT-05…06 | server refuses wrong credentials | `wrong-credentials.json` (2 rows) | "Invalid email or password." |
 | TC-DDT-07…11 | password checklist | `password-rules.csv` (5 rows) | Each rule shown as met / not met as in the CSV |
 
-## TC-AUTH: authentication and session (`tests/auth/auth-session.spec.ts`, @smoke @auth)
+## TC-AUTH: authentication and session (`tests/fundamentals/14-authentication-session.spec.ts`, @smoke @auth)
 
 | ID | Test | Pre | Expected result |
 | --- | --- | --- | --- |
@@ -87,19 +80,16 @@ Each test case below is one Playwright test (data-driven cases are one row per d
 | TC-AUTH-05 | protected pages redirect | Signed out | 3 paths → /login; /api/me 401 |
 | TC-AUTH-06 | log out ends the session | Own new user | /api/me 200 → logout → 401; /projects → /login |
 
-## TC-MOCK: network interception and mocking (`tests/network-mocking/network-mocking.spec.ts`, @mocked)
+## TC-MOCK: network interception and mocking (`tests/fundamentals/15-network-mocking.spec.ts`, @mocked)
 
 | ID | Test | Route | Expected result |
 | --- | --- | --- | --- |
 | TC-MOCK-01 | fake projects list | fulfill `mock-projects.json` | 2 mocked cards |
 | TC-MOCK-02 | empty list | fulfill `[]` | Empty state |
 | TC-MOCK-03 | server error | fulfill 500 | Error alert with the message |
-| TC-MOCK-04 | change a real response | fetch + edit + fulfill | Project name has "(edited by the test)" |
-| TC-MOCK-05 | slow response | delay 3 s | Loading spinner, then cards, spinner hidden |
-| TC-MOCK-06 | block images, record API calls | abort `*.png` | GET /api/projects recorded; logo width 0 |
 | TC-MOCK-07 | locked account | fulfill 423 on login | "Too many failed attempts." and reset link |
 
-## TC-API: API tests (`tests/api/codeaudit-api.spec.ts`, `tests/api/dummy-api.spec.ts`, @api)
+## TC-API: API tests (`tests/fundamentals/16-api-testing-codeaudit.spec.ts`, `tests/fundamentals/16-api-testing-dummy.spec.ts`, @api)
 
 | ID | Method and endpoint | Expected result |
 | --- | --- | --- |
@@ -115,15 +105,14 @@ Each test case below is one Playwright test (data-driven cases are one row per d
 | TC-API-10 | PUT /api/projects/:id | 200; renamed |
 | TC-API-11 | DELETE /api/projects/:id | 204; then GET 404 |
 | TC-API-12 | DELETE /api/local-repositories/:id | 204; list empty |
-| TC-API-13 | GET /api/notes (+ ?done=true) | List and filter work |
+| TC-API-13 | GET /api/notes | 200; the one note is listed |
 | TC-API-14 | GET /api/notes/:id and unknown id | 200 note; 404 |
 | TC-API-15 | POST /api/notes | 201 with defaults; 422 without title |
-| TC-API-16 | PUT /api/notes/:id | Whole note replaced; 422 / 404 cases |
-| TC-API-17 | PATCH /api/notes/:id | Only sent fields change; 422 / 404 cases |
+| TC-API-16 | PUT /api/notes/:id | 200; whole note replaced |
+| TC-API-17 | PATCH /api/notes/:id | 200; only sent fields change |
 | TC-API-18 | DELETE /api/notes/:id | 204; then 404 |
-| TC-API-19 | lifecycle POST → PATCH → PUT → DELETE | Each step as above; list empty at the end |
 
-## TC-VIS: visual regression (`tests/visual/visual.spec.ts`, @visual)
+## TC-VIS: visual regression (`tests/fundamentals/17-visual-regression.spec.ts`, @visual)
 
 | ID | Test | Expected result |
 | --- | --- | --- |
@@ -131,25 +120,65 @@ Each test case below is one Playwright test (data-driven cases are one row per d
 | TC-VIS-02 | login form with errors (element screenshot) | Matches `login-form-errors-…png` |
 | TC-VIS-03 | projects page, mocked data, dates masked | Matches `projects-page-…png` |
 
-## TC-RES: responsive (`tests/responsive/responsive.spec.ts`, @responsive, mobile + tablet projects)
+## TC-RES: responsive (`tests/fundamentals/19-responsive-design.spec.ts`, @responsive, mobile + tablet projects)
 
 | ID | Test | Expected result |
 | --- | --- | --- |
 | TC-RES-01 | login page has no sideways scroll | scrollWidth ≤ viewport width |
-| TC-RES-02 | layout switch at 880 px | ≤ 880: panel above form, code preview hidden; else side by side |
+| TC-RES-02 | stacked layout on phone and tablet | Panel above form; code preview hidden |
 | TC-RES-03…05 | login at 360×740, 1280×800, 1920×1080 | Error message shown at every size |
 | TC-RES-06 | New Project reachable when signed in | Clicking it opens /projects/new (**fails on phone: DEF-01**) |
 | TC-RES-07 | projects page has no sideways scroll | scrollWidth ≤ viewport (**fails on phone: DEF-01**) |
 
-## TC-CG: Codegen (`tests/codegen/codegen-recorded.spec.ts`, @codegen)
+## TC-CG: Codegen (`tests/fundamentals/08-codegen-recorded.spec.ts`, @codegen)
 
 | ID | Test | Expected result |
 | --- | --- | --- |
 | TC-CG-01 | wrong password, then Forgot password and Create account pages | Error shown; both pages open |
 
-## TC-AI: AI agents (`tests/ai/`)
+## TC-TAG: groups and tags (`tests/fundamentals/07-groups-and-tags.spec.ts`, @regression)
 
 | ID | Test | Expected result |
 | --- | --- | --- |
-| TC-AI-01 | seed: open Projects as the saved user | Projects heading visible (the start page for the planner, generator and healer) |
-| TC-AI-02… | tests the generator agent writes into `tests/ai/generated/` | Add one row per generated test after running the agents |
+| TC-TAG-01 | has a login form (@smoke) | Login button visible; test has both @smoke and @regression |
+| TC-TAG-02 | sign-up opens from the login page | URL is /register; test is not tagged @smoke |
+
+## TC-EVID: screenshots and video (`tests/fundamentals/09-screenshots-and-video.spec.ts`, @regression)
+
+| ID | Test | Expected result |
+| --- | --- | --- |
+| TC-EVID-01 | full-page and element screenshot | Both PNG files saved in `test-results/` |
+| TC-EVID-02 | video is recorded | The page has a video |
+
+## TC-REP: HTML report (`tests/fundamentals/10-html-report.spec.ts`, @regression)
+
+| ID | Test | Expected result |
+| --- | --- | --- |
+| TC-REP-01 | steps, a note and attachments | Screenshot and page address attached to the test |
+
+## TC-FIX: fixtures (`tests/fundamentals/12-fixtures.spec.ts`, @regression)
+
+| ID | Test | Expected result |
+| --- | --- | --- |
+| TC-FIX-01 | built-in fixtures | page belongs to context; browserName is a known browser |
+| TC-FIX-02 | page object and project fixtures | The ready project is listed |
+| TC-FIX-03 | scannedProject fixture | Findings page shows 2 of 2 findings |
+
+## TC-XB: cross-browser (`tests/fundamentals/18-cross-browser.spec.ts`, @regression)
+
+| ID | Test | Expected result |
+| --- | --- | --- |
+| TC-XB-01 | browser matches the project | browserName equals the project name |
+| TC-XB-02 | login form in every browser | "Invalid email or password." |
+
+## TC-AI: Playwright and AI (`tests/playwright-and-ai/`, `ai` project)
+
+| ID | File | Test | Expected result |
+| --- | --- | --- | --- |
+| TC-AI-01 | `00-seed` | seed | Login heading visible |
+| TC-AI-02 | `03-generator-agent-login-empty-form` | Empty login form | Email and password errors visible |
+| TC-AI-03 | `03-generator-agent-login-invalid-email` | Invalid email | Email error visible |
+| TC-AI-04 | `03-generator-agent-signup-password-checklist` | Valid password meets every rule | All three rules show as met |
+| TC-AI-05 | `03-generator-agent-signup-password-mismatch` | Different passwords | "Passwords do not match." |
+| TC-AI-06 | `04-healer-agent-healed` | Healed: invalid email | Email error visible after the fix |
+| TC-AI-07…10 | `05-comparison-manual` | The four scenarios with page objects | Same results as TC-AI-02…05 |

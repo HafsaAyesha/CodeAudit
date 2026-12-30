@@ -4,11 +4,8 @@ import { expect, test, testData } from '../../fixtures/test-fixtures.ts'
 // Data-driven testing: one test body, many rows of data, read from JSON and CSV files in test-data/.
 // Playwright makes a separate test for each row, so each shows up on its own in the report.
 
-type InvalidLogin = { case: string; email: string; password: string; emailError: string | null; passwordError: string | null }
-type WrongLogin = { case: string; email: string; password: string }
-
-const invalidLogins: InvalidLogin[] = JSON.parse(readFileSync(testData('users/invalid-logins.json'), 'utf8'))
-const wrongLogins: WrongLogin[] = JSON.parse(readFileSync(testData('users/wrong-credentials.json'), 'utf8'))
+const invalidLogins = JSON.parse(readFileSync(testData('users/invalid-logins.json'), 'utf8'))
+const wrongLogins = JSON.parse(readFileSync(testData('users/wrong-credentials.json'), 'utf8'))
 const passwordRows = readFileSync(testData('users/password-rules.csv'), 'utf8')
   .trim()
   .split('\n')

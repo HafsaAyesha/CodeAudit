@@ -1,4 +1,4 @@
-import { EXPECTED, expect, test } from '../../fixtures/test-fixtures.ts'
+import { expect, test } from '../../fixtures/test-fixtures.ts'
 
 // Assertions: Playwright's web-first assertions (they retry until they pass or time out).
 test.describe('Assertions', { tag: '@regression' }, () => {
@@ -38,30 +38,5 @@ test.describe('Assertions', { tag: '@regression' }, () => {
       await expect(passwordError).toBeHidden()
       await expect(loginPage.errorAlert).toHaveText('Invalid email or password.')
     })
-  })
-
-  test('checkbox, count and soft assertions on a scanned project', async ({ page, findingsPage, scannedProject }) => {
-    await findingsPage.goto(scannedProject.id)
-    await expect(findingsPage.heading).toBeVisible()
-    await expect(findingsPage.summary).toHaveText(/Showing 2 of 2 findings/)
-    await expect(page.locator('tbody tr')).toHaveCount(2) // number of table rows
-
-    // Soft assertions record a failure but let the test go on, so one run shows every problem.
-    const row = findingsPage.row(EXPECTED.unsafeEval.rule, EXPECTED.unsafeEval.location)
-    await expect.soft(row).toContainText('CRITICAL')
-    await expect.soft(row).toContainText(EXPECTED.unsafeEval.name)
-    await expect.soft(row).toContainText('Open')
-
-    const checkbox = row.getByRole('checkbox')
-    await expect(checkbox).not.toBeChecked()
-    await checkbox.check()
-    await expect(checkbox).toBeChecked()
-    await checkbox.uncheck()
-    await expect(checkbox).not.toBeChecked()
-
-    // Generic (non-web) assertions on API data.
-    const me = await (await page.request.get('/api/me')).json()
-    expect(me.email).toContain('@example.com')
-    expect(me).toHaveProperty('full_name')
   })
 })

@@ -8,9 +8,11 @@ const APP_URL = 'http://127.0.0.1:4174'
 const DUMMY_API_URL = 'http://127.0.0.1:4599'
 const AUTH_FILE = '.auth/user.json'
 
-// Tests are grouped in one folder per topic under tests/ (see README.md).
-// The api/ and setup/ folders never need a browser window, so the browser projects skip them.
-const NOT_BROWSER_TESTS = [/tests[\\/]api[\\/]/, /tests[\\/]setup[\\/]/]
+// All lab topics are in tests/fundamentals/, one numbered file per topic (see README.md).
+// The API tests never need a browser window, so the browser projects skip them.
+const API_TESTS = /16-api-testing-.*\.spec\.ts/
+// The tests made with the Playwright AI agents have their own project (number 5 below).
+const AI_TESTS = /playwright-and-ai[\\/].*\.spec\.ts/
 
 // PW_CHANNEL=chrome makes the Chromium-based projects use the installed Google Chrome instead of
 // Playwright's Chromium, for machines Playwright ships no browsers for (macOS 12). Unset, nothing
@@ -38,28 +40,28 @@ export default defineConfig({
 
   projects: [
     // 1. Logs in once and saves the session (cookies) to .auth/user.json.
-    { name: 'setup', testMatch: /setup[\\/]auth\.setup\.ts/, use: CHROME_CHANNEL },
+    { name: 'setup', testMatch: /00-login-once\.setup\.ts/, use: CHROME_CHANNEL },
 
     // 2. Cross-browser: the same UI tests in Chromium, Firefox and WebKit (Safari's engine).
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'], ...CHROME_CHANNEL, storageState: AUTH_FILE },
       dependencies: ['setup'],
-      testIgnore: NOT_BROWSER_TESTS,
+      testIgnore: [API_TESTS, AI_TESTS],
       grepInvert: /@responsive/,
     },
     {
       name: 'firefox',
       use: { ...devices['Desktop Firefox'], storageState: AUTH_FILE },
       dependencies: ['setup'],
-      testIgnore: NOT_BROWSER_TESTS,
+      testIgnore: [API_TESTS, AI_TESTS],
       grepInvert: /@responsive/,
     },
     {
       name: 'webkit',
       use: { ...devices['Desktop Safari'], storageState: AUTH_FILE },
       dependencies: ['setup'],
-      testIgnore: NOT_BROWSER_TESTS,
+      testIgnore: [API_TESTS, AI_TESTS],
       grepInvert: /@responsive/,
     },
 
@@ -78,7 +80,11 @@ export default defineConfig({
     },
 
     // 4. API tests: no browser, just HTTP requests.
-    { name: 'api', testMatch: /tests[\\/]api[\\/].*\.spec\.ts/, use: CHROME_CHANNEL },
+    { name: 'api', testMatch: API_TESTS, use: CHROME_CHANNEL },
+
+    // 5. Playwright and AI: signed-out tests with no login step, so the agents (and these tests)
+    //    also work when the backend is not running.
+    { name: 'ai', testMatch: AI_TESTS, use: { ...devices['Desktop Chrome'], ...CHROME_CHANNEL } },
   ],
 
   // Playwright starts both servers before the tests and stops them afterwards.

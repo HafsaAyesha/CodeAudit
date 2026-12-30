@@ -20,9 +20,9 @@ report (`npm run report`) has a screenshot and a video for every other test.
    Cross-browser: the report filtered by project. Responsive: phone and tablet screenshots.
 7. **Codegen**: screenshot of the Inspector recording, and the generated script.
 8. **CI/CD**: screenshot of the GitHub Actions run and its uploaded report artifact.
-9. **Playwright and AI**: MCP, planner, generator, healer (from `../3-ai/AI-AGENTS.md`), with
+9. **Playwright and AI**: MCP, planner, generator, healer (from `../../tests/playwright-and-ai/README.md`), with
    screenshots of each agent working and the plan / generated test / healer diff.
-10. **Comparison of manual and AI-generated tests**: from `../3-ai/AI-COMPARISON.md`.
+10. **Comparison of manual and AI-generated tests**: from `../../tests/playwright-and-ai/05-comparison-manual-vs-ai.md`.
 11. **Test case design**: summary of `../1-test-design/TEST-CASES.md` (full table in an appendix).
 12. **Requirements Traceability Matrix**: `../1-test-design/RTM.md`.
 13. **Test execution results and analysis**: `../2-results/RESULTS.md`, with the HTML report summary screenshot.

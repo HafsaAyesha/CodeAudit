@@ -29,4 +29,4 @@ Taken by Playwright itself (`screenshot: 'on'`) during the full run of 21 Decemb
 | 21-visual-baseline-login-chromium.png | A visual regression baseline image | Visual regression |
 
 Still to add yourself: the Codegen Inspector window, the GitHub Actions run, and the MCP and
-AI agent screenshots (see `../../3-ai/AI-AGENTS.md`). Every test's video is in the HTML report.
+AI agent screenshots (see `../../../tests/playwright-and-ai/README.md`). Every test's video is in the HTML report.

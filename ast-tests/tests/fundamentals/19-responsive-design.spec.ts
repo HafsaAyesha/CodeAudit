@@ -14,21 +14,12 @@ test.describe('Responsive design', { tag: '@responsive' }, () => {
       expect(scrollWidth).toBeLessThanOrEqual(page.viewportSize()!.width)
     })
 
-    test('below 880 px the side panel stacks above the form and the code preview is hidden', async ({ page, loginPage }) => {
+    test('the side panel stacks above the form and the code preview is hidden', async ({ page, loginPage }) => {
       await loginPage.goto()
-      const width = page.viewportSize()!.width
-      const aside = page.locator('.auth-aside')
-      const form = page.locator('form')
-      if (width <= 880) {
-        await expect(page.locator('.auth-scan')).toBeHidden()
-        const asideBox = (await aside.boundingBox())!
-        const formBox = (await form.boundingBox())!
-        expect(asideBox.y).toBeLessThan(formBox.y) // panel on top, form below
-      } else {
-        const asideBox = (await aside.boundingBox())!
-        const formBox = (await form.boundingBox())!
-        expect(Math.abs(asideBox.x - formBox.x)).toBeGreaterThan(100) // side by side
-      }
+      await expect(page.locator('.auth-scan')).toBeHidden()
+      const panel = await page.locator('.auth-aside').boundingBox()
+      const form = await page.locator('form').boundingBox()
+      expect(panel!.y).toBeLessThan(form!.y) // a smaller y is higher on the page
     })
 
     for (const size of [
@@ -45,7 +36,7 @@ test.describe('Responsive design', { tag: '@responsive' }, () => {
     }
   })
 
-  // DEF-01 (docs/DEFECTS.md): on a phone the signed-in pages keep the full desktop sidebar, so the
+  // DEF-01 (docs/2-results/DEFECTS.md): on a phone the signed-in pages keep the full desktop sidebar, so the
   // content is squeezed and runs off the right edge. These two tests are expected to fail on the
   // "mobile" project until the defect is fixed; test.fail() records that without hiding it.
   test('projects page: the main actions are reachable on this device', async ({ page, projectsPage }, testInfo) => {

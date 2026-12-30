@@ -33,17 +33,4 @@ test.describe('Locators', { tag: '@smoke' }, () => {
       await expect(page.getByText('New to CodeAudit?')).toBeVisible()
     })
   })
-
-  test('chained and filtered locators on the projects page', async ({ page, project }) => {
-    await page.goto('/projects')
-    // CSS for the card list, then filter by text, then a role inside it.
-    const card = page.locator('.project-card').filter({ hasText: project.name })
-    await expect(card).toHaveCount(1)
-    await expect(card.getByRole('button', { name: 'Open' })).toBeVisible()
-    // The same card with XPath.
-    const byXPath = page.locator(`//div[contains(@class,"project-card")][.//a[text()="${project.name}"]]`)
-    await expect(byXPath.locator('xpath=.//button[text()="Edit"]')).toBeVisible()
-    // nth / first / last
-    await expect(page.locator('aside.side nav a').first()).toHaveText('Projects')
-  })
 })

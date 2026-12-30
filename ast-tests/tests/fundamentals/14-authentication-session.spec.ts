@@ -3,7 +3,7 @@ import { registerAndVerify } from '../../helpers/api.ts'
 import { newUser } from '../../helpers/users.ts'
 
 // Authentication and session management.
-// Most tests in this suite start logged in from the session saved by auth.setup.ts (storageState).
+// Most tests in this suite start logged in from the session saved by 00-login-once.setup.ts (storageState).
 test.describe('Authentication and session', { tag: ['@smoke', '@auth'] }, () => {
   test('a saved session (storageState) opens Projects without logging in', async ({ page, projectsPage }) => {
     await page.goto('/projects')

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 
 // Recorded with Playwright Codegen: `npx playwright codegen http://127.0.0.1:4174/login`
-// (see README.md in this folder). Codegen writes plain steps like these, without page objects.
+// (see 08-codegen-how-to-record.md in this folder). Codegen writes plain steps like these, without page objects.
 // Placeholder: replace it with your own recording.
 test.use({ storageState: { cookies: [], origins: [] } })
 

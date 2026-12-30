@@ -2,46 +2,57 @@
 
 ## Run
 
-- **Date:** 21 December 2026
-- **Command:** `npx playwright test` (all projects), inside `mcr.microsoft.com/playwright:v1.66.0-noble`
-- **App:** CodeAudit `main` branch (frontend dev server + real backend, PostgreSQL, Redis, Celery worker)
-- **Workers:** 1 (tests run one after another)
-- **Duration:** 4.7 minutes (latest run, after the tests were sorted into folders)
-- **Result:** 190 tests: **188 passed, 2 failed as expected** (known defect DEF-01), 0 unexpected failures, 0 flaky
-- **Evidence:** HTML report (`playwright-report/`) with a screenshot and a video for every test (168 videos)
+- **Date:** 30 December 2026
+- **Command:** `./docker-test.sh` (all projects), inside `mcr.microsoft.com/playwright:v1.66.0-noble`
+- **App:** CodeAudit, `testing` branch (frontend dev server + real backend, PostgreSQL, Redis, Celery worker)
+- **Workers:** 1 (tests run one after another), no retries
+- **Duration:** 10.1 minutes
+- **Result:** 196 tests: **193 passed, 2 failed as expected** (known defect DEF-01), **1 unexpected failure** (see Stability)
+- **Evidence:** HTML report (`playwright-report/`) with a screenshot and a video for the browser tests
+
+A second run on macOS in Google Chrome (setup, chromium, mobile, tablet, api and ai projects) had 94 tests:
+92 passed and 2 failed as expected, in 4.0 minutes.
 
 ## Results by project
 
 | Project | What it runs | Tests | Passed | Expected failures | Failed |
 | --- | --- | --- | --- | --- | --- |
 | setup | log in once, save session | 1 | 1 | 0 | 0 |
-| chromium | all UI tests, desktop Chrome | 52 | 52 | 0 | 0 |
-| firefox | all UI tests, desktop Firefox | 52 | 52 | 0 | 0 |
-| webkit | all UI tests, desktop Safari engine | 52 | 52 | 0 | 0 |
-| mobile | @responsive tests, Pixel 7 | 7 | 5 | 2 (DEF-01) | 0 |
+| chromium | all UI tests, desktop Chrome | 51 | 51 | 0 | 0 |
+| firefox | all UI tests, desktop Firefox | 51 | 51 | 0 | 0 |
+| webkit | all UI tests, desktop Safari engine | 51 | 51 | 0 | 0 |
+| mobile | @responsive tests, Pixel 7 | 7 | 4 | 2 (DEF-01) | 1 |
 | tablet | @responsive tests, iPad Mini | 7 | 7 | 0 | 0 |
-| api | CodeAudit API + dummy API, no browser | 19 | 19 | 0 | 0 |
-| **Total** | | **190** | **188** | **2** | **0** |
+| api | CodeAudit API + dummy API, no browser | 18 | 18 | 0 | 0 |
+| ai | Playwright and AI tests | 10 | 10 | 0 | 0 |
+| **Total** | | **196** | **193** | **2** | **1** |
 
-## Results by lab topic (per browser)
+## Results by lab topic
+
+Files are in `tests/fundamentals/`, except the AI tests in `tests/playwright-and-ai/`. Counts are per browser.
 
 | Topic | File | Tests | Result |
 | --- | --- | --- | --- |
-| Locators | fundamentals/01-locators | 4 | Pass |
-| Actions | fundamentals/02-actions | 4 | Pass |
-| Assertions | fundamentals/03-assertions | 3 | Pass |
-| Waiting and sync | fundamentals/04-waiting | 5 | Pass |
-| Navigation | fundamentals/05-navigation | 4 | Pass |
-| Hooks | hooks/ | 2 | Pass |
-| POM end to end | pom/ | 1 | Pass |
-| Data-driven | data-driven/ | 11 | Pass |
-| Auth and session | auth/ | 6 | Pass |
-| Network mocking | network-mocking/ | 7 | Pass |
-| Visual regression | visual/ | 3 | Pass |
-| Codegen | codegen/ | 1 | Pass |
-| Seed (AI agents) | ai/ | 1 | Pass |
-| Responsive (phone, tablet) | responsive/ | 7 + 7 | 12 pass, 2 expected failures |
-| API | api/ | 12 + 7 | Pass |
+| Locators | 01-locators-css-xpath | 3 | Pass |
+| Actions | 02-actions | 2 | Pass |
+| Assertions | 03-assertions | 2 | Pass |
+| Waiting and sync | 04-auto-waiting | 3 | Pass |
+| Navigation | 05-navigation | 3 | Pass |
+| Hooks | 06-test-hooks | 2 | Pass |
+| Groups and tags | 07-groups-and-tags | 2 | Pass |
+| Codegen (placeholder) | 08-codegen-recorded | 1 | Pass |
+| Screenshots and video | 09-screenshots-and-video | 2 | Pass |
+| HTML report | 10-html-report | 1 | Pass |
+| Page objects end to end | 11-page-object-model | 1 | Pass |
+| Fixtures | 12-fixtures | 3 | Pass |
+| Data-driven | 13-data-driven | 11 | Pass |
+| Auth and session | 14-authentication-session | 6 | Pass |
+| Network mocking | 15-network-mocking | 4 | Pass |
+| Visual regression | 17-visual-regression | 3 | Pass |
+| Cross-browser | 18-cross-browser | 2 | Pass |
+| Responsive (phone, tablet) | 19-responsive-design | 7 + 7 | 11 pass, 2 expected failures, 1 failure |
+| API | 16-api-testing-codeaudit, 16-api-testing-dummy | 12 + 6 | Pass |
+| Playwright and AI | all files in `playwright-and-ai/` | 10 | Pass |
 
 ## Analysis
 
@@ -53,14 +64,13 @@
   phone** (DEF-01): the sidebar never collapses, the content is squeezed and the page scrolls
   sideways. This is the only defect found.
 - **Speed:** the slowest tests are the ones that run a real scan (the full journey and the
-  expect.poll test, 6 to 9 seconds each); everything else takes about 0.5 to 2 seconds. A scan
-  of the sample repository completes in a few seconds in every browser.
-- **Stability:** three complete local runs and the CI run (after two test fixes, see DEFECTS.md T7 and T8) had no flaky tests. Stability comes from
-  web-first assertions (no fixed sleeps), a fresh user or project for tests that change data,
-  mocked data on the visual tests, and waiting on the real API (waitForResponse, expect.poll)
-  where the page depends on background work.
+  scanned project fixture). Most other tests take 1 to 4 seconds.
+- **Stability:** one test failed once, "login works at small phone size" on the phone. Its screenshot shows
+  the page still waiting ("Logging in…"): the login request got no answer within 10 seconds. The
+  phone and tablet tests were then repeated five times each in the same setup and all 71 results were
+  as expected, so this looks like a one-off delay between Docker and the API, not a wrong test. CI retries a failed test once.
 - **Problems found while building the suite** were all in our own test scripts (see the second
   table in [DEFECTS.md](DEFECTS.md)), for example a locator that matched two elements and an
   API helper that started scans with different analysers from the UI.
-- **Not yet run:** the AI agents (planner, generator, healer) and the Codegen recording need a
-  person at the keyboard; their steps are in [AI-AGENTS.md](../3-ai/AI-AGENTS.md) and `../../tests/codegen/README.md`.
+- **Still to do:** the Codegen recording needs a
+  person at the keyboard; the steps are in `../../tests/fundamentals/08-codegen-how-to-record.md`.
