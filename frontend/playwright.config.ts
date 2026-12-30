@@ -24,7 +24,12 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      // PW_CHANNEL=chrome uses the installed Google Chrome instead of Playwright's Chromium,
+      // for machines Playwright ships no browsers for (macOS 12). Unset, nothing changes.
+      use: {
+        ...devices['Desktop Chrome'],
+        ...(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {}),
+      },
     },
   ],
   webServer: {

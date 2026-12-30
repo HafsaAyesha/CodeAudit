@@ -1,0 +1,6 @@
+[
+  { "case": "empty form", "email": "", "password": "", "emailError": "Please enter a valid email address.", "passwordError": "Please enter your password." },
+  { "case": "email without @", "email": "not-an-email", "password": "Secret123", "emailError": "Please enter a valid email address.", "passwordError": null },
+  { "case": "email without domain", "email": "user@", "password": "Secret123", "emailError": "Please enter a valid email address.", "passwordError": null },
+  { "case": "missing password", "email": "user@example.com", "password": "", "emailError": null, "passwordError": "Please enter your password." }
+]
