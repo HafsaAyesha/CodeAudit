@@ -5,8 +5,9 @@ Both sides test the same four scenarios from `02-planner-agent-test-plan.md`.
 - **Manual style:** `05-comparison-manual.spec.ts`
 - **AI-generated:** the four `03-generator-agent-*.spec.ts` files
 
-> **To do before submitting:** Claude drafted the manual file in the style of this suite. Rewrite it
-> yourself and note how long it took, so this is a real comparison with a person's work.
+> **Who wrote what:** Claude wrote both sides. The "manual style" file was written directly from the
+> test plan with this suite's page objects, without the generator agent or a browser. So this compares
+> two ways of writing tests, not a person with an AI, and no human writing time was measured.
 
 ## The same step, both ways
 
@@ -30,7 +31,7 @@ Measured on 30 December 2026 in Google Chrome, each test run five times.
 | Lines of code | 31, plus the page classes | 81 |
 | Passed | 20 of 20 runs | 20 of 20 runs |
 | Average time per test | 2.2 s | 2.3 s |
-| Time to write | (fill in your own time) | About 6 s of browser tool time per test; the AI's thinking time was not measured |
+| Time to write | Not measured | About 6 s of browser tool time per test; the AI's thinking time was not measured |
 | Locators | In page classes: label, role and one XPath | In each test: role and text |
 | Page objects and fixtures | Yes | No |
 | If the Log In button is renamed | Change 1 line in `LoginPage.ts` | Change 2 files |

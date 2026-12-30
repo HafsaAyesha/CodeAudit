@@ -40,7 +40,7 @@ Files are in `tests/fundamentals/`, except the AI tests in `tests/playwright-and
 | Navigation | 05-navigation | 3 | Pass |
 | Hooks | 06-test-hooks | 2 | Pass |
 | Groups and tags | 07-groups-and-tags | 2 | Pass |
-| Codegen (placeholder) | 08-codegen-recorded | 1 | Pass |
+| Codegen | 08-codegen-recorded | 1 | Pass |
 | Screenshots and video | 09-screenshots-and-video | 2 | Pass |
 | HTML report | 10-html-report | 1 | Pass |
 | Page objects end to end | 11-page-object-model | 1 | Pass |
@@ -72,5 +72,5 @@ Files are in `tests/fundamentals/`, except the AI tests in `tests/playwright-and
 - **Problems found while building the suite** were all in our own test scripts (see the second
   table in [DEFECTS.md](DEFECTS.md)), for example a locator that matched two elements and an
   API helper that started scans with different analysers from the UI.
-- **Still to do:** the Codegen recording needs a
-  person at the keyboard; the steps are in `../../tests/fundamentals/08-codegen-how-to-record.md`.
+- **Changed after the full run:** the Codegen test was replaced by a real recording. It was
+  rerun on its own in Chromium, Firefox and WebKit, and passed in all three.

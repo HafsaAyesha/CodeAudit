@@ -19,7 +19,7 @@ Checked against the code on 30 December 2026. **Met** = the code does it and the
 | L6 | Navigation | `tests/fundamentals/05-navigation.spec.ts` | `goto`, link clicks, `goBack`, `goForward`, `reload`, redirects, 404 page | TC-NAV-01, 03, 04 | Met |
 | L7 | Test hooks | `tests/fundamentals/06-test-hooks.spec.ts` | `beforeAll` (user via API), `beforeEach` (UI login), `afterEach` (screenshot attached), `afterAll` (account deleted) | TC-HOOK-01…02 | Met |
 | L8 | Groups and tags | every file, `tests/fundamentals/07-groups-and-tags.spec.ts` | `test.describe` (nested), `describe.configure({ mode: 'serial' })`, tags `@smoke` `@regression` `@api` `@mocked` `@visual` `@responsive` `@auth` `@e2e` `@codegen`; `npm run test:smoke` etc. | TC-TAG-01…02, all | Met |
-| L9 | Codegen | `tests/fundamentals/08-codegen-recorded.spec.ts` | `npm run codegen`; a test in Codegen's output style; recording steps in `tests/fundamentals/08-codegen-how-to-record.md` | TC-CG-01 | **Needs you**: record your own session and keep Inspector screenshots |
+| L9 | Codegen | `tests/fundamentals/08-codegen-recorded.spec.ts` | `npm run codegen`; a recorded test; Inspector screenshots 22 and 23; steps in `tests/fundamentals/08-codegen-how-to-record.md` | TC-CG-01 | Met (recorder run by Claude from a script) |
 | L10 | Screenshots and video | `playwright.config.ts`, `tests/fundamentals/09-screenshots-and-video.spec.ts` | `screenshot: 'on'`, `video: 'on'`, `trace: 'on-first-retry'`; `page.screenshot()` in `afterEach`; element and full-page screenshots in `tests/fundamentals/17-visual-regression.spec.ts` | TC-EVID-01…02, all | Met |
 | L11 | HTML report | `playwright.config.ts`, `tests/fundamentals/10-html-report.spec.ts` | `reporter: [['list'], ['html']]` → `playwright-report/`; `npm run report`; uploaded by CI | TC-REP-01, all | Met |
 | L12 | Page Object Model (≥ 5 pages) | `pages/`, `tests/fundamentals/11-page-object-model.spec.ts` | 8 classes: `LoginPage`, `RegisterPage`, `ProjectsPage`, `ProjectFormPage`, `LocalRepositoriesPage`, `DashboardPage`, `FindingsPage`, `ProfilePage`, plus `Sidebar` component. Locators are fields, actions are methods (`login`, `register`, `upload`, `createLocalProject`, `startFullScan`, `openDetails`, `deleteProject`, `logout` …). `tests/fundamentals/11-page-object-model.spec.ts` uses only page objects | TC-POM-01 and most others | Met |
@@ -37,14 +37,14 @@ Checked against the code on 30 December 2026. **Met** = the code does it and the
 | L24 | Planner agent | `tests/playwright-and-ai/02-planner-agent-test-plan.md` | Plan with 4 scenarios, saved by the `planner_save_plan` tool | TC-AI-01 | Met; **add your own screenshots** |
 | L25 | Generator agent | `tests/playwright-and-ai/03-generator-agent-*.spec.ts` | 4 tests, written by the `generator_write_test` tool | TC-AI-02…05 | Met; **add your own screenshots** |
 | L26 | Healer agent | `tests/playwright-and-ai/04-healer-agent-healed.spec.ts`, `04-healer-agent-report.md` | Broken locator found and fixed; before and after recorded | TC-AI-06 | Met; **add your own screenshots** |
-| L27 | Manual vs AI comparison | `tests/playwright-and-ai/05-comparison-manual-vs-ai.md`, `05-comparison-manual.spec.ts` | Same 4 scenarios both ways, measured over 5 runs | TC-AI-07…10 | **Needs you**: rewrite the manual tests yourself and add your time |
+| L27 | Manual vs AI comparison | `tests/playwright-and-ai/05-comparison-manual-vs-ai.md`, `05-comparison-manual.spec.ts` | Same 4 scenarios both ways, measured over 5 runs | TC-AI-07…10 | Partly met: Claude wrote both sides; no human-written tests or time |
 | L28 | Documentation and reporting | `README.md`, `docs/` | Folder guide, requirement map, how to run | — | Met |
 | L29 | Test case design and implementation | `docs/1-test-design/TEST-CASES.md` | Every test with ID, precondition, steps, expected result | — | Met |
 | L30 | RTM | this file | Lab → code → tests, and SRS FR → tests | — | Met |
 | L31 | Execution results and analysis | `docs/2-results/RESULTS.md` | Counts per project and topic, timings, analysis | — | Met |
 | L32 | Defect reporting | `docs/2-results/DEFECTS.md` | DEF-01 with steps, expected, actual, evidence, cause, fix; test-script problems | TC-RES-06, TC-RES-07 | Met |
 | L33 | GitHub repository and source control | branch `claude/project-thread-5zsuiw`, PR 112 | Commits per change, CI on the PR | — | Met |
-| L34 | Final report with screenshots | `docs/4-final-report/` | Outline and a `screenshots/` folder of test evidence | — | **Needs you**: write the report (add Codegen and AI screenshots) |
+| L34 | Final report with screenshots | `docs/4-final-report/` | Outline and a `screenshots/` folder of test evidence | — | **Needs you**: write the report (add AI agent screenshots) |
 
 ## 2. CodeAudit SRS requirement → test cases
 

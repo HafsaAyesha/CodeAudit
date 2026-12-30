@@ -134,7 +134,7 @@ Each test case below is one Playwright test (data-driven cases are one row per d
 
 | ID | Test | Expected result |
 | --- | --- | --- |
-| TC-CG-01 | wrong password, then Forgot password and Create account pages | Error shown; both pages open |
+| TC-CG-01 | wrong password shows an error, then open sign-up | "Invalid email or password."; the Create an account link can be clicked |
 
 ## TC-TAG: groups and tags (`tests/fundamentals/07-groups-and-tags.spec.ts`, @regression)
 

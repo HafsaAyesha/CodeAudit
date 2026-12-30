@@ -1,7 +1,7 @@
 import { expect, test } from '../../fixtures/test-fixtures.ts'
 
 // The same four scenarios as the 03-generator-agent-*.spec.ts files, written with page objects.
-// Draft by Claude: rewrite it yourself. Compared in 05-comparison-manual-vs-ai.md.
+// Written by Claude without the generator agent, not by a person. Compared in 05-comparison-manual-vs-ai.md.
 test.describe('Manual version: login and sign-up validation', () => {
   test('empty login form shows both errors', async ({ page, loginPage }) => {
     await loginPage.goto()

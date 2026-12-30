@@ -2,6 +2,7 @@
 
 Taken by Playwright itself (`screenshot: 'on'`) during the full run of 21 December 2026
 (190 tests, 188 passed, 2 expected failures). Each is the page at the end of that test.
+Images 22 and 23 were taken on 30 December 2026 while recording with Codegen.
 
 | File | What it shows | Requirement |
 | --- | --- | --- |
@@ -24,9 +25,11 @@ Taken by Playwright itself (`screenshot: 'on'`) during the full run of 21 Decemb
 | 16-responsive-login-tablet.png | Login page on an iPad Mini | Responsive |
 | 17-DEF-01-projects-page-on-phone.png | Defect DEF-01: squeezed Projects page on a phone | Defects |
 | 18-responsive-projects-tablet.png | Projects page on a tablet (works) | Responsive |
-| 19-codegen-test-end.png | End of the Codegen-style test | Codegen |
+| 19-codegen-test-end.png | End of the earlier Codegen-style test, before the real recording | Codegen |
 | 20-cross-browser-projects-chromium/firefox/webkit.png | Same mocked page in the three browsers | Cross-browser, visual |
 | 21-visual-baseline-login-chromium.png | A visual regression baseline image | Visual regression |
+| 22-codegen-inspector.png | The Playwright Inspector with the recorded test | Codegen |
+| 23-codegen-assert-text.png | Adding an "Assert text" check while recording | Codegen |
 
-Still to add yourself: the Codegen Inspector window, the GitHub Actions run, and the MCP and
+Still to add yourself: the GitHub Actions run, and the MCP and
 AI agent screenshots (see `../../../tests/playwright-and-ai/README.md`). Every test's video is in the HTML report.

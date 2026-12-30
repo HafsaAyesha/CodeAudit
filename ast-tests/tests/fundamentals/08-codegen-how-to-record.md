@@ -1,13 +1,20 @@
 # Codegen: how to record
 
-`08-codegen-recorded.spec.ts` is still a placeholder. Replace it with your own recording.
+`08-codegen-recorded.spec.ts` was recorded on 30 December 2026 with the Playwright 1.66 recorder in Google Chrome.
+Claude Code ran the recorder from a script, which moved the mouse and typed in the page; the recorder
+wrote the code. Screenshots: `22-codegen-inspector.png` and `23-codegen-assert-text.png` in
+`docs/4-final-report/screenshots/`.
+
+To record it again yourself:
 
 1. Start the backend (see `ast-tests/README.md`).
 2. In a first terminal, start the app from the `frontend/` folder:
 
    ```bash
-   npm run dev -- --host 127.0.0.1 --port 4174 --strictPort --bypass-lock
+   VITE_API_PROXY=http://127.0.0.1:18000 npm run dev -- --host 127.0.0.1 --port 4174 --strictPort --bypass-lock
    ```
+
+   Without `VITE_API_PROXY` the app cannot reach the test backend and shows "Something went wrong".
 
 3. In a second terminal, start Codegen from the `ast-tests/` folder:
 
