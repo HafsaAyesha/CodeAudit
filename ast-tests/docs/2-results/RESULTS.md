@@ -20,6 +20,10 @@
   API, worker, PostgreSQL and Redis (started without Docker), with the same result for every test.
 - **Visual tests:** compared with images taken on the same machine from the real backend, because
   the committed images were made with a newer Chromium. They were not compared with the committed ones.
+- **First GitHub Actions run (31 December 2026):** 87 passed (2 of them the expected DEF-01 failures,
+  and both Firefox tests), 3 failed: TC-VIS-01 to TC-VIS-03. That run used the plain GitHub machine,
+  whose fonts differ from the Playwright image the baselines were made in, so 2% to 5% of the pixels
+  differed. The workflow now runs inside that image.
 - **Not tested:** Windows and macOS.
 - **What it proves:** the frontend works. See "The mock backend" in [README.md](../../README.md).
 

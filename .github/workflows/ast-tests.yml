@@ -1,6 +1,6 @@
 name: AST Playwright tests
 
-# Runs the ast-tests framework (ast-tests/) with the mock backend: no Docker needed.
+# Runs the ast-tests framework (ast-tests/) with the mock backend.
 on:
   push:
     paths: ['ast-tests/**', '.github/workflows/ast-tests.yml']
@@ -12,6 +12,13 @@ jobs:
   playwright:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # GitHub runs the job inside Playwright's own image. The visual baselines were made in this
+    # image, so the fonts match. Your own computer does not need Docker.
+    container:
+      image: mcr.microsoft.com/playwright:v1.66.0-noble
+      options: --ipc=host --init
+    env:
+      HOME: /root # Firefox needs the home folder to belong to the user that runs it
     steps:
       - uses: actions/checkout@v4
 
@@ -23,8 +30,8 @@ jobs:
         run: npm ci
         working-directory: frontend
 
-      - name: Install the test framework and its browsers
-        run: npm ci && npx playwright install --with-deps chromium firefox
+      - name: Install the test framework (the browsers are already in the image)
+        run: npm ci
         working-directory: ast-tests
 
       - name: Run all Playwright tests (Chrome, Firefox cross-browser check, mobile, tablet, API)
