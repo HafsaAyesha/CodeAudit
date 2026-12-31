@@ -14,6 +14,14 @@ const AUTH_FILE = '.auth/user.json'
 // Tests are grouped in one folder per topic under tests/ (see README.md).
 // The api/ and setup/ folders never need a browser window, so the browser projects skip them.
 const NOT_BROWSER_TESTS = [/tests[\\/]api[\\/]/, /tests[\\/]setup[\\/]/]
+// The signed-out tests made with the Playwright AI agents. They have their own project (number 5 below).
+const AI_TESTS = /playwright-and-ai[\\/].*\.spec\.ts/
+// Firefox and WebKit skip every AI test: the agents work in Chromium.
+const NOT_CROSS_BROWSER_TESTS = [...NOT_BROWSER_TESTS, AI_TESTS, /tests[\\/]ai[\\/]/]
+
+// PW_CHANNEL=chrome makes the Chromium-based projects use the installed Google Chrome instead of
+// Playwright's Chromium. Unset, nothing changes. Firefox and WebKit have no such option.
+const CHROME_CHANNEL = process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {}
 
 export default defineConfig({
   testDir: './tests',
@@ -36,41 +44,52 @@ export default defineConfig({
 
   projects: [
     // 1. Logs in once and saves the session (cookies) to .auth/user.json.
-    { name: 'setup', testMatch: /setup[\\/]auth\.setup\.ts/ },
+    { name: 'setup', testMatch: /setup[\\/]auth\.setup\.ts/, use: CHROME_CHANNEL },
 
-    // 2. Chrome runs every UI test.
+    // 2. Cross-browser: the same UI tests in Chromium, Firefox and WebKit (Safari's engine).
+    //    Chromium also runs the AI tests, so the agents can use the "chromium" project for any seed.
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'], storageState: AUTH_FILE },
+      use: { ...devices['Desktop Chrome'], ...CHROME_CHANNEL, storageState: AUTH_FILE },
       dependencies: ['setup'],
       testIgnore: NOT_BROWSER_TESTS,
       grepInvert: /@responsive/,
     },
-    // Cross-browser: the tests tagged @cross-browser also run in Firefox.
+    // The @visual tests are left out here because their baseline images exist only for Chromium.
     {
       name: 'firefox',
       use: { ...devices['Desktop Firefox'], storageState: AUTH_FILE },
       dependencies: ['setup'],
-      testIgnore: NOT_BROWSER_TESTS,
-      grep: /@cross-browser/,
+      testIgnore: NOT_CROSS_BROWSER_TESTS,
+      grepInvert: /@responsive|@visual/,
+    },
+    {
+      name: 'webkit',
+      use: { ...devices['Desktop Safari'], storageState: AUTH_FILE },
+      dependencies: ['setup'],
+      testIgnore: NOT_CROSS_BROWSER_TESTS,
+      grepInvert: /@responsive|@visual/,
     },
 
     // 3. Responsive: only the @responsive tests, on a phone and a tablet.
     {
       name: 'mobile',
-      use: { ...devices['Pixel 7'], storageState: AUTH_FILE },
+      use: { ...devices['Pixel 7'], ...CHROME_CHANNEL, storageState: AUTH_FILE },
       dependencies: ['setup'],
       grep: /@responsive/,
     },
     {
       name: 'tablet',
-      use: { ...devices['iPad Mini'], browserName: 'chromium', storageState: AUTH_FILE },
+      use: { ...devices['iPad Mini'], browserName: 'chromium', ...CHROME_CHANNEL, storageState: AUTH_FILE },
       dependencies: ['setup'],
       grep: /@responsive/,
     },
 
     // 4. API tests: no browser, just HTTP requests.
-    { name: 'api', testMatch: /tests[\\/]api[\\/].*\.spec\.ts/ },
+    { name: 'api', testMatch: /tests[\\/]api[\\/].*\.spec\.ts/, use: CHROME_CHANNEL },
+
+    // 5. Playwright and AI: the signed-out AI tests on their own, with no login step first.
+    { name: 'ai', testMatch: AI_TESTS, use: { ...devices['Desktop Chrome'], ...CHROME_CHANNEL } },
   ],
 
   // Playwright starts these servers before the tests and stops them afterwards.
